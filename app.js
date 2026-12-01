@@ -20676,7 +20676,7 @@ function basinTableHtml(list) {
     return `<tr style="cursor:pointer${done ? ';opacity:.62' : ''}" onclick="openBasinForm('${b.id}')">
       <td style="white-space:nowrap">${sameAsPrev ? '' : `<b>${esc(_shortDate(b.orderDate) || '-')}</b>`}</td>
       <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || '견적')}</td>
-      <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(b.vendor || '')}">${sameAsPrev ? `<span style="color:var(--t3)">〃</span>` : `<b>${esc(b.vendor || '(업체미정)')}</b>${r.n > 1 ? `<span style="color:var(--t3);font-size:10.5px"> ·${r.n}품목</span>` : ''}`}</td>
+      <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(b.vendor || '')}">${sameAsPrev ? `<span style="color:var(--t3)">〃</span>` : `<b>${esc(b.vendor || '(업체미정)')}</b>${r.n > 1 ? `<span style="color:var(--t3);font-size:10.5px"> ·${r.n}품목</span>` : ''}${basinPartsOf(b).length ? `<span style="color:#8a5a00;font-size:10.5px" title="${esc(basinPartsText(b))}"> ·폽업·트랩 ${basinPartsQty(b)}개</span>` : ''}`}</td>
       <td style="white-space:nowrap">${esc(it.stone || '-')}</td>
       <td style="white-space:nowrap">${esc(it.spec || '-')}</td>
       <td style="text-align:right;white-space:nowrap">${it.qty ? esc(it.qty) + '개' : '-'}</td>
@@ -20734,6 +20734,7 @@ function basinCard(b) {
       <div class="mi"><i class="ti ti-calendar"></i><span class="k">발주일</span><b>${esc(b.orderDate || '-')}</b></div>
     </div>
     ${itemLines ? `<div style="margin:8px 0 2px">${itemLines}${more}</div>` : ''}
+    ${basinPartsOf(b).length ? `<div style="font-size:12px;color:#8a5a00;padding:4px 0;border-top:1px solid var(--bd)"><i class="ti ti-tool" style="font-size:12px"></i> ${esc(basinPartsText(b))}${b.partsShipId ? ' <span style="color:var(--t3)">· 재고 차감됨</span>' : ''}</div>` : ''}
     <div class="date-row">
       <div class="db"><div class="k">발주일</div><div class="v">${esc(b.orderDate || '미정')}</div></div>
       <div class="db"><div class="k">출고일</div><div class="v">${esc((done ? b.shipDate : '') || '—')}</div></div>
@@ -20769,7 +20770,7 @@ function openBasinShipDate(id, mode) {
   const b = (state.basins || []).find(x => x.id === id); if (!b) return;
   const d0 = (mode === 'print' && b.shipDate) ? String(b.shipDate).slice(0, 10) : todayStr();
   openModal(`<div class="sheet-h"><h3><i class="ti ti-calendar-event"></i>${mode === 'out' ? '세면대 출고 처리' : '세면대 출고증'}</h3><button class="x" onclick="closeModal()">×</button></div>
-    <div style="font-size:13px;color:var(--t2);margin-bottom:10px"><b>${esc(b.vendor || '')}</b> · ${esc(basinItems(b).map(it => it.stone).filter(Boolean).join(', ') || '세면대')}</div>
+    <div style="font-size:13px;color:var(--t2);margin-bottom:10px"><b>${esc(b.vendor || '')}</b> · ${esc(basinItems(b).map(it => it.stone).filter(Boolean).join(', ') || '세면대')}${basinPartsOf(b).length ? `<div style="font-size:12px;color:#8a5a00;margin-top:4px"><i class="ti ti-tool"></i> ${esc(basinPartsText(b))}${mode === 'out' && !b.partsShipId ? ' — 출고 처리하면 재고에서 빠집니다' : ''}</div>` : ''}</div>
     <div class="fld full"><label>출고예정일</label>
       <div style="display:flex;gap:6px"><input type="date" id="bs-date" value="${esc(d0)}" style="flex:1;font-size:15px;padding:9px 10px;border:1.5px solid var(--bd2);border-radius:10px">
       <button type="button" class="btn btn-sm" onclick="const e=el('bs-date');const d=new Date(e.value+'T00:00:00');d.setDate(d.getDate()+1);e.value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')">+1일</button></div></div>
@@ -20797,11 +20798,30 @@ async function basinShipOut(id, dPick) {
   if (!dPick) { openBasinShipDate(id, 'out'); return; }      // ★ 날짜를 먼저 고른다
   const shipD = dPick;
   await basinSetStage(id, '완료', { shipDate: shipD });
+  /* ★ 폽업·트랩 — 재고 차감 + 출고 기록 (이미 뺀 적 있으면 다시 빼지 않는다) */
+  const parts = basinPartsOf(b);
+  let partsShipId = b.partsShipId || '';
+  if (parts.length && !partsShipId) {
+    partsShipId = 'B' + Date.now(); const zeroed = [];
+    try {
+      for (const pt of parts) {
+        const inv = (pt.itemId && (state.inventory || []).find(i => i.id === pt.itemId)) || (state.inventory || []).find(i => _normName(i.name) === _normName(pt.name));
+        const q = +pt.qty || 0; if (q <= 0) continue;
+        const oldJ = inv ? (+inv.jang || 0) : 0;
+        if (inv) await Store.update('inventory', inv.id, { jang: oldJ - q });
+        await Store.add('transactions', { type: 'out', shipId: partsShipId, basinId: b.id, itemId: inv ? inv.id : '', itemName: inv ? inv.name : pt.name, spec: inv ? (inv.spec || '') : '', hebe: 0, jang: q, lot: '', pattern: '', depot: normDepot(''), dest: b.address || '', factory: b.address || '', target: '', targetName: b.vendor || '', date: shipD, note: '세면대 발주 폽업·트랩', siteAddr: b.address || '', noSlip: !!b.noSlip, createdAt: Date.now(), by: (me && me.name) || '' });
+        if (inv && oldJ > 0 && oldJ - q <= 0) zeroed.push(inv.name);
+      }
+      await Store.update('basins', b.id, { partsShipId });
+    } catch (e) { toast('폽업·트랩 재고 반영 중 오류 — 재고를 확인하세요'); }
+    for (const nm of zeroed) notifyStockOut(nm);
+  }
   // 출고 대기열(출고관리)에 등록 — 세면대 출고. 소리 알림은 '출고 지시' 낼 때만.
   try {
     const its = basinItems(b);
-    const qItems = its.map(it => ({ name: it.stone || '세면대', qty: (parseInt(it.qty, 10) || 0), spec: it.spec || '', unit: '개' }));
-    if (qItems.length) await Store.add('chulgoReqs', { docNo: chulgoNextDocNo('출고'), reqType: '출고', client: b.vendor || '', items: qItems, status: '대기열', stockApplied: true, sourceBasinId: b.id, dispatchDest: b.address || '', destOrig: b.address || '', memo: b.note || '', schedDate: shipD, sender: (me && me.name) || '', createdAt: Date.now() });
+    const qItems = its.map(it => ({ name: it.stone || '세면대', qty: (parseInt(it.qty, 10) || 0), spec: it.spec || '', unit: '개' }))
+      .concat(parts.map(pt => ({ name: pt.name, qty: +pt.qty || 0, spec: '', unit: '개' })));
+    if (qItems.length) await Store.add('chulgoReqs', { docNo: chulgoNextDocNo('출고'), reqType: '출고', client: b.vendor || '', items: qItems, status: '대기열', stockApplied: true, sourceBasinId: b.id, partsShipId: partsShipId, dispatchDest: b.address || '', destOrig: b.address || '', memo: b.note || '', schedDate: shipD, sender: (me && me.name) || '', createdAt: Date.now() });
   } catch (e) { }
   toast('출고 완료 · 대기열 등록 · 출고증 인쇄');
   setTimeout(() => printBasinSlip(id, shipD), 250);
@@ -20828,6 +20848,55 @@ function basinItemRowHtml(it) {
   </div>`;
 }
 function addBasinItemRow() { const c = el('basin-items'); if (c) c.insertAdjacentHTML('beforeend', basinItemRowHtml({})); }
+/* ★★ 2026-12-01 사용자: "세면대 발주 내역에 폽업이랑 트랩 추가할 수 있게 해줘" → 결정: «출고 때 재고도 차감»
+   · 발주 상세에 «폽업 · 트랩» 칸 — 기타형 재고 품목(GABO 등)에서 골라 수량을 넣는다 → b.parts [{ itemId, name, qty }]
+   · 「출고 처리」 때 그 수량만큼 재고에서 빠지고 출고 기록(transactions · shipId = b.partsShipId)이 남는다.
+     출고관리 요청서·세면대 출고증에도 같이 실린다.
+   · 출고관리에서 그 세면대 출고를 취소하면 빠졌던 재고가 돌아온다.
+   · 이미 재고에서 빠진 뒤에는 칸을 잠근다 (고치려면 출고 취소 후) — 두 번 빠지는 것 방지 */
+function basinPartsOf(b) { return (b && Array.isArray(b.parts)) ? b.parts.filter(x => x && x.name && (+x.qty || 0) > 0) : []; }
+function basinPartsQty(b) { return basinPartsOf(b).reduce((a, x) => a + (+x.qty || 0), 0); }
+function basinPartsText(b) { return basinPartsOf(b).map(x => x.name + ' ' + (+x.qty || 0) + '개').join(', '); }
+function basinPartInvList() {
+  return (state.inventory || []).filter(i => catType(itemCat(i)) === '기타')
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
+}
+function basinPartRowHtml(pt, locked) {
+  pt = pt || {};
+  const inp = 'font-size:15px;padding:9px 8px;border:1.5px solid var(--bd2);border-radius:9px';
+  const list = basinPartInvList();
+  const has = pt.itemId && list.some(i => i.id === pt.itemId);
+  const opts = '<option value="">— 폽업·트랩 선택 —</option>'
+    + (pt.name && !has ? `<option value="${esc(pt.itemId || '')}" data-nm="${esc(pt.name)}" selected>${esc(pt.name)}</option>` : '')
+    + list.map(i => `<option value="${esc(i.id)}" data-nm="${esc(i.name)}" ${has && pt.itemId === i.id ? 'selected' : ''}>${esc(i.name)} (재고 ${+i.jang || 0}${itemUnit(itemCat(i))})</option>`).join('');
+  return `<div class="bp-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+    <select class="bp-item" ${locked ? 'disabled' : ''} style="flex:3;min-width:0;${inp};background:#fff">${opts}</select>
+    <input class="bp-qty" inputmode="numeric" placeholder="수량" value="${esc(pt.qty || '')}" ${locked ? 'disabled' : ''} style="flex:1;min-width:56px;${inp}">
+    ${locked ? '' : `<button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.bp-row').remove()" aria-label="삭제"><i class="ti ti-x"></i></button>`}
+  </div>`;
+}
+function addBasinPartRow() { const c = el('basin-parts'); if (c) c.insertAdjacentHTML('beforeend', basinPartRowHtml({}, false)); }
+function collectBasinParts() {
+  const out = [];
+  [...document.querySelectorAll('#basin-parts .bp-row')].forEach(r => {
+    const sl = r.querySelector('.bp-item'), qi = r.querySelector('.bp-qty');
+    const id = sl ? sl.value : ''; const op = sl && sl.selectedOptions && sl.selectedOptions[0];
+    const name = op ? (op.getAttribute('data-nm') || '') : '';
+    const qty = parseInt(String((qi && qi.value) || '').replace(/[^0-9]/g, ''), 10) || 0;
+    if (name && qty > 0) out.push({ itemId: id || '', name, qty });
+  });
+  return out;
+}
+function basinPartsFieldHtml(b, v) {
+  const locked = !!(b && b.partsShipId);
+  const parts = basinPartsOf(v);
+  const rows = parts.map(x => basinPartRowHtml(x, locked)).join('');
+  return `<div class="fld full"><label>폽업 · 트랩 <span style="color:var(--t3);font-weight:500">(재고에서 골라 넣으면 «출고 처리» 때 재고에서 빠집니다)</span></label>
+    <div id="basin-parts">${rows}</div>
+    ${locked ? `<div style="font-size:11.5px;color:#8a5a00;background:#fff7e6;border-radius:8px;padding:7px 10px;line-height:1.5"><i class="ti ti-lock"></i> 출고 처리되어 재고에서 이미 빠졌습니다. 고치려면 출고관리에서 이 세면대 출고를 취소한 뒤 수정하세요.</div>`
+      : `<button type="button" class="btn btn-ghost btn-sm btn-block" onclick="addBasinPartRow()"><i class="ti ti-plus"></i>폽업·트랩 추가</button>`}
+  </div>`;
+}
 function collectBasinItems() {
   const items = [];
   [...document.querySelectorAll('#basin-items .bi-row')].forEach(r => {
@@ -20856,6 +20925,7 @@ function openBasinForm(id, pre) {
         <div id="b-lenhint" style="display:none;margin:0 0 8px"></div>
         <button type="button" class="btn btn-ghost btn-sm btn-block" onclick="addBasinItemRow()"><i class="ti ti-plus"></i>품목 추가</button>
       </div>
+      ${basinPartsFieldHtml(b, v)}
       <div class="fld"><label>진행 단계</label><select id="b-stage">${BASIN_STAGES.map(st => `<option ${(v.stage || '견적') === st ? 'selected' : ''}>${st}</option>`).join('')}</select></div>
       <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(출고증에 표시)</span></label><input id="b-address" lang="ko" placeholder="현장 주소지" value="${esc(v.address || '')}"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="b-noslip" style="width:18px;height:18px" ${v.noSlip ? 'checked' : ''}> <i class="ti ti-file-off"></i>출고증 현장 반입 금지 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크하면 출고증 맨 위에 빨간 글씨로 크게 찍힙니다)</span></label></div>
@@ -20912,6 +20982,7 @@ async function submitBasin(id) {
   if (!history[stage]) history[stage] = todayStr();
   const obj = {
     vendor, items,
+    parts: (cur && cur.partsShipId) ? basinPartsOf(cur) : collectBasinParts(),   // ★ 폽업·트랩 (출고된 뒤엔 그대로)
     orderDate: el('b-orderDate').value || '',
     stage, history,
     address: (el('b-address').value || '').trim(),
@@ -21375,9 +21446,11 @@ function printBasinSlip(id, dOver) {
     <text x="100" y="152" text-anchor="middle" font-size="30" font-weight="800" fill="#111">확인</text>
   </svg>`;
   const items = basinItems(b);
-  const MINROWS = Math.max(8, items.length);
+  const _parts = basinPartsOf(b);
+  const MINROWS = Math.max(8, items.length + _parts.length);
   let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(it.stone)}</td><td class="c">개</td><td class="c">${e(it.spec)}</td><td class="r">${e(it.qty)}</td><td class="l">${e([it.orderNo ? '주문 ' + it.orderNo : '', it.quoteNo ? '견적 ' + it.quoteNo : ''].filter(Boolean).join(' / '))}</td></tr>`).join('');
-  for (let i = items.length; i < MINROWS; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
+  rows += _parts.map((pt, k) => `<tr><td class="c">${items.length + k + 1}</td><td class="l">${e(pt.name)}</td><td class="c">개</td><td class="c"></td><td class="r">${e(pt.qty)}</td><td class="l">폽업·트랩</td></tr>`).join('');
+  for (let i = items.length + _parts.length; i < MINROWS; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>세면대 출고표 ${e(b.vendor)} ${e(date)}</title>
 <style>
   *{box-sizing:border-box}
@@ -23243,6 +23316,15 @@ async function cancelChulgoStock(r) {
   if (r.sourceBasinId) {   // 세면대 출고 취소 — 발주를 완료 이전 단계(출항)로 되돌림
     const b = (state.basins || []).find(x => x.id === r.sourceBasinId);
     if (b && (b.stage || '') === '완료') { const st = BASIN_STAGES[BASIN_STAGES.length - 2] || '국내입고'; await basinSetStage(b.id, st, { shipDate: '' }); }
+    /* ★ 2026-12-01 폽업·트랩 — 빠졌던 재고를 되돌리고 출고 기록을 지운다 */
+    const psid = r.partsShipId || (b && b.partsShipId) || '';
+    if (psid) {
+      for (const t of (state.transactions || []).filter(x => x.type === 'out' && x.shipId === psid)) {
+        if (t.itemId) { const it = state.inventory.find(i => i.id === t.itemId); if (it) await Store.update('inventory', it.id, { jang: (+it.jang || 0) + (+t.jang || 0) }); }
+        await Store.remove('transactions', t.id);
+      }
+      if (b) await Store.update('basins', b.id, { partsShipId: '' });
+    }
     return [];
   }
   if (!r.sourceShipId) return [];
@@ -23271,7 +23353,7 @@ async function cancelChulgoStock(r) {
 async function delChulgoReq(id) {
   const r = (state.chulgoReqs || []).find(x => x.id === id); if (!r) return;
   const isOut = r.reqType === '출고' && (r.sourceShipId || r.sourceBasinId);
-  const msg = r.sourceBasinId ? '이 세면대 출고를 취소할까요?\n· 발주가 완료 이전 단계로 되돌아가고\n· 대기열/지시에서 제거됩니다.' : (isOut ? '이 출고를 취소하고 홀딩으로 되돌릴까요?\n· 재고가 복구되고\n· 홀딩(예약)으로 복귀되며\n· 출고 내역·대기열/지시에서 함께 제거되고\n· 연결된 견적서도 출고 이전(확정 주문)으로 돌아갑니다.' : '이 항목을 삭제할까요?');
+  const msg = r.sourceBasinId ? ('이 세면대 출고를 취소할까요?\n· 발주가 완료 이전 단계로 되돌아가고\n· 대기열/지시에서 제거됩니다.' + (r.partsShipId ? '\n· 폽업·트랩 재고가 복구됩니다.' : '')) : (isOut ? '이 출고를 취소하고 홀딩으로 되돌릴까요?\n· 재고가 복구되고\n· 홀딩(예약)으로 복귀되며\n· 출고 내역·대기열/지시에서 함께 제거되고\n· 연결된 견적서도 출고 이전(확정 주문)으로 돌아갑니다.' : '이 항목을 삭제할까요?');
   if (!confirm(msg)) return;
   let _un = [];
   if (isOut) _un = (await cancelChulgoStock(r)) || [];
