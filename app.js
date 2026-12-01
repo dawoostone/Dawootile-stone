@@ -16340,76 +16340,210 @@ function payCheckBuild() {
   return _pcCache;
 }
 function _pcEnd(ym) { return ym + '-31'; }
-/* 이 달 업체별 대조 */
-function payCheckMonth(ym) {
+function _pcYmAdd(ym, k) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + k; const d = new Date(y, m, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-01 대조 방식 변경 — «금액이 정확히 맞는 것끼리 짝»
+   사용자: "이런식으로 맞춰보는 건 의미가 없는데 정확하게 우리가 매입 계산서 뭘 못받았는지를 알아야
+            세금 불이익이 없어서 대조하는거임 / 이름에 거봉 들어간다고 다 넣는다던지 이런 건 의미가 없는데"
+           "이병길 기사님은 수기 계산서로만 주심 / 누적 합계 비교표로해줘 / 모든대리석도 누계로 할 때 있음"
+   · 이름은 «어느 업체 후보인지»만 좁힌다. 짝은 금액이 원 단위까지 같을 때만 (±10원).
+       ① 출금 1건 = 계산서 1장
+       ② 출금 1건 = 연달아 받은 계산서 여러 장의 합 (한 달치 몰아서 결제)
+       ③ 계산서(연달아 3장까지) = 출금 여러 건(4건까지)의 합 (나눠서 결제)
+       ④ 계산서 1장 = 그 달(또는 전달) 출금 전부의 합 (광고비처럼 여러 번 결제, 계산서는 한 달에 한 장)
+   · 짝이 없는 출금 = «계산서 못 받은 출금» / 짝이 없는 계산서 = «결제 안 된 계산서»
+   · 사람이 직접 짝지을 수 있다 — 출금에 payInv: [계산서 id] 꼬리표 (자동보다 먼저)
+   · 통관·물류 업체(출금 한 건에 세관 부가세·운임·적출료가 섞인다)와 사람이 고른 업체(모든대리석 등)는
+     «누계 비교표»로 따로 — 업체마다 «누계로 보기 / 정확 대조로» 를 바꿀 수 있다
+   · 수기 계산서만 주는 분(이병길 기사님 등)의 출금은 «수기 계산서» 목록 — 받았으면 체크 (handInv)
+   ★ 계산서·출금 기록 자체는 고치지 않는다. 꼬리표(paySup·payInv·noInv·handInv)와 설정(appmeta)만 붙인다.
+   ══════════════════════════════════════════════════════════ */
+const PAYCHK_TOL = 10;
+const PAYCHK_CUM_NAME_RE = /로지스|쉬핑|쉽핑|해운|항공|포워딩|관세|물류|티엔씨/;
+const PAYCHK_CUM_ITEM_RE = /적출|운임|통관|THC|D\/O|창고료|보관료|하역|CFS|해상/i;
+function payHandList() { const m = (state.appmeta || []).find(x => x.key === 'handInvPayers'); return (m && Array.isArray(m.items)) ? m.items : ['이병길']; }
+function payHandWho(t) { const n = _pcNorm(t && t.payer); if (!n) return ''; return payHandList().find(h => { const k = _pcNorm(h); return k && n.indexOf(k) >= 0; }) || ''; }
+function paySupCum(s) {
+  if (!s) return false;
+  if (payMetaList('payExactBiz').indexOf(s.key) >= 0) return false;
+  if (payMetaList('payCumBiz').indexOf(s.key) >= 0) return true;
+  if (PAYCHK_CUM_NAME_RE.test(s.name || '')) return true;
+  const n = (s.invs || []).length;
+  return n >= 3 && s.invs.filter(p => PAYCHK_CUM_ITEM_RE.test(p.item || '')).length >= n / 2;
+}
+let _pmCache = null, _pmSrc = null;
+function payMatchBuild() {
   const B = payCheckBuild();
-  const end = _pcEnd(ym), st = B.start ? B.start + '-01' : '0000';
-  const rowsBy = new Map();
-  const row = k => { let r = rowsBy.get(k); if (!r) { const s = B.sups.get(k); r = { key: k, name: s.name, inv: [], pay: [], invCum: 0, payCum: 0 }; rowsBy.set(k, r); } return r; };
-  B.P.forEach(p => {
-    const k = paySupKey(p), d = p.date;
-    if (d.startsWith(ym)) row(k).inv.push(p);
-    if (d >= st && d <= end) row(k).invCum += Math.round(+p.total || 0);
+  if (_pmCache && _pmSrc === B) return _pmCache;
+  const DAY = 864e5, dn = d => Date.parse(d + 'T00:00:00') / DAY, TOL = PAYCHK_TOL;
+  const lo = B.start ? _pcYmAdd(B.start, -2) + '-01' : '0000';      // 첫 달 출금은 그 전 두 달 계산서와도 짝지어 본다
+  const all = B.O.concat(B.D);
+  const txById = new Map(all.map(t => [t.id, t])), invById = new Map(B.P.map(p => [p.id, p]));
+  const invGrp = new Map(), payGrp = new Map(), groups = [];
+  const hand = new Set(all.filter(t => payHandWho(t)).map(t => t.id));
+  const cumSet = new Set(), bySup = new Map();
+  B.sups.forEach(s => {
+    if (paySupCustoms(s.name)) return;
+    if (paySupCum(s)) { cumSet.add(s.key); return; }
+    bySup.set(s.key, { s, I: s.invs.filter(p => p.date >= lo).map(p => ({ id: p.id, d: p.date, a: Math.round(+p.total || 0) })).sort((a, b) => a.d.localeCompare(b.d) || a.a - b.a), P: [] });
   });
-  B.O.concat(B.D).forEach(t => {        // ★ 시공비 차감도 «보낸 돈»
+  all.forEach(t => {
+    if (hand.has(t.id) || payOutNoInv(t)) return;
     const m = B.outSup.get(t.id); if (!m) return;
-    const d = t.date;
-    if (d.startsWith(ym)) row(m.key).pay.push(t);
-    if (d >= st && d <= end) row(m.key).payCum += txMoney(t);
+    const o = bySup.get(m.key); if (o) o.P.push({ id: t.id, d: t.date, a: txMoney(t) });
   });
-  const rows = [...rowsBy.values()].filter(r => r.inv.length || r.pay.length).map(r => {
-    r.invM = r.inv.reduce((a, p) => a + Math.round(+p.total || 0), 0);
-    r.payM = r.pay.reduce((a, t) => a + txMoney(t), 0);
-    r.diff = r.invCum - r.payCum;
-    r.customs = paySupCustoms(r.name);
-    r.other = r.customs || paySupOther(r.key);
+  const mk = (invIds, payIds, how) => { const g = groups.length; groups.push({ invs: invIds, pays: payIds, how }); invIds.forEach(id => invGrp.set(id, g)); payIds.forEach(id => payGrp.set(id, g)); };
+  /* 사람이 직접 지은 짝 — 같은 계산서를 나눠 가진 출금끼리는 한 짝으로 */
+  const man = all.filter(t => Array.isArray(t.payInv) && t.payInv.length), seen = new Set();
+  man.forEach(t => {
+    if (seen.has(t.id)) return;
+    const ps = [t], is = new Set(t.payInv); let grow = true;
+    while (grow) { grow = false; man.forEach(u => { if (ps.indexOf(u) < 0 && u.payInv.some(x => is.has(x))) { ps.push(u); u.payInv.forEach(x => is.add(x)); grow = true; } }); }
+    ps.forEach(u => seen.add(u.id));
+    mk([...is].filter(id => invById.has(id)), ps.map(u => u.id), 'manual');
+  });
+  const iFree = x => !invGrp.has(x.id), pFree = x => !payGrp.has(x.id), gap = (x, y) => dn(y.d) - dn(x.d);
+  const subset = (c, target, maxN) => {
+    let f = null, steps = 0; c = c.slice(0, 16);
+    const rec = (st, acc, sum) => {
+      if (f || ++steps > 150000) return;
+      if (acc.length && Math.abs(sum - target) <= TOL) { f = acc.slice(); return; }
+      if (acc.length >= maxN || sum > target + TOL) return;
+      for (let k = st; k < c.length; k++) { acc.push(c[k]); rec(k + 1, acc, sum + c[k].a); acc.pop(); }
+    };
+    rec(0, [], 0); return f;
+  };
+  bySup.forEach(o => {
+    const I = o.I, P = o.P.sort((a, b) => a.d.localeCompare(b.d));
+    // ① 1:1 — 날짜가 가장 가까운 것
+    I.forEach(i => {
+      if (!iFree(i)) return; let best = null, bd = 1e9;
+      P.forEach(p => { if (!pFree(p) || Math.abs(p.a - i.a) > TOL) return; const k = Math.abs(gap(i, p)); if (k <= 75 && k < bd) { bd = k; best = p; } });
+      if (best) mk([i.id], [best.id], 'auto');
+    });
+    // ② 출금 1건 = 연달아 받은 계산서 여러 장
+    P.forEach(p => {
+      if (!pFree(p)) return;
+      const U = I.filter(i => iFree(i) && gap(i, p) >= -20 && gap(i, p) <= 100);
+      for (let a = 0; a < U.length; a++) { let s = 0; for (let b = a; b < U.length; b++) { s += U[b].a; if (s > p.a + TOL) break; if (b > a && Math.abs(s - p.a) <= TOL) { mk(U.slice(a, b + 1).map(x => x.id), [p.id], 'auto'); return; } } }
+    });
+    // ③ 계산서(연달아 3장까지) = 출금 여러 건(4건까지)
+    const U = I.filter(iFree);
+    for (let a = 0; a < U.length; a++) {
+      if (!iFree(U[a])) continue; let s = 0;
+      for (let b = a; b < Math.min(U.length, a + 3); b++) {
+        if (!iFree(U[b])) break; s += U[b].a;
+        const c = P.filter(p => pFree(p) && gap(U[a], p) >= -75 && gap(U[b], p) <= 60).sort((x, y) => y.a - x.a);
+        const f = subset(c, s, 4);
+        if (f && !(f.length === 1 && b === a)) { mk(U.slice(a, b + 1).map(x => x.id), f.map(x => x.id), 'auto'); break; }
+      }
+    }
+    // ④ 계산서 1장 = 그 달(또는 전달) 출금 전부
+    I.forEach(i => {
+      if (!iFree(i)) return;
+      for (const ym of [i.d.slice(0, 7), _pcYmAdd(i.d.slice(0, 7), -1)]) {
+        const c = P.filter(p => pFree(p) && p.d.startsWith(ym));
+        if (c.length >= 2 && Math.abs(c.reduce((a, p) => a + p.a, 0) - i.a) <= TOL) { mk([i.id], c.map(x => x.id), 'auto'); return; }
+      }
+    });
+  });
+  _pmCache = { B, all, txById, invById, invGrp, payGrp, groups, hand, cumSet, bySup }; _pmSrc = B;
+  return _pmCache;
+}
+/* 이 달(까지) 대조 결과 */
+function payCheckMonth(ym) {
+  const M = payMatchBuild(), B = M.B;
+  const end = _pcEnd(ym), st = B.start ? B.start + '-01' : '0000';
+  const inR = d => d >= st && d <= end;
+  const pays = [], invs = [];
+  M.bySup.forEach(o => {
+    o.P.forEach(p => { if (!M.payGrp.has(p.id) && inR(p.d)) pays.push({ s: o.s, t: M.txById.get(p.id) }); });
+    if (!paySupOther(o.s.key)) o.I.forEach(i => { if (!M.invGrp.has(i.id) && inR(i.d)) invs.push({ s: o.s, p: M.invById.get(i.id) }); });
+  });
+  const ok = M.groups.filter(g => g.pays.some(id => { const t = M.txById.get(id); return t && t.date.startsWith(ym); }) || g.invs.some(id => { const p = M.invById.get(id); return p && p.date.startsWith(ym); }));
+  /* 누계 비교표 */
+  const cum = [...M.cumSet].map(k => {
+    const s = B.sups.get(k);
+    const r = { key: k, name: s.name, inv: s.invs.filter(p => p.date.startsWith(ym)), pay: [], invCum: s.invs.filter(p => inR(p.date)).reduce((a, p) => a + Math.round(+p.total || 0), 0), payCum: 0 };
+    M.all.forEach(t => { if (M.hand.has(t.id) || payOutNoInv(t)) return; const m = B.outSup.get(t.id); if (!m || m.key !== k) return; if (t.date.startsWith(ym)) r.pay.push(t); if (inR(t.date)) r.payCum += txMoney(t); });
+    r.invM = r.inv.reduce((a, p) => a + Math.round(+p.total || 0), 0); r.payM = r.pay.reduce((a, t) => a + txMoney(t), 0);
+    r.diff = r.invCum - r.payCum; r.other = paySupOther(k);
     r.state = r.other ? 'other' : (Math.abs(r.diff) <= 1000 ? 'ok' : (r.diff > 0 ? 'unpaid' : 'noinv'));
     return r;
-  }).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
-  const loose = B.O.filter(t => t.date.startsWith(ym) && payOutNeedsInv(t) && !B.outSup.has(t.id) && !payOutNoInv(t))
-    .concat(B.D.filter(t => t.date.startsWith(ym) && !B.outSup.has(t.id) && !payOutNoInv(t) && String(t.paySup || '') !== 'x'));   // ★ 업체를 못 찾은 시공비 차감
+  }).filter(r => r.invCum || r.payCum || r.inv.length || r.pay.length).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  const hand = M.all.filter(t => M.hand.has(t.id) && inR(t.date)).sort((a, b) => b.date.localeCompare(a.date));
+  const loose = B.O.filter(t => t.date.startsWith(ym) && payOutNeedsInv(t) && !B.outSup.has(t.id) && !payOutNoInv(t) && !M.hand.has(t.id))
+    .concat(B.D.filter(t => t.date.startsWith(ym) && !B.outSup.has(t.id) && !payOutNoInv(t) && String(t.paySup || '') !== 'x' && !M.hand.has(t.id)));
   const noInv = B.O.filter(t => t.date.startsWith(ym) && !B.outSup.has(t.id) && payOutNoInv(t) && (payOutNeedsInv(t) || t.noInv));
-  return { B, rows, loose, noInv };
+  return { M, B, pays, invs, ok, cum, hand, loose, noInv };
 }
 function payChkSetView(v) { filters.payChkView = v; renderSettle(); }
 function payChkToggle(k) { filters.payChkOpen = filters.payChkOpen === k ? '' : k; renderSettle(); }
 const _pcState = { unpaid: ['결제 덜 됨', 'var(--red-t)', '#fff6f5'], noinv: ['계산서 덜 받음', '#b45309', '#fff8ec'], ok: ['맞음', 'var(--gd)', '#f2fbf6'], other: ['카드·다른 방법 결제', 'var(--t3)', 'var(--soft)'] };
 function payCheckCard(ym) {
   if (!isAdmin()) return `<div class="empty"><i class="ti ti-lock"></i>출금 대조는 관리자만 볼 수 있습니다</div>`;
-  const R = payCheckMonth(ym), B = R.B;
-  const view = filters.payChkView || 'bad';
-  const nUnpaid = R.rows.filter(r => r.state === 'unpaid'), nNoinv = R.rows.filter(r => r.state === 'noinv');
-  const sumAbs = a => a.reduce((s, r) => s + Math.abs(r.diff), 0);
-  const thinN = B.outMonths[ym] || 0;
-  const invN = B.P.filter(p => p.date.startsWith(ym)).length;
-  const thin = invN >= 10 && thinN < 30;
+  const R = payCheckMonth(ym), B = R.B, M = R.M;
+  const V = ['pay', 'inv', 'cum', 'hand', 'loose', 'ok'];
+  const view = V.indexOf(filters.payChkView) >= 0 ? filters.payChkView : 'pay';
   const fd = d => esc(String(d || '').slice(5));
+  const prevTag = d => String(d || '').startsWith(ym) ? '' : ' <span class="pill" style="font-size:9.5px;padding:0 6px;background:#fff1e6;color:#b45309">이전 달</span>';
+  const sumT = a => a.reduce((s, x) => s + txMoney(x.t || x), 0);
+  const sumP = a => a.reduce((s, x) => s + Math.round(+x.p.total || 0), 0);
+  const cumBad = R.cum.filter(r => r.state === 'unpaid' || r.state === 'noinv');
+  const handTodo = R.hand.filter(t => !t.handInv);
+  const thinN = B.outMonths[ym] || 0, invN = B.P.filter(p => p.date.startsWith(ym)).length, thin = invN >= 10 && thinN < 30;
+  const sbtn = 'padding:2px 8px;font-size:11px;margin:3px 4px 0 0';
   const chip = (v, lab, n, col) => `<button class="chip ${view === v ? 'active' : ''}" onclick="payChkSetView('${v}')">${lab} <b style="color:${view === v ? 'inherit' : (n ? col : 'var(--t3)')}">${n}</b></button>`;
-  let list = R.rows;
-  if (view === 'bad') list = R.rows.filter(r => r.state === 'unpaid' || r.state === 'noinv');
-  else if (view === 'unpaid') list = nUnpaid; else if (view === 'noinv') list = nNoinv;
-  const supRow = r => {
-    const s = _pcState[r.state], open = filters.payChkOpen === r.key;
-    const det = open ? `<div style="border-top:1px dashed var(--bd);padding:8px 11px;display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px">
-        <div><div style="font-weight:700;color:var(--t2);margin-bottom:4px">이 달 받은 계산서 ${r.inv.length}장</div>
-          ${r.inv.length ? r.inv.sort((a, b) => a.date.localeCompare(b.date)).map(p => `<div>${fd(p.date)} · ${esc(p.item || '')} <b style="float:right">${fmtWon(p.total)}</b></div>`).join('') : '<div style="color:var(--t3)">없음</div>'}</div>
-        <div><div style="font-weight:700;color:var(--t2);margin-bottom:4px">이 달 보낸 돈 ${r.pay.length}건</div>
-          ${r.pay.length ? r.pay.sort((a, b) => a.date.localeCompare(b.date)).map(t => `<div>${fd(t.date)} · ${t.deduct ? '<span style="color:#6d28d9;font-weight:700">시공비 차감</span> · ' : ''}${esc(t.payer || '')} <b style="float:right">${fmtWon(txMoney(t))}</b>
-            <div style="text-align:right"><a style="font-size:10.5px;color:#2f6fed;cursor:pointer" onclick="paySetSup('${t.id}','x')">이 업체 아님</a></div></div>`).join('') : '<div style="color:var(--t3)">없음</div>'}</div>
-        <div style="grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-          <span style="color:var(--t3)">누적 (${esc(B.start.replace('-', '.'))}~${esc(ym.replace('-', '.'))}) 계산서 ${fmtWon(r.invCum)} · 보낸 돈 ${fmtWon(r.payCum)}</span>
-          ${r.customs ? `<span style="margin-left:auto;color:var(--t3)">세관 계산서는 통관업체가 대신 내서 대조하지 않습니다</span>` : `<button class="btn btn-sm btn-ghost" style="margin-left:auto;padding:2px 8px;font-size:11px" onclick="paySupOtherToggle('${esc(r.key)}')">${r.other ? '다른 방법 결제 표시 풀기' : '이 업체는 카드·다른 방법으로 결제'}</button>`}</div></div>` : '';
-    return `<div style="border:1px solid var(--bd);border-radius:10px;margin-bottom:6px;overflow:hidden">
-      <div class="tap" onclick="payChkToggle('${esc(r.key)}')" style="display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;background:${open ? s[2] : '#fff'}">
-        <i class="ti ti-chevron-${open ? 'down' : 'right'}" style="color:var(--t3)"></i>
-        <div style="min-width:0;flex:1"><div style="font-weight:800;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div>
-          <div style="font-size:11px;color:var(--t3)">이 달 계산서 ${fmtWon(r.invM)} (${r.inv.length}장) · 보낸 돈 ${fmtWon(r.payM)} (${r.pay.length}건)</div></div>
-        <div style="text-align:right;white-space:nowrap"><span class="pill" style="font-size:10.5px;color:${s[1]};background:${s[2]};border:1px solid ${s[1]}">${s[0]}</span>
-          ${r.state === 'unpaid' || r.state === 'noinv' ? `<div style="font-size:13px;font-weight:800;color:${s[1]};margin-top:2px">${fmtWon(Math.abs(r.diff))}원</div>` : ''}</div>
-      </div>${det}</div>`;
-  };
-  let body;
-  if (view === 'loose') {
+  const grpBy = (arr) => { const m = new Map(); arr.forEach(x => { let g = m.get(x.s.key); if (!g) { g = { s: x.s, list: [] }; m.set(x.s.key, g); } g.list.push(x); }); return [...m.values()]; };
+  let body = '';
+  if (view === 'pay') {
+    const G = grpBy(R.pays).map(g => Object.assign(g, { sum: sumT(g.list) })).sort((a, b) => b.sum - a.sum);
+    body = G.length ? G.map(g => `<div style="border:1px solid var(--bd);border-radius:10px;margin-bottom:7px;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:8px;padding:8px 11px;background:#fff8ec"><b style="flex:1;min-width:0;font-size:13.5px">${esc(g.s.name)}</b>
+          <span style="font-size:11.5px;color:var(--t3)">${g.list.length}건</span><b style="color:#b45309">${fmtWon(g.sum)}원</b></div>
+        ${g.list.sort((a, b) => a.t.date.localeCompare(b.t.date)).map(x => { const t = x.t, m = B.outSup.get(t.id) || {}; return `<div style="padding:7px 11px;border-top:1px solid var(--bd);font-size:12.5px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="color:var(--t3)">${fd(t.date)}</span>${prevTag(t.date)}${t.deduct ? '<span class="pill" style="font-size:10px;background:#f3e8ff;color:#6d28d9">시공비 차감</span>' : ''}<b>${esc(t.payer || '-')}</b>
+            ${m.how === 'name' ? '<span style="font-size:10.5px;color:var(--t3)">(이름으로 추정)</span>' : ''}<b style="margin-left:auto">${fmtWon(txMoney(t))}원</b></div>
+          <div><button class="btn btn-sm" style="${sbtn}" onclick="openPayLink('pay','${t.id}')"><i class="ti ti-link"></i>계산서 연결</button><button class="btn btn-sm btn-ghost" style="${sbtn}" onclick="payMarkHand('${t.id}')"><i class="ti ti-writing"></i>수기 계산서</button><button class="btn btn-sm btn-ghost" style="${sbtn}" onclick="payMarkNoInv('${t.id}',false)"><i class="ti ti-file-off"></i>계산서 없는 게 맞음</button><button class="btn btn-sm btn-ghost" style="${sbtn}" onclick="paySetSup('${t.id}','x')">이 업체 아님</button></div></div>`; }).join('')}
+        <div style="padding:5px 11px;border-top:1px dashed var(--bd);text-align:right"><a style="font-size:11px;color:#2f6fed;cursor:pointer" onclick="payCumToggle('${esc(g.s.key)}',true)">이 업체는 누계로 보기</a></div></div>`).join('')
+      : `<div class="empty"><i class="ti ti-circle-check"></i>계산서를 못 받은 출금이 없습니다</div>`;
+  } else if (view === 'inv') {
+    const G = grpBy(R.invs).map(g => Object.assign(g, { sum: sumP(g.list) })).sort((a, b) => b.sum - a.sum);
+    body = G.length ? G.map(g => `<div style="border:1px solid var(--bd);border-radius:10px;margin-bottom:7px;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:8px;padding:8px 11px;background:#fff6f5"><b style="flex:1;min-width:0;font-size:13.5px">${esc(g.s.name)}</b>
+          <span style="font-size:11.5px;color:var(--t3)">${g.list.length}장</span><b style="color:var(--red-t)">${fmtWon(g.sum)}원</b></div>
+        ${g.list.sort((a, b) => a.p.date.localeCompare(b.p.date)).map(x => { const p = x.p; return `<div style="padding:6px 11px;border-top:1px solid var(--bd);font-size:12.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span style="color:var(--t3)">${fd(p.date)}</span>${prevTag(p.date)}<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px">${esc(p.item || '')}</span><b style="margin-left:auto">${fmtWon(p.total)}원</b>
+          <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="openPayLink('inv','${p.id}')"><i class="ti ti-link"></i>출금 연결</button></div>`; }).join('')}
+        <div style="padding:5px 11px;border-top:1px dashed var(--bd);display:flex;gap:12px;justify-content:flex-end"><a style="font-size:11px;color:#2f6fed;cursor:pointer" onclick="paySupOtherToggle('${esc(g.s.key)}')">카드·다른 방법으로 결제하는 업체</a><a style="font-size:11px;color:#2f6fed;cursor:pointer" onclick="payCumToggle('${esc(g.s.key)}',true)">이 업체는 누계로 보기</a></div></div>`).join('')
+      : `<div class="empty"><i class="ti ti-circle-check"></i>결제 안 된 계산서가 없습니다</div>`;
+  } else if (view === 'cum') {
+    const rows = R.cum.map(r => {
+      const s = _pcState[r.state], open = filters.payChkOpen === r.key;
+      const det = open ? `<tr><td colspan="6" style="background:${s[2]};padding:8px 11px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px">
+          <div><div style="font-weight:700;color:var(--t2);margin-bottom:4px">이 달 받은 계산서 ${r.inv.length}장</div>${r.inv.length ? r.inv.slice().sort((a, b) => a.date.localeCompare(b.date)).map(p => `<div>${fd(p.date)} · ${esc(p.item || '')} <b style="float:right">${fmtWon(p.total)}</b></div>`).join('') : '<div style="color:var(--t3)">없음</div>'}</div>
+          <div><div style="font-weight:700;color:var(--t2);margin-bottom:4px">이 달 보낸 돈 ${r.pay.length}건</div>${r.pay.length ? r.pay.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => `<div>${fd(t.date)} · ${esc(t.payer || '')} <b style="float:right">${fmtWon(txMoney(t))}</b><div style="text-align:right"><a style="font-size:10.5px;color:#2f6fed;cursor:pointer" onclick="paySetSup('${t.id}','x')">이 업체 아님</a></div></div>`).join('') : '<div style="color:var(--t3)">없음</div>'}</div>
+          <div style="grid-column:1/-1;display:flex;gap:12px;justify-content:flex-end"><a style="font-size:11px;color:#2f6fed;cursor:pointer" onclick="paySupOtherToggle('${esc(r.key)}')">${r.other ? '다른 방법 결제 표시 풀기' : '카드·다른 방법으로 결제하는 업체'}</a><a style="font-size:11px;color:#2f6fed;cursor:pointer" onclick="payCumToggle('${esc(r.key)}',false)">정확 대조로 바꾸기</a></div></div></td></tr>` : '';
+      return `<tr class="tap" style="cursor:pointer" onclick="payChkToggle('${esc(r.key)}')"><td style="white-space:nowrap;max-width:190px;overflow:hidden;text-overflow:ellipsis"><i class="ti ti-chevron-${open ? 'down' : 'right'}" style="color:var(--t3)"></i> <b>${esc(r.name)}</b></td>
+        <td style="text-align:right">${fmtWon(r.invCum)}</td><td style="text-align:right">${fmtWon(r.payCum)}</td>
+        <td style="text-align:right;font-weight:800;color:${s[1]}">${r.state === 'ok' || r.state === 'other' ? '—' : (r.diff > 0 ? '+' : '−') + fmtWon(Math.abs(r.diff))}</td>
+        <td style="text-align:right;color:var(--t3);font-size:11.5px">${fmtWon(r.invM)} / ${fmtWon(r.payM)}</td>
+        <td><span class="pill" style="font-size:10.5px;color:${s[1]};background:${s[2]};border:1px solid ${s[1]}">${s[0]}</span></td></tr>${det}`;
+    }).join('');
+    body = R.cum.length ? `<div class="tbl-wrap" style="overflow-x:auto"><table class="tbl" style="min-width:640px;font-size:12.5px">
+        <thead><tr><th>업체</th><th style="text-align:right">누적 계산서</th><th style="text-align:right">누적 보낸 돈</th><th style="text-align:right">차이</th><th style="text-align:right">이 달 계산서 / 보낸 돈</th><th>상태</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div style="font-size:11.5px;color:var(--t3);margin-top:6px">차이 <b style="color:var(--red-t)">+</b> = 계산서는 받았는데 돈을 덜 보냄 · <b style="color:#b45309">−</b> = 돈은 보냈는데 계산서를 덜 받음 · 누적은 ${esc((B.start || '').replace('-', '.'))}부터 · 줄을 누르면 이 달 내역</div>`
+      : `<div class="empty"><i class="ti ti-table"></i>누계로 보는 업체가 없습니다</div>`;
+  } else if (view === 'hand') {
+    const names = payHandList();
+    body = `<div style="font-size:12px;color:var(--t2);margin-bottom:8px">수기 계산서를 주는 분: ${names.length ? names.map(n => `<span class="pill" style="font-size:11px;margin-right:4px">${esc(n)} <a style="cursor:pointer;color:var(--t3)" onclick="payHandRemove('${esc(n)}')">✕</a></span>`).join('') : '<span style="color:var(--t3)">없음</span>'}
+        <span style="color:var(--t3)">· 적요에 이 이름이 들어간 출금은 업체 대조에서 빼고 여기 모읍니다. 수기 계산서를 받았으면 체크하세요.</span></div>`
+      + (R.hand.length ? R.hand.map(t => `<label style="display:flex;align-items:center;gap:9px;border:1px solid var(--bd);border-radius:10px;padding:8px 11px;margin-bottom:6px;cursor:pointer;background:${t.handInv ? '#f2fbf6' : '#fff'}">
+          <input type="checkbox" ${t.handInv ? 'checked' : ''} onchange="payHandToggle('${t.id}',this.checked)" style="width:18px;height:18px">
+          <span style="color:var(--t3);font-size:12px">${fd(t.date)}</span>${prevTag(t.date)}<b style="font-size:13px">${esc(t.payer || '')}</b>
+          <b style="margin-left:auto">${fmtWon(txMoney(t))}원</b><span style="font-size:11px;color:${t.handInv ? 'var(--gd)' : '#b45309'};white-space:nowrap">${t.handInv ? '수기 계산서 받음' : '아직 안 받음'}</span></label>`).join('')
+        : `<div class="empty"><i class="ti ti-writing"></i>수기 계산서 출금이 없습니다</div>`);
+  } else if (view === 'loose') {
     body = R.loose.length ? R.loose.map(t => {
       const amt = txMoney(t);
       const cand = [...B.sups.values()].map(s => ({ s, sc: payNameScore(s, t) + (s.invs.some(p => Math.round(+p.total || 0) === amt) ? 5 : 0) })).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 3);
@@ -16419,28 +16553,135 @@ function payCheckCard(ym) {
         ${cand.length ? `<div style="font-size:11.5px;color:var(--t2);margin-top:6px">이 업체에 보낸 돈일까요? ${cand.map(x => `<button class="btn btn-sm" style="margin:3px 4px 0 0;padding:2px 8px;font-size:11.5px" onclick="paySetSup('${t.id}','${esc(x.s.key)}')"><i class="ti ti-link"></i> ${esc(x.s.name)}</button>`).join('')}</div>`
           : `<div style="font-size:11.5px;color:var(--t3);margin-top:5px">계산서를 보낸 업체 중에 비슷한 이름이 없습니다 — 계산서를 아직 못 받았을 수 있습니다</div>`}
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
-          <button class="btn btn-sm" style="padding:2px 8px;font-size:11.5px" onclick="payMarkNoInv('${t.id}',false)"><i class="ti ti-file-off"></i>계산서 없는 게 맞음 (이 건만)</button>
+          <button class="btn btn-sm" style="padding:2px 8px;font-size:11.5px" onclick="openPayLink('pay','${t.id}')"><i class="ti ti-link"></i>계산서 연결</button>
+          <button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11.5px" onclick="payMarkHand('${t.id}')"><i class="ti ti-writing"></i>수기 계산서</button>
+          <button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11.5px" onclick="payMarkNoInv('${t.id}',false)"><i class="ti ti-file-off"></i>계산서 없는 게 맞음 (이 건만)</button>
           <button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11.5px" onclick="payMarkNoInv('${t.id}',true)">이 상대는 늘 계산서 없음</button>
         </div></div>`;
     }).join('') : `<div class="empty"><i class="ti ti-circle-check"></i>업체를 못 찾은 출금이 없습니다</div>`;
     if (R.noInv.length) body += `<div style="font-size:11.5px;color:var(--t3);margin-top:10px">계산서 없는 출금 ${R.noInv.length}건: ${R.noInv.map(t => `${fd(t.date)} ${esc(t.payer || '')} ${fmtWon(txMoney(t))} ${payOutForeign(t) ? '(해외 송금)' : `<a style="color:#2f6fed;cursor:pointer" onclick="payUnmarkNoInv('${t.id}')">되돌리기</a>`}`).join(' · ')}</div>`;
-  } else body = list.length ? list.map(supRow).join('') : `<div class="empty"><i class="ti ti-circle-check"></i>${view === 'bad' ? '어긋난 업체가 없습니다' : '해당하는 업체가 없습니다'}</div>`;
+  } else {   // ok — 짝 맞은 것 (확인용)
+    body = R.ok.length ? R.ok.map(g => {
+      const ps = g.pays.map(id => M.txById.get(id)).filter(Boolean), is = g.invs.map(id => M.invById.get(id)).filter(Boolean);
+      const sup = is[0] ? is[0].supplier : '';
+      return `<div style="border:1px solid var(--bd);border-radius:10px;padding:8px 11px;margin-bottom:6px;font-size:12px">
+        <div style="display:flex;gap:8px;align-items:center"><b style="font-size:13px">${esc(sup || '-')}</b>${g.how === 'manual' ? '<span class="pill" style="font-size:10px">직접 연결</span>' : ''}<b style="margin-left:auto;color:var(--gd)">${fmtWon(is.reduce((a, p) => a + Math.round(+p.total || 0), 0))}원</b></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px">
+          <div>${is.map(p => `<div>계산서 ${fd(p.date)} · ${fmtWon(p.total)}</div>`).join('')}</div>
+          <div>${ps.map(t => `<div>출금 ${fd(t.date)} · ${esc(t.payer || '')} · ${fmtWon(txMoney(t))}</div>`).join('')}</div></div>
+        ${g.how === 'manual' ? `<div style="text-align:right"><a style="font-size:11px;color:#2f6fed;cursor:pointer" onclick="payUnlink('${g.pays.join(',')}')">연결 풀기</a></div>` : ''}</div>`;
+    }).join('') : `<div class="empty"><i class="ti ti-inbox"></i>이 달에 짝 맞은 것이 없습니다</div>`;
+  }
+  const sumPays = sumT(R.pays), sumInvs = sumP(R.invs);
   return `
     <div class="banner info" style="margin-bottom:11px;font-size:12px"><i class="ti ti-info-circle"></i><span style="flex:1;min-width:0">
-      <b>업체마다</b> 받은 매입 계산서 합계와 통장에서 보낸 돈 합계를 <b>${esc((B.start || '').replace('-', '.'))}부터 쌓아서</b> 맞춰 봅니다.
-      <b style="color:var(--red-t)">결제 덜 됨</b> = 계산서는 받았는데 돈을 덜 보냄 · <b style="color:#b45309">계산서 덜 받음</b> = 돈은 보냈는데 계산서를 덜 받음.
-      <br>출금이 어느 업체 것인지는 적요 이름으로 찾습니다. 틀리면 업체를 펼쳐 «이 업체 아님», 못 찾은 출금은 «업체 못 찾은 출금»에서 골라 주세요 — 한 번 고르면 다음부터 자동입니다.
-      <br><b style="color:#6d28d9">시공비 차감</b> 정산한 금액도 그 시공팀에 <b>보낸 돈</b>으로 셉니다 (견적서 증빙 › 시공비 차감 정산).</span></div>
-    ${thin ? `<div class="banner warn" style="margin-bottom:10px;font-size:12.5px"><i class="ti ti-alert-triangle"></i><span style="flex:1;min-width:0">이 달 출금 기록이 <b>${thinN}건</b>뿐입니다 (계산서 ${invN}장). 출금 통장 엑셀을 아직 안 올렸으면 «결제 덜 됨»으로 잘못 나옵니다 — 통장 내역에서 출금 파일을 먼저 올려 주세요.</span></div>` : ''}
-    <div class="stat-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:11px">
-      <button class="stat tap" onclick="payChkSetView('unpaid')"><div class="ic r"><i class="ti ti-file-alert"></i></div><div class="v" style="font-size:17px;color:${nUnpaid.length ? 'var(--red-t)' : 'var(--gd)'}">${nUnpaid.length}곳</div><div class="l">결제 덜 된 업체</div><div class="s">${fmtWon(sumAbs(nUnpaid))}원</div></button>
-      <button class="stat tap" onclick="payChkSetView('noinv')"><div class="ic b"><i class="ti ti-file-off"></i></div><div class="v" style="font-size:17px;color:${nNoinv.length ? '#b45309' : 'var(--gd)'}">${nNoinv.length}곳</div><div class="l">계산서 덜 받은 업체</div><div class="s">${fmtWon(sumAbs(nNoinv))}원</div></button>
-      <button class="stat tap" onclick="payChkSetView('loose')"><div class="ic g"><i class="ti ti-question-mark"></i></div><div class="v" style="font-size:17px;color:${R.loose.length ? '#b45309' : 'var(--gd)'}">${R.loose.length}건</div><div class="l">업체 못 찾은 출금</div><div class="s">${fmtWon(R.loose.reduce((a, t) => a + txMoney(t), 0))}원</div></button>
+      받은 매입 계산서와 통장에서 보낸 돈을 <b>금액이 원 단위까지 같은 것끼리</b> 짝짓습니다 (1:1 · 몰아서 결제 · 나눠서 결제). 이름은 후보를 좁히는 데만 씁니다.
+      <b style="color:#b45309">계산서 못 받은 출금</b>을 챙기면 됩니다. ${esc((B.start || '').replace('-', '.'))}부터 이 달까지 남은 것이 나옵니다.
+      <br>통관·물류처럼 한 번에 섞어서 보내는 업체는 <b>누계 비교표</b>로, 수기 계산서만 주는 분은 <b>수기 계산서</b>에서 봅니다.</span></div>
+    ${thin ? `<div class="banner warn" style="margin-bottom:10px;font-size:12.5px"><i class="ti ti-alert-triangle"></i><span style="flex:1;min-width:0">이 달 출금 기록이 <b>${thinN}건</b>뿐입니다 (계산서 ${invN}장). 출금 통장 엑셀을 아직 안 올렸으면 «결제 안 된 계산서»로 잘못 나옵니다.</span></div>` : ''}
+    <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:11px">
+      <button class="stat tap" onclick="payChkSetView('pay')"><div class="ic b"><i class="ti ti-file-off"></i></div><div class="v" style="font-size:17px;color:${R.pays.length ? '#b45309' : 'var(--gd)'}">${R.pays.length}건</div><div class="l">계산서 못 받은 출금</div><div class="s">${fmtWon(sumPays)}원</div></button>
+      <button class="stat tap" onclick="payChkSetView('inv')"><div class="ic r"><i class="ti ti-file-alert"></i></div><div class="v" style="font-size:17px;color:${R.invs.length ? 'var(--red-t)' : 'var(--gd)'}">${R.invs.length}장</div><div class="l">결제 안 된 계산서</div><div class="s">${fmtWon(sumInvs)}원</div></button>
+      <button class="stat tap" onclick="payChkSetView('cum')"><div class="ic g"><i class="ti ti-table"></i></div><div class="v" style="font-size:17px;color:${cumBad.length ? '#b45309' : 'var(--gd)'}">${cumBad.length}곳</div><div class="l">누계 어긋난 업체</div><div class="s">누계 업체 ${R.cum.length}곳</div></button>
+      <button class="stat tap" onclick="payChkSetView('hand')"><div class="ic g"><i class="ti ti-writing"></i></div><div class="v" style="font-size:17px;color:${handTodo.length ? '#b45309' : 'var(--gd)'}">${handTodo.length}건</div><div class="l">수기 계산서 미확인</div><div class="s">${fmtWon(handTodo.reduce((a, t) => a + txMoney(t), 0))}원</div></button>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-      ${chip('bad', '어긋난 업체', nUnpaid.length + nNoinv.length, 'var(--red-t)')}${chip('all', '이 달 전체 업체', R.rows.length, 'var(--t2)')}${chip('loose', '업체 못 찾은 출금', R.loose.length, '#b45309')}
+      ${chip('pay', '계산서 못 받은 출금', R.pays.length, '#b45309')}${chip('inv', '결제 안 된 계산서', R.invs.length, 'var(--red-t)')}${chip('cum', '누계 비교표', cumBad.length, '#b45309')}${chip('hand', '수기 계산서', handTodo.length, '#b45309')}${chip('loose', '업체 못 찾은 출금', R.loose.length, '#b45309')}${chip('ok', '짝 맞은 것', R.ok.length, 'var(--gd)')}
     </div>
     <div>${body}</div>`;
+}
+/* ── 직접 짝짓기 — 출금에서 계산서를 / 계산서에서 출금을 고른다 ── */
+let _plCtx = null;
+function openPayLink(mode, id) {
+  const M = payMatchBuild(), B = M.B;
+  const DAY = 864e5, dn = d => Date.parse(d + 'T00:00:00') / DAY;
+  let head = '', cands = [], target = 0;
+  if (mode === 'pay') {
+    const t = M.txById.get(id); if (!t) return;
+    target = txMoney(t);
+    const m = B.outSup.get(t.id), keys = new Set();
+    if (m) keys.add(m.key);
+    [...B.sups.values()].map(s => ({ s, sc: payNameScore(s, t) })).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 4).forEach(x => keys.add(x.s.key));
+    B.P.forEach(p => { if (!M.invGrp.has(p.id) && keys.has(paySupKey(p)) && Math.abs(dn(p.date) - dn(t.date)) <= 120) cands.push({ id: p.id, d: p.date, a: Math.round(+p.total || 0), l: (p.supplier || '') + ' · ' + (p.item || '') }); });
+    B.P.forEach(p => { if (!M.invGrp.has(p.id) && !keys.has(paySupKey(p)) && Math.abs(Math.round(+p.total || 0) - target) <= PAYCHK_TOL) cands.push({ id: p.id, d: p.date, a: Math.round(+p.total || 0), l: (p.supplier || '') + ' · ' + (p.item || '') + ' (금액 같음)' }); });
+    head = `출금 <b>${esc(t.date)}</b> · ${esc(t.payer || '')} · <b>${fmtWon(target)}원</b> — 이 돈에 해당하는 계산서를 고르세요`;
+  } else {
+    const p = M.invById.get(id); if (!p) return;
+    target = Math.round(+p.total || 0); const k = paySupKey(p), s = B.sups.get(k);
+    M.all.forEach(t => {
+      if (M.payGrp.has(t.id) || M.hand.has(t.id) || Math.abs(dn(t.date) - dn(p.date)) > 120) return;
+      const m = B.outSup.get(t.id);
+      const near = (m && m.key === k) || (!m && s && payNameScore(s, t) > 0) || Math.abs(txMoney(t) - target) <= PAYCHK_TOL;
+      if (near && (payOutNeedsInv(t) || t.deduct || (m && m.key === k))) cands.push({ id: t.id, d: t.date, a: txMoney(t), l: (t.payer || '') + (m && m.key !== k ? ' (다른 업체로 잡힘)' : '') });
+    });
+    head = `계산서 <b>${esc(p.date)}</b> · ${esc(p.supplier || '')} · <b>${fmtWon(target)}원</b> — 이 계산서 값으로 보낸 출금을 고르세요`;
+  }
+  cands.sort((a, b) => a.d.localeCompare(b.d));
+  _plCtx = { mode, id, target, cands };
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-link"></i>${mode === 'pay' ? '계산서 연결' : '출금 연결'}</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12.5px;color:var(--t2);margin-bottom:9px;line-height:1.5">${head}</div>
+    <div style="max-height:46vh;overflow-y:auto;border:1px solid var(--bd);border-radius:10px">${cands.length ? cands.map((c, i) => `<label style="display:flex;gap:8px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--bd);font-size:12.5px;cursor:pointer">
+        <input type="checkbox" class="pl-c" data-i="${i}" onchange="payLinkSum()" style="width:17px;height:17px"><span style="color:var(--t3);white-space:nowrap">${esc(c.d.slice(5))}</span>
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.l)}</span><b style="white-space:nowrap">${fmtWon(c.a)}</b></label>`).join('')
+      : `<div class="empty" style="padding:16px">고를 수 있는 ${mode === 'pay' ? '계산서' : '출금'}가 없습니다</div>`}</div>
+    <div id="pl-sum" style="font-size:12.5px;margin:9px 2px">고른 합계 <b>0</b>원 / ${fmtWon(target)}원</div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="savePayLink()"><i class="ti ti-link"></i>연결</button></div>`);
+}
+function payLinkSum() {
+  if (!_plCtx) return;
+  const s = [...document.querySelectorAll('.pl-c:checked')].reduce((a, e) => a + (((_plCtx.cands[+e.dataset.i] || {}).a) || 0), 0);
+  const box = el('pl-sum'); if (!box) return;
+  const ok = Math.abs(s - _plCtx.target) <= PAYCHK_TOL;
+  box.innerHTML = `고른 합계 <b style="color:${ok ? 'var(--gd)' : (s ? '#b45309' : 'inherit')}">${fmtWon(s)}</b>원 / ${fmtWon(_plCtx.target)}원 ${ok ? '<span style="color:var(--gd);font-weight:700">· 딱 맞음</span>' : (s ? `<span style="color:#b45309">· 차이 ${fmtWon(Math.abs(s - _plCtx.target))}원</span>` : '')}`;
+}
+async function savePayLink() {
+  if (!_plCtx) return;
+  const pick = [...document.querySelectorAll('.pl-c:checked')].map(e => _plCtx.cands[+e.dataset.i]).filter(Boolean);
+  if (!pick.length) { toast('하나 이상 고르세요'); return; }
+  const s = pick.reduce((a, c) => a + c.a, 0);
+  if (Math.abs(s - _plCtx.target) > PAYCHK_TOL && !confirm(`고른 합계 ${fmtWon(s)}원이 ${fmtWon(_plCtx.target)}원과 ${fmtWon(Math.abs(s - _plCtx.target))}원 다릅니다.\n그래도 연결할까요?`)) return;
+  const by = (me && me.name) || '', at = Date.now();
+  if (_plCtx.mode === 'pay') {
+    const p0 = (state.purchases || []).find(p => p.id === pick[0].id);
+    const patch = { payInv: pick.map(c => c.id), payInvBy: by, payInvAt: at };
+    if (p0) patch.paySup = paySupKey(p0);
+    await Store.update('banktx', _plCtx.id, patch);
+  } else {
+    const p = (state.purchases || []).find(x => x.id === _plCtx.id); const k = p ? paySupKey(p) : '';
+    for (const c of pick) {
+      const t = (state.banktx || []).find(x => x.id === c.id); if (!t) continue;
+      const L = Array.isArray(t.payInv) ? t.payInv.slice() : []; if (L.indexOf(_plCtx.id) < 0) L.push(_plCtx.id);
+      await Store.update('banktx', t.id, Object.assign({ payInv: L, payInvBy: by, payInvAt: at }, k ? { paySup: k } : {}));
+    }
+  }
+  _plCtx = null; closeModal(); toast('연결했습니다');
+}
+async function payUnlink(ids) {
+  if (!confirm('직접 지은 연결을 풀까요?')) return;
+  for (const id of String(ids || '').split(',').filter(Boolean)) await Store.update('banktx', id, { payInv: [] });
+  toast('연결을 풀었습니다');
+}
+/* ── 수기 계산서 ── */
+async function payMarkHand(tid) {
+  const t = (state.banktx || []).find(x => x.id === tid); if (!t) return;
+  const guess = String(t.payer || '').replace(/[0-9０-９／\/(),，.\s（）]/g, '').replace(/운송|운임|기사님|기사|님/g, '');
+  const nm = (prompt('수기 계산서를 주는 분의 이름 (통장 적요에 들어가는 글자)\n예: 이병길', guess) || '').trim();
+  if (!nm) return;
+  if (_pcNorm(nm).length < 2) { toast('두 글자 이상 적어 주세요'); return; }
+  const L = payHandList(); if (L.indexOf(nm) < 0) await payMetaSave('handInvPayers', { items: L.concat([nm]) });
+  toast('«' + nm + '» 출금은 수기 계산서 목록으로 모읍니다');
+}
+async function payHandRemove(nm) {
+  if (!confirm('«' + nm + '» 을(를) 수기 계산서 목록에서 뺄까요?\n그 분 출금은 다시 업체 대조로 돌아갑니다.')) return;
+  await payMetaSave('handInvPayers', { items: payHandList().filter(x => x !== nm) });
+}
+async function payHandToggle(tid, on) { await Store.update('banktx', tid, { handInv: !!on, handInvBy: (me && me.name) || '', handInvAt: Date.now() }); }
+/* ── 업체별 «누계로 보기 / 정확 대조로» ── */
+async function payCumToggle(key, toCum) {
+  const C = payMetaList('payCumBiz').filter(x => x !== key), E = payMetaList('payExactBiz').filter(x => x !== key);
+  if (toCum) C.push(key); else E.push(key);
+  await payMetaSave('payCumBiz', { items: C }); await payMetaSave('payExactBiz', { items: E });
+  toast(toCum ? '누계 비교표로 옮겼습니다' : '정확 대조로 옮겼습니다');
 }
 async function paySetSup(tid, key) {
   const t = (state.banktx || []).find(x => x.id === tid); if (!t) return;
