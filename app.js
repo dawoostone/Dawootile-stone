@@ -864,7 +864,7 @@ async function sendToChulgo(kind, refId) {
   } else {
     const outs = (state.transactions || []).filter(t => t.type === 'out' && (t.shipId || t.id) === refId); if (!outs.length) return;
     const t0 = outs[0];
-    p = { kind: 'outbound', client: t0.targetName || '', content: outs.map(x => `${x.itemName || ''} ${+x.jang || 0}장${x.lot ? ' 롯' + x.lot : ''}`).join(', '), qty: outs.reduce((a, b) => a + (+b.jang || 0), 0), memo: t0.note || '', dest: t0.dest || t0.factory || '', refDate: t0.date || '' };
+    p = { kind: 'outbound', client: t0.targetName || '', content: outs.map(x => `${x.itemName || ''} ${+x.jang || 0}${txUnit(x)}${x.lot ? ' 롯' + x.lot : ''}`).join(', '), qty: outs.reduce((a, b) => a + (+b.jang || 0), 0), memo: t0.note || '', dest: t0.dest || t0.factory || '', refDate: t0.date || '' };
   }
   const payload = Object.assign({ source: 'dawoo-tile-stone', company: '다우세라믹앤석재', sender: (me && me.name) || '', refId, sentAt: Date.now(), status: 'requested' }, p);
   try {
@@ -1630,7 +1630,7 @@ function custStockBody(list) {
     if (i.restockDate) { const p = String(i.restockDate).split('-'); if (p.length === 3) { const rcol = inStock ? '#2f6fed' : 'var(--amber-t)'; restock = `<div style="font-size:11px;color:${rcol};margin-top:3px;font-weight:600"><i class="ti ti-truck-delivery" style="font-size:12px;vertical-align:-1px"></i> 재입고 예정 ${+p[1]}/${+p[2]}</div>`; } }
     return `<tr>
       <td><div style="font-weight:600;color:var(--t1);word-break:keep-all">${esc(i.name)}</div>${i.spec ? `<div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(i.spec)}</div>` : ''}${restock}</td>
-      <td style="text-align:right;white-space:nowrap"><div style="font-weight:700;color:${inStock ? 'var(--t1)' : 'var(--t3)'}">${jang}장</div></td>
+      <td style="text-align:right;white-space:nowrap"><div style="font-weight:700;color:${inStock ? 'var(--t1)' : 'var(--t3)'}">${jang}${itemUnit(itemCat(i))}</div></td>
       ${showPrice ? `<td style="text-align:right;white-space:nowrap">${(() => { const p = custUnitPrice(i); return p != null
         ? `<div style="font-weight:700;color:var(--gd)">${fmtWon(p)}</div><div style="font-size:10px;color:var(--t3)">장당 · VAT 별도</div>`
         : `<div style="color:var(--t3);font-size:11.5px">문의</div>`; })()}</td>` : ''}
@@ -2745,7 +2745,7 @@ function mrowLotRefresh() {
     const info = row.querySelector('.m-info');
     if (info) {
       const it = state.inventory.find(x => x.name === mat); const q = parseFloat(row.querySelector('.m-qty').value) || 0;
-      info.innerHTML = it ? ('가용 <b style="color:' + (availJang(it) <= 0 ? 'var(--red-t)' : 'var(--gd)') + '">' + availJang(it) + '장</b> / 실재고 ' + (+it.jang || 0) + '장' + (q > 0 ? ' · 헤베 ' + (q * (+it.hebePerJang || 0)).toFixed(2) + '㎡' : '')) : (mat ? '<span style="color:var(--amber-t)">재고에 없는 자재 (입고 시 자동 전환)</span>' : '');
+      info.innerHTML = it ? ('가용 <b style="color:' + (availJang(it) <= 0 ? 'var(--red-t)' : 'var(--gd)') + '">' + availJang(it) + itemUnit(itemCat(it)) + '</b> / 실재고 ' + (+it.jang || 0) + itemUnit(itemCat(it)) + (q > 0 ? ' · 헤베 ' + (q * (+it.hebePerJang || 0)).toFixed(2) + '㎡' : '')) : (mat ? '<span style="color:var(--amber-t)">재고에 없는 자재 (입고 시 자동 전환)</span>' : '');
     }
   });
   shipDepotHint();
@@ -2859,7 +2859,7 @@ function siteOptions(sel) {
 /* 등록된 품목 select 옵션 */
 function itemOptions(sel) {
   return '<option value="">자재 선택…</option>' + state.inventory.slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-    .map(i => `<option value="${esc(i.id)}" ${sel === i.id ? 'selected' : ''}>${esc(i.name)} (${esc(i.spec || '')} · 재고 ${+i.jang || 0}장)</option>`).join('');
+    .map(i => `<option value="${esc(i.id)}" ${sel === i.id ? 'selected' : ''}>${esc(i.name)} (${esc(i.spec || '')} · 재고 ${+i.jang || 0}${itemUnit(itemCat(i))})</option>`).join('');
 }
 
 /* ---------- 홈 ---------- */
@@ -3943,6 +3943,20 @@ function catType(cat) {
 function itemCatDefault() { const d = itemCatDefs().find(x => x.type === '세라믹'); return d ? d.name : '세라믹'; }
 function itemCat(it) { return (it && it.cat) ? it.cat : itemCatDefault(); }
 function itemUnit(cat) { const t = catType(cat); return (t === '세면대' || t === '기타') ? '개' : '장'; }
+/* ★ 2026-12-01 사용자: "gabo 왜 수량 장으로 나오지? 개로 바꿔줘"
+   출고·입고 기록에 찍히는 단위를 그 재고 품목의 종류대로 (GABO 같은 기타형·세면대형 = 개, 나머지 = 장) */
+function unitOfItem(id, name) {
+  const inv = state.inventory || [];
+  const it = (id && inv.find(x => x.id === id)) || (name && inv.find(x => x.name === name));
+  return it ? itemUnit(itemCat(it)) : '장';
+}
+function txUnit(t) { return unitOfItem(t && t.itemId, t && t.itemName); }
+/* 여러 품목 합계 — 단위가 섞이면 «12장 · 4개» */
+function qtyUnitSum(list) {
+  const m = {}; (list || []).forEach(t => { const u = txUnit(t); m[u] = (m[u] || 0) + (+t.jang || 0); });
+  const ks = Object.keys(m); if (!ks.length) return '0장';
+  return ks.sort((a, b) => (a === '장' ? -1 : 1) - (b === '장' ? -1 : 1)).map(u => (Math.round(m[u] * 10) / 10) + u).join(' · ');
+}
 function catIsCeramicLike(cat) { const t = catType(cat); return t === '세라믹' || t === '석재'; }   // 헤베(㎡)·패턴 사용
 function catUsesSpec(cat) { return catType(cat) !== '기타'; }   // 규격: 세라믹·석재·무늬목·세면대
 function catUsesStone(cat) { return catType(cat) === '세면대'; }   // 석종(자재종류) 선택
@@ -4189,7 +4203,7 @@ function inListHtml() {
   const q = (filters.inSearch || '').trim().toLowerCase();
   const list = inFiltered();
   if (!list.length) return `<div class="empty"><i class="ti ti-inbox"></i>${q ? '검색 결과가 없습니다' : (inMonthLabel() + ' 입고 내역 없음')}</div>`;
-  return list.map(t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd)"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>${esc(t.itemName)} +${(+t.hebe || 0).toFixed(1)}㎡ (${+t.jang || 0}장)</b><span>${esc(t.date)} · 롯트 ${esc(t.lot || '-')} · ${esc(t.vendor || '')} · ${esc(t.by || '')}</span></div>${isAdmin() ? `<button class="x" onclick="delIn('${t.id}')" aria-label="삭제"><i class="ti ti-trash" style="font-size:16px;color:var(--red-t)"></i></button>` : ''}</div>`).join('');
+  return list.map(t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd)"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>${esc(t.itemName)} +${(+t.hebe || 0).toFixed(1)}㎡ (${+t.jang || 0}${txUnit(t)})</b><span>${esc(t.date)} · 롯트 ${esc(t.lot || '-')} · ${esc(t.vendor || '')} · ${esc(t.by || '')}</span></div>${isAdmin() ? `<button class="x" onclick="delIn('${t.id}')" aria-label="삭제"><i class="ti ti-trash" style="font-size:16px;color:var(--red-t)"></i></button>` : ''}</div>`).join('');
 }
 /* 검색어 입력 시 목록만 교체 (한글 입력 끊김 방지) */
 function filterInList() {
@@ -4413,12 +4427,12 @@ function openItemForm(id) {
     <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center"><span><i class="ti ti-alert-square-rounded" style="color:#d64545"></i> 파손 재고 <b style="color:#b42318">${damagedStock(it.name)}장</b></span><button class="btn btn-ghost btn-sm" type="button" onclick="openDamageForm('${it.id}')"><i class="ti ti-arrow-right-bar"></i>파손 처리</button></div>
     ${isAdmin() ? `<div class="sec-label"><i class="ti ti-history"></i>재고 조정 내역 <span style="font-weight:500;color:var(--t3)">(관리자)</span></div>
     ${(() => { const adjs = txns.filter(t => t.type === 'adjust').sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)); return adjs.length ? adjs.map(t => { const d = +t.jang || 0; return `<div class="alert-i b" style="margin-bottom:6px"><div class="ai" style="color:${d >= 0 ? 'var(--gd)' : 'var(--red-t)'}"><i class="ti ti-adjustments"></i></div><div class="at"><b style="color:${d >= 0 ? 'var(--gd)' : 'var(--red-t)'}">${d > 0 ? '+' : ''}${d}장</b><span>${esc(t.date || '')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ''}${t.pattern ? ' · 패턴 ' + esc(t.pattern) : ''} · ${esc(t.note || '')} · ${esc(t.by || '')}</span></div><button class="btn btn-ghost btn-sm" type="button" onclick="event.stopPropagation();delAdjust('${t.id}')" title="되돌리기"><i class="ti ti-arrow-back-up"></i></button></div>`; }).join('') : `<div style="font-size:12.5px;color:var(--t3);padding:2px 0 8px">조정 내역이 없습니다</div>`; })()}` : ''}
-    <div class="sec-label"><i class="ti ti-logout"></i>출고 내역 <span style="font-weight:500;color:var(--t3)">· 누적 ${totalOut}장</span></div>
+    <div class="sec-label"><i class="ti ti-logout"></i>출고 내역 <span style="font-weight:500;color:var(--t3)">· 누적 ${totalOut}${it ? itemUnit(itemCat(it)) : '장'}</span></div>
     <div style="font-size:11.5px;color:var(--t3);margin-bottom:6px"><i class="ti ti-info-circle"></i> 출고를 탭하면 롯트·패턴을 지정해 미지정을 해소할 수 있습니다</div>
-    ${txnRowsWithMore(outs, 'out-more', t => { const dmg = (t.damaged === true) || (t.damaged === undefined && /파손/.test(t.note || '')); return `<div class="alert-i b" style="margin-bottom:6px;cursor:pointer" onclick="openOutEdit('${t.id}')" title="탭하면 롯트·패턴 지정"><div class="ai"><i class="ti ti-logout"></i></div><div class="at"><b>${+t.jang || 0}장${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${dmg ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손</span>` : ''}</b><span>${esc(t.date || '')} · ${esc(t.targetName || '-')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ' · <span style="color:var(--red-t)">롯트 미지정</span>'}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`; }, '출고 내역 없음')}
+    ${txnRowsWithMore(outs, 'out-more', t => { const dmg = (t.damaged === true) || (t.damaged === undefined && /파손/.test(t.note || '')); return `<div class="alert-i b" style="margin-bottom:6px;cursor:pointer" onclick="openOutEdit('${t.id}')" title="탭하면 롯트·패턴 지정"><div class="ai"><i class="ti ti-logout"></i></div><div class="at"><b>${+t.jang || 0}${txUnit(t)}${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${dmg ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손</span>` : ''}</b><span>${esc(t.date || '')} · ${esc(t.targetName || '-')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ' · <span style="color:var(--red-t)">롯트 미지정</span>'}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`; }, '출고 내역 없음')}
     <div class="sec-label" style="margin-top:14px"><i class="ti ti-login"></i>입고 내역</div>
     <div style="font-size:11.5px;color:var(--t3);margin-bottom:6px"><i class="ti ti-info-circle"></i> 입고 내역을 탭하면 롯트·패턴을 수정할 수 있습니다</div>
-    ${txnRowsWithMore(ins, 'in-more', t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd);margin-bottom:6px;cursor:pointer" onclick="openInEdit('${t.id}')" title="탭하면 롯트·패턴 수정"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>+${+t.jang || 0}장${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}</b><span>${esc(t.date || '')} · 롯트 ${esc(t.lot || '-')} · ${esc(t.by || '')}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`, '입고 내역 없음')}
+    ${txnRowsWithMore(ins, 'in-more', t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd);margin-bottom:6px;cursor:pointer" onclick="openInEdit('${t.id}')" title="탭하면 롯트·패턴 수정"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>+${+t.jang || 0}${txUnit(t)}${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}</b><span>${esc(t.date || '')} · 롯트 ${esc(t.lot || '-')} · ${esc(t.by || '')}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`, '입고 내역 없음')}
     ` : ''}
     <div class="frm-foot">
       ${it && isAdmin() ? `<button class="btn btn-danger" onclick="delItem('${id}')"><i class="ti ti-trash"></i></button>` : ''}
@@ -4449,7 +4463,7 @@ function openDamageForm(id) {
   const cur = damagedStock(it.name);
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-alert-square-rounded" style="color:#d64545"></i>파손 처리</h3><button class="x" onclick="closeModal()">×</button></div>
-    <div style="font-size:13px;color:var(--t2);margin-bottom:12px"><b style="color:var(--t1)">${esc(it.name)}</b> · 실재고 ${+it.jang || 0}장 · 현재 파손 <b style="color:#b42318">${cur}장</b></div>
+    <div style="font-size:13px;color:var(--t2);margin-bottom:12px"><b style="color:var(--t1)">${esc(it.name)}</b> · 실재고 ${+it.jang || 0}${itemUnit(itemCat(it))} · 현재 파손 <b style="color:#b42318">${cur}${itemUnit(itemCat(it))}</b></div>
     <div class="frm">
       <div class="fld"><label>구분</label><select id="dm-dir"><option value="1">파손 처리 (정상 → 파손)</option><option value="-1">파손 복구 (파손 → 정상)</option></select></div>
       <div class="fld"><label>장수</label><input id="dm-jang" inputmode="numeric" value="1"></div>
@@ -4536,7 +4550,7 @@ async function submitInEdit(id) {
 async function delInTxn(id) {
   if (!isAdmin()) { toast('관리자만 삭제할 수 있습니다'); return; }
   const t = state.transactions.find(x => x.id === id && x.type === 'in'); if (!t) return;
-  if (!guardDelete(`이 입고를 삭제할까요?\n${t.itemName} +${+t.jang || 0}장 · ${t.date || ''}\n실재고에서 차감됩니다.`)) return;
+  if (!guardDelete(`이 입고를 삭제할까요?\n${t.itemName} +${+t.jang || 0}${txUnit(t)} · ${t.date || ''}\n실재고에서 차감됩니다.`)) return;
   const it = state.inventory.find(i => i.id === t.itemId || i.name === t.itemName);
   if (it) await Store.update('inventory', it.id, { jang: (+it.jang || 0) - (+t.jang || 0) });
   await Store.remove('transactions', id);
@@ -4551,7 +4565,7 @@ function openAdjustForm(id) {
   const depots = depotStock(it.name).map(d => d.depot);
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-adjustments"></i>재고 조정 (실사 보정)</h3><button class="x" onclick="closeModal()">×</button></div>
-    <div style="font-size:13px;color:var(--t2);margin-bottom:12px"><b style="color:var(--t1)">${esc(it.name)}</b> · 실재고 ${+it.jang || 0}장</div>
+    <div style="font-size:13px;color:var(--t2);margin-bottom:12px"><b style="color:var(--t1)">${esc(it.name)}</b> · 실재고 ${+it.jang || 0}${itemUnit(itemCat(it))}</div>
     <div class="frm">
       <div class="fld"><label>구분</label><select id="aj-dir" onchange="ajDirChange()"><option value="1">증가 (＋ 총재고)</option><option value="-1">감소 (－ 총재고)</option><option value="move">창고 이동 (총량 불변)</option></select></div>
       <div class="fld"><label>장수</label><input id="aj-jang" inputmode="numeric" value="1"></div>
@@ -5139,8 +5153,8 @@ function shipSlipListHtml() {
           <div style="font-size:12px;color:var(--t3);margin-top:2px">${esc(g.date)}${g.dest ? ' · → ' + esc(g.dest) : ''} · ${esc(g.by || '')}</div></div>
         ${isAdmin() ? `<button class="x" onclick="delShipGroup('${g.key}')" aria-label="삭제"><i class="ti ti-trash" style="font-size:16px;color:var(--red-t)"></i></button>` : ''}
       </div>
-      <div style="margin-top:7px;font-size:13px">${g.items.map(t => `<div style="color:var(--t2)">· ${esc(t.itemName)} <b style="color:var(--t1)">${+t.jang || 0}장</b>${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${t.lot ? ` · 롯트 ${esc(t.lot)}` : ''}${t.pattern ? ` · 패턴 ${esc(t.pattern)}` : ''}</div>`).join('')}</div>
-      ${g.items.length > 1 ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px;text-align:right">합계 ${totJang}장 · ${totHebe.toFixed(1)}㎡</div>` : ''}
+      <div style="margin-top:7px;font-size:13px">${g.items.map(t => `<div style="color:var(--t2)">· ${esc(t.itemName)} <b style="color:var(--t1)">${+t.jang || 0}${txUnit(t)}</b>${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${t.lot ? ` · 롯트 ${esc(t.lot)}` : ''}${t.pattern ? ` · 패턴 ${esc(t.pattern)}` : ''}</div>`).join('')}</div>
+      ${g.items.length > 1 ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px;text-align:right">합계 ${qtyUnitSum(g.items)}${totHebe ? ' · ' + totHebe.toFixed(1) + '㎡' : ''}</div>` : ''}
       <div style="margin-top:9px;text-align:right"><button class="btn btn-sm" onclick="printShipSlip('${g.key}')"><i class="ti ti-printer"></i>출고증 인쇄</button></div>
     </div>`;
   }).join('') + reqHtml;
@@ -5986,7 +6000,7 @@ function qAvailText(name) {
   if (!it) return '';
   const av = availJang(it); const hebe = +(av * (+it.hebePerJang || 0)).toFixed(1);
   const col = av <= 0 ? '#c0341d' : (av <= (+it.safeJang || 0) ? '#b45309' : '#0f766e');
-  return `<span style="color:${col};font-weight:600"><i class="ti ti-packages" style="font-size:12px;vertical-align:-1px"></i> 가용 ${av}장${hebe ? ` · ${hebe}㎡` : ''}${av <= 0 ? ' (재고 없음)' : ''}</span>`;
+  return `<span style="color:${col};font-weight:600"><i class="ti ti-packages" style="font-size:12px;vertical-align:-1px"></i> 가용 ${av}${itemUnit(itemCat(it))}${hebe ? ` · ${hebe}㎡` : ''}${av <= 0 ? ' (재고 없음)' : ''}</span>`;
 }
 /* ── 고른 자재는 이름을 못 고치게 잠근다 ────────────────────
    이름을 손으로 고치면 저장할 때 `quoteLearnPrice()` 가 그 이름으로 단가표에 새 항목을
@@ -18835,7 +18849,7 @@ function shipReportList() {
 function shipReport() {
   const list = shipReportList();
   const tj = list.reduce((a, b) => a + (+b.jang || 0), 0), th = list.reduce((a, b) => a + (+b.hebe || 0), 0);
-  if (el('r-body')) el('r-body').innerHTML = list.length ? list.map(t => `<tr style="cursor:pointer" onclick="openOutEdit('${t.id}')" title="탭하면 롯트·패턴·장수 수정"><td>${esc(t.date || '')}</td><td><b>${esc(t.targetName || '')}</b></td><td>${esc(t.itemName || '')}${t.lot || t.pattern ? `<div style="font-size:10.5px;color:var(--t3)">${[t.lot ? '롯트 ' + esc(t.lot) : '', t.pattern ? '패턴 ' + esc(t.pattern) : ''].filter(Boolean).join(' · ')}</div>` : ''}</td><td>${+t.jang || 0}장</td><td>${(+t.hebe || 0).toFixed(1)}㎡</td><td>${esc(t.dest || t.factory || '')}</td></tr>`).join('') : `<tr><td colspan="6"><div class="empty" style="padding:18px"><i class="ti ti-search-off"></i>해당 출고 내역이 없습니다</div></td></tr>`;
+  if (el('r-body')) el('r-body').innerHTML = list.length ? list.map(t => `<tr style="cursor:pointer" onclick="openOutEdit('${t.id}')" title="탭하면 롯트·패턴·장수 수정"><td>${esc(t.date || '')}</td><td><b>${esc(t.targetName || '')}</b></td><td>${esc(t.itemName || '')}${t.lot || t.pattern ? `<div style="font-size:10.5px;color:var(--t3)">${[t.lot ? '롯트 ' + esc(t.lot) : '', t.pattern ? '패턴 ' + esc(t.pattern) : ''].filter(Boolean).join(' · ')}</div>` : ''}</td><td>${+t.jang || 0}${txUnit(t)}</td><td>${(+t.hebe || 0).toFixed(1)}㎡</td><td>${esc(t.dest || t.factory || '')}</td></tr>`).join('') : `<tr><td colspan="6"><div class="empty" style="padding:18px"><i class="ti ti-search-off"></i>해당 출고 내역이 없습니다</div></td></tr>`;
   if (el('r-sum')) el('r-sum').innerHTML = `${list.length}건 · 합계 <b style="color:var(--t1)">${tj}장 · ${th.toFixed(1)}㎡</b>`;
   if (el('r-daily')) {
     const dmap = {};
@@ -18953,7 +18967,7 @@ function outTripInfo(t) {
 function outTripHtml(t) {
   const same = outSameSlip(t).filter(x => x.id !== t.id);
   const trip = outTripInfo(t);
-  const line = x => `${esc(x.itemName || '')} <b>${+x.jang || 0}장</b>${x.lot ? ' · 롯트 ' + esc(x.lot) : ''}${x.pattern ? ' · 패턴 ' + esc(x.pattern) : ''}`;
+  const line = x => `${esc(x.itemName || '')} <b>${+x.jang || 0}${txUnit(x)}</b>${x.lot ? ' · 롯트 ' + esc(x.lot) : ''}${x.pattern ? ' · 패턴 ' + esc(x.pattern) : ''}`;
   const rq = r => {
     const its = (r.items || []).map(i => esc(i.name || '') + ' ' + (+i.qty || 0) + '장').join(', ');
     const _wh = String(r.dispatchDest || r.destOrig || r.siteAddr || '').trim();
@@ -19127,7 +19141,7 @@ function printShipSlip(key) {
   let rows = items.map((t, i) => `<tr>
       <td class="c">${i + 1}</td>
       <td class="l">${e(t.itemName)}</td>
-      <td class="c">${e(t.unit || '㎡')}</td>
+      <td class="c">${e(t.unit || (txUnit(t) === '개' ? '개' : '㎡'))}</td>
       <td class="c">${e(t.spec)}</td>
       <td class="r">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td>
       <td class="r">${+t.jang || 0}</td>
@@ -21611,7 +21625,7 @@ async function submitShip() {
 async function delShip(id) {
   if (!isAdmin()) { toast('관리자만 삭제할 수 있습니다'); return; }
   const t = state.transactions.find(x => x.id === id); if (!t) return;
-  if (!guardDelete(`이 출고를 삭제할까요?\n${t.itemName} ${t.jang}장 · ${t.date}\n재고 연동분은 자동 복구됩니다.`)) return;
+  if (!guardDelete(`이 출고를 삭제할까요?\n${t.itemName} ${t.jang}${txUnit(t)} · ${t.date}\n재고 연동분은 자동 복구됩니다.`)) return;
   if (t.itemId) { const it = state.inventory.find(i => i.id === t.itemId); if (it) await Store.update('inventory', it.id, { jang: (+it.jang || 0) + (+t.jang || 0) }); }
   await Store.remove('transactions', id);
   const key = t.shipId || t.id;
@@ -21667,7 +21681,7 @@ async function delShipGroup(key) {
   if (!isAdmin()) { toast('관리자만 삭제할 수 있습니다'); return; }
   const list = state.transactions.filter(t => t.type === 'out' && (t.shipId || t.id) === key);
   if (!list.length) return;
-  if (!guardDelete(`이 출고(${list.length}건)를 삭제할까요?\n${list.map(t => `${t.itemName} ${t.jang}장`).join(', ')}\n재고 연동분은 자동 복구됩니다.`)) return;
+  if (!guardDelete(`이 출고(${list.length}건)를 삭제할까요?\n${list.map(t => `${t.itemName} ${t.jang}${txUnit(t)}`).join(', ')}\n재고 연동분은 자동 복구됩니다.`)) return;
   for (const t of list) {
     if (t.itemId) { const it = state.inventory.find(i => i.id === t.itemId); if (it) await Store.update('inventory', it.id, { jang: (+it.jang || 0) + (+t.jang || 0) }); }
     await Store.remove('transactions', t.id);
@@ -21681,7 +21695,7 @@ async function delShipGroup(key) {
 async function delIn(id) {
   if (!isAdmin()) { toast('관리자만 삭제할 수 있습니다'); return; }
   const t = state.transactions.find(x => x.id === id); if (!t) return;
-  if (!guardDelete(`이 입고를 삭제할까요?\n${t.itemName} ${t.jang}장 · 롯트 ${t.lot || '-'} · ${t.date}\n재고에서 그만큼 되돌립니다. (수정하려면 삭제 후 다시 입고)`)) return;
+  if (!guardDelete(`이 입고를 삭제할까요?\n${t.itemName} ${t.jang}${txUnit(t)} · 롯트 ${t.lot || '-'} · ${t.date}\n재고에서 그만큼 되돌립니다. (수정하려면 삭제 후 다시 입고)`)) return;
   if (t.itemId) { const it = state.inventory.find(i => i.id === t.itemId); if (it) await Store.update('inventory', it.id, { jang: (+it.jang || 0) - (+t.jang || 0) }); }
   await Store.remove('transactions', id);
   toast('입고 삭제됨 (재고 되돌림)');
