@@ -3951,6 +3951,18 @@ function unitOfItem(id, name) {
   return it ? itemUnit(itemCat(it)) : '장';
 }
 function txUnit(t) { return unitOfItem(t && t.itemId, t && t.itemName); }
+/* 출고 요청서(출고관리) 품목 — 예전엔 모두 '장'으로 저장됐다. 재고 품목(또는 «GABO …»처럼 종류 이름으로 시작하는 품명)이
+   개 단위 종류면 '개'로 보여 준다. 그 밖의 단위(㎡·식 등)는 저장된 그대로 */
+function reqItemUnit(it) {
+  const u = String((it && it.unit) || '').trim();
+  if (u && u !== '장' && u !== '개') return u;
+  const nm = String((it && it.name) || '').trim(); if (!nm) return u;
+  const inv = (state.inventory || []).find(x => _normName(x.name) === _normName(nm));
+  if (inv) return itemUnit(itemCat(inv));
+  const lo = nm.toLowerCase();
+  const d = itemCatDefs().filter(c => c.name && lo.indexOf(c.name.toLowerCase()) === 0).sort((a, b) => b.name.length - a.name.length)[0];
+  return d ? itemUnit(d.name) : u;
+}
 /* 여러 품목 합계 — 단위가 섞이면 «12장 · 4개» */
 function qtyUnitSum(list) {
   const m = {}; (list || []).forEach(t => { const u = txUnit(t); m[u] = (m[u] || 0) + (+t.jang || 0); });
@@ -21608,7 +21620,7 @@ async function submitShip() {
          롯트 번호가 찍혔다. 이제 규격은 자재의 «진짜 규격», 롯트·패턴은 따로 싣는다. */
       const qItems = rows.map(r => {
         const inv = (state.inventory || []).find(i => _normName(i.name) === _normName(r.name));
-        return { name: r.name, qty: r.qty, spec: (inv && inv.spec) ? String(inv.spec) : '', unit: '장', lot: (r.lot || '').trim(), pattern: (r.pattern || '').trim() };
+        return { name: r.name, qty: r.qty, spec: (inv && inv.spec) ? String(inv.spec) : '', unit: inv ? itemUnit(itemCat(inv)) : '장', lot: (r.lot || '').trim(), pattern: (r.pattern || '').trim() };
       });
       await Store.add('chulgoReqs', { docNo: chulgoNextDocNo('출고'), reqType: '출고', client: targetName, items: qItems, status: '대기열', stockApplied: true, sourceShipId: shipId, dispatchDest: dest, destOrig: dest, siteAddr: siteAddr, noSlip: noSlip, schedDate: date, memo: note || '', sender: (me && me.name) || '', createdAt: Date.now() });
     } catch (e) { }
@@ -22335,7 +22347,7 @@ function chulgoReqCard(r, forWarehouse) {
   const cls = st === '완료' ? 'p-done' : (st === '확인' ? 'p-prog' : (st === '지시' ? 'p-hold' : 'p-wait'));
   const urg = r.urgency || (r.urgent ? '긴급' : '보통');
   const urgBadge = urg === '즉시' ? '<span class="pill" style="background:#fde8e8;color:#a01212;font-size:10px">즉시</span> ' : (urg === '긴급' ? '<span class="pill" style="background:#fde8e8;color:#c0341d;font-size:10px">긴급</span> ' : '');
-  const items = (r.items || []).map(it => `<div style="font-size:12.5px;color:var(--t2)">· <b style="color:var(--t1)">${esc(it.name)}</b> ${+it.qty || 0}${it.unit ? esc(it.unit) : ''}${it.spec ? ` <span style="color:var(--t3)">(${esc(it.spec)})</span>` : ''}</div>`).join('');
+  const items = (r.items || []).map(it => `<div style="font-size:12.5px;color:var(--t2)">· <b style="color:var(--t1)">${esc(it.name)}</b> ${+it.qty || 0}${esc(reqItemUnit(it))}${it.spec ? ` <span style="color:var(--t3)">(${esc(it.spec)})</span>` : ''}</div>`).join('');
   const when = r.createdAt ? new Date(+r.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   const fl = r.flags || {}; const flTxt = [fl.basin ? '세면대' : '', fl.pack ? '포장' : '', fl.pallet ? '파렛트' : ''].filter(Boolean).join(' · ');
   const sub = [r.schedDate ? '예정 ' + r.schedDate : '', r.companyDispatch ? '🚚 업체 배차' : (r.driver ? '기사 ' + r.driver : ''), r.loadTime ? '상차 ' + r.loadTime : '', r.dispatchDest ? '→ ' + r.dispatchDest : ''].filter(Boolean).join(' · ');
@@ -22403,7 +22415,7 @@ function chulgoPrint(id) {
   const _cgQ = (_cgTx && _cgTx.quoteId) ? (state.quotes || []).find(x => x.id === _cgTx.quoteId) : null;
   const _cgSite = _slipVal(r, 'siteAddr', _slipVal(_cgTx, 'siteAddr', (_cgQ && _cgQ.siteAddr) || ''));
   const _cgNo = !!(Object.prototype.hasOwnProperty.call(r, 'noSlip') ? r.noSlip : (_cgTx && _cgTx.noSlip));
-  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(it.name)}</td><td class="c">${e(cgSpecOf(it))}</td><td class="c">${cgLotPatCell(it, e)}</td><td class="r">${e(it.qty)}</td><td class="c">${e(it.unit)}</td></tr>`).join('');
+  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(it.name)}</td><td class="c">${e(cgSpecOf(it))}</td><td class="c">${cgLotPatCell(it, e)}</td><td class="r">${e(it.qty)}</td><td class="c">${e(reqItemUnit(it))}</td></tr>`).join('');
   for (let i = items.length; i < MIN; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title} ${e(r.client)} ${e(r.docNo)}</title>
 <style>
@@ -22478,7 +22490,7 @@ function chulgoDispatchCard(g, forWarehouse) {
   const multiStop = (g.stops || []).length > 1;
   const items = (g.stops || []).map(s => `<div style="margin-top:7px">
       <div style="font-size:12.5px;font-weight:700;color:#1b4fb0"><i class="ti ti-map-pin" style="font-size:13px;vertical-align:-1px"></i> ${esc(s.client)}${s.dest ? ' <span style="color:var(--t2)">· 하차 ' + esc(s.dest) + '</span>' : ''}</div>
-      ${s.items.map(it => `<div style="font-size:12.5px;color:var(--t2);padding-left:5px">· <b style="color:var(--t1)">${esc(it.name)}</b> ${+it.qty || 0}${esc(it.unit || '')}${it.spec ? ` <span style="color:var(--t3)">(${esc(it.spec)})</span>` : ''}</div>`).join('')}
+      ${s.items.map(it => `<div style="font-size:12.5px;color:var(--t2);padding-left:5px">· <b style="color:var(--t1)">${esc(it.name)}</b> ${+it.qty || 0}${esc(reqItemUnit(it))}${it.spec ? ` <span style="color:var(--t3)">(${esc(it.spec)})</span>` : ''}</div>`).join('')}
     </div>`).join('');
   const when = g.dispatchedAt ? new Date(+g.dispatchedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   const veh = [g.companyDispatch ? '🚚 업체 배차' : (g.driver ? '기사 ' + g.driver : ''), g.loadTime ? '상차 ' + g.loadTime : '', multiStop ? '하차지 ' + g.stops.length + '곳' : ''].filter(Boolean).join(' · ');
@@ -22644,7 +22656,7 @@ function chulgoPrintDispatch(dispatchId) {
     rows += `<tr class="grp"><td colspan="6"><span class="gl">거래처</span><b>${e(s.client)}</b><span class="gc">${(s.items || []).length}품목</span></td></tr>`;
     (s.items || []).forEach(it => { no++; const lp = cgLotPatOf(it);
       const tags = lp.any ? `<div class="tags">${lp.lot ? `<span class="tag"><i>롯트</i>${e(lp.lot)}</span>` : ''}${lp.pat ? `<span class="tag"><i>패턴</i>${e(lp.pat)}</span>` : ''}</div>` : '';
-      rows += `<tr><td class="no">${no}</td><td class="nm"><div class="nmt">${e(it.name)}</div>${tags}</td><td class="c">${e(cgSpecOf(it))}</td><td class="qty">${e(it.qty)}</td><td class="c">${e(it.unit)}</td><td class="dest">${g.companyDispatch ? '업체 직접 수령' : e(s.dest)}</td></tr>`; });
+      rows += `<tr><td class="no">${no}</td><td class="nm"><div class="nmt">${e(it.name)}</div>${tags}</td><td class="c">${e(cgSpecOf(it))}</td><td class="qty">${e(it.qty)}</td><td class="c">${e(reqItemUnit(it))}</td><td class="dest">${g.companyDispatch ? '업체 직접 수령' : e(s.dest)}</td></tr>`; });
   });
   const MIN = Math.max(4, no);
   for (let i = no; i < MIN; i++) rows += `<tr class="blank"><td class="no">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
@@ -22756,7 +22768,7 @@ function chulgoSchedOf(r) {
   return (r && r.createdAt) ? new Date(+r.createdAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : '';
 }
 function chulgoQueueRow(r) {
-  const items = (r.items || []).map(it => `${esc(it.name)} ${+it.qty || 0}${esc(it.unit || '')}`).join(', ');
+  const items = (r.items || []).map(it => `${esc(it.name)} ${+it.qty || 0}${esc(reqItemUnit(it))}`).join(', ');
   return `<label class="cq-item" style="display:flex;gap:9px;align-items:flex-start;padding:9px 8px;border-bottom:0.5px solid var(--bd)">
     <input type="checkbox" class="cq-chk" value="${r.id}" onchange="dspSyncSched(true)" style="width:19px;height:19px;margin-top:2px">
     <div style="flex:1;min-width:0"><div style="font-weight:600;font-size:13.5px">${r.urgent ? '<span class="pill" style="background:#fde8e8;color:#c0341d;font-size:10px">긴급</span> ' : ''}${esc(r.client || '-')}</div>
