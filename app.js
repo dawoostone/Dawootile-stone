@@ -5201,8 +5201,12 @@ function txThickKey(t) {
   const it = invByName(t.itemName);
   const spec = t.spec || (it ? it.spec : '') || '';
   const isBasin = /세면대/.test(t.itemName || '') || (it && catType(itemCat(it)) === '세면대');
+  if (!isBasin && it && itemUnit(itemCat(it)) === '개') { const c = itemCat(it); return c === '기타' ? '부자재' : c; }   // ★ 2026-12-01 GABO 등 개 단위 종류는 따로 (개)
   return isBasin ? '세면대' : (parseThick(t.itemName, spec) || '기타');
 }
+/* 두께 칸의 단위 — 두께(12T 등)·기타 = 장 / 세면대·GABO 등 개 단위 종류 = 개 */
+function thickKeyUnit(k) { k = String(k || ''); if (k === '세면대' || k === '부자재') return '개'; if (k === '기타' || /^\d/.test(k)) return '장'; return itemUnit(k); }
+function thickKeyLabel(k) { k = String(k || ''); return /^\d/.test(k) ? k.replace('T', '티') : k; }
 /* 두께 칸 줄세우기 — 두꺼운 것부터, 세면대·기타는 뒤로 */
 function thickOrder(a, b) {
   const n = k => { const m = String(k).match(/^(\d+)T$/); return m ? +m[1] : -1; };
@@ -5227,8 +5231,8 @@ function thickChipsHtml(agg) {
   const keys = Object.keys(agg.m).sort((a, b) => rank(b) - rank(a));
   if (!keys.length) return '<span style="color:var(--t3)">출고 없음</span>';
   return keys.map(k => {
-    const unit = k === '세면대' ? '개' : '장';
-    const label = k === '세면대' ? '세면대' : (k === '기타' ? '기타' : k.replace('T', '티'));
+    const unit = thickKeyUnit(k);
+    const label = thickKeyLabel(k);
     const col = k === '세면대' ? 'background:#eef7ee;color:#256b2a' : (k === '기타' ? 'background:#f2f2f0;color:#555' : 'background:#eaf1ff;color:#1b4fb0');
     return `<span style="display:inline-block;${col};border-radius:7px;padding:2px 8px;font-size:12.5px;font-weight:700;margin:2px 4px 2px 0">${esc(label)} <b>${agg.m[k]}</b>${unit}</span>`;
   }).join('');
@@ -5387,7 +5391,7 @@ function thickMonthTableHtml(yr, big) {
   const gTot = mTot.reduce((a, b) => a + b, 0);
   /* 장수는 0.32장처럼 소수가 나올 수 있다(부분 재단) → 딱 떨어지지 않으면 소수 한 자리까지 */
   const nf = v => v ? (Math.round(v * 10) / 10).toLocaleString('ko-KR') : '·';
-  const unit = k => k === '세면대' ? '개' : '장';
+  const unit = k => thickKeyUnit(k);
   const body = rows.map(r => `<tr>
     <td style="position:sticky;left:0;background:#fff;white-space:nowrap"><b>${esc(r.key)}</b></td>
     ${r.mm.map(v => `<td style="text-align:right;${v ? '' : 'color:#dfe6e2'}">${nf(v)}</td>`).join('')}
@@ -18785,7 +18789,7 @@ function downloadMonthlyXls() {
   html += `<tr>${TH('구분', 90)}${Array.from({ length: 12 }, (_, i) => TH((i + 1) + '월', 55)).join('')}${TH('합계', 70)}</tr>`;
   html += `<tr>${TD('<b>장수(장)</b>')}${mJang.map(v => TD(v, R + ';mso-number-format:\\#\\,\\#\\#0')).join('')}${TD('<b>' + mJang.reduce((a, b) => a + b, 0) + '</b>', R)}</tr>`;
   html += `<tr>${TD('<b>헤베(㎡)</b>')}${mHebe.map(v => TD(v.toFixed(1), R)).join('')}${TD('<b>' + mHebe.reduce((a, b) => a + b, 0).toFixed(1) + '</b>', R)}</tr>`;
-  thickKeys.forEach(k => { const arr = thick[k]; const unit = k === '세면대' ? '개' : '장'; const lab = k === '세면대' ? '세면대' : (k === '기타' ? '기타' : k.replace('T', '티')); html += `<tr>${TD(lab + '(' + unit + ')')}${arr.map(v => TD(v || '', R)).join('')}${TD('<b>' + arr.reduce((a, b) => a + b, 0) + '</b>', R)}</tr>`; });
+  thickKeys.forEach(k => { const arr = thick[k]; const unit = thickKeyUnit(k); const lab = thickKeyLabel(k); html += `<tr>${TD(lab + '(' + unit + ')')}${arr.map(v => TD(v || '', R)).join('')}${TD('<b>' + arr.reduce((a, b) => a + b, 0) + '</b>', R)}</tr>`; });
   html += `</table>`;
   // 상위 제품
   html += `<table style="border-collapse:collapse;margin-top:12px"><tr><td colspan="6" style="font-weight:bold;padding:4px">■ 출고 상위 제품 (${label})</td></tr>`;
