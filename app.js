@@ -16359,7 +16359,7 @@ function _pcYmAdd(ym, k) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + 
    ★ 계산서·출금 기록 자체는 고치지 않는다. 꼬리표(paySup·payInv·noInv·handInv)와 설정(appmeta)만 붙인다.
    ══════════════════════════════════════════════════════════ */
 const PAYCHK_TOL = 10;
-const PAYCHK_CUM_NAME_RE = /로지스|쉬핑|쉽핑|해운|항공|포워딩|관세|물류|티엔씨/;
+const PAYCHK_CUM_NAME_RE = /로지스|쉬핑|쉽핑|해운|항공|포워딩|관세|물류|티엔씨|네이버/;   // 네이버 = 광고비 선충전(30만 원씩) · 계산서는 한 달 사용액 → 금액이 맞을 수 없다
 const PAYCHK_CUM_ITEM_RE = /적출|운임|통관|THC|D\/O|창고료|보관료|하역|CFS|해상/i;
 function payHandList() { const m = (state.appmeta || []).find(x => x.key === 'handInvPayers'); return (m && Array.isArray(m.items)) ? m.items : ['이병길']; }
 function payHandWho(t) { const n = _pcNorm(t && t.payer); if (!n) return ''; return payHandList().find(h => { const k = _pcNorm(h); return k && n.indexOf(k) >= 0; }) || ''; }
