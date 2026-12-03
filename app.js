@@ -115,7 +115,7 @@ function itemCategory(name) {
        돌 품목은 한 줄도 없었다. 그런데도 석재 매출로 집계돼 4,101만 중 145만이 섞여 있었다.
        이제 「잔석」만 적으면 세라믹으로 잡힌다.
        ★ 「포천석 잔석」처럼 돌 이름이 같이 적혀 있으면 그 돌 이름(포천석)에 걸려 여전히 석재다. */
-    if (/통관|관세|clearance/i.test(t)) out = '통관비용';
+    if (/통관|관세|clearance/i.test(t) || /^(부가가치세|지원가산세|D\/?O|적출료|SHUTTLE|경과보관료|제주선임|취급수수료|기타경비)/i.test(String(name || '').trim())) out = '통관비용';   // ★ 통관 견적의 비용 줄
     else if (/gabo/i.test(t) && !/타공|가공/.test(t)) out = 'GABO';      // ★ 2026-12-03 GABO 폽업·트랩·수전 — 세면대·세라믹에서 뗀다
     else if (/외벽/.test(t)) out = '외벽타일';
     else if (/무늬목/.test(t)) out = '무늬목';
@@ -135,11 +135,10 @@ function isGoodsCat(c) { return c === '세라믹' || c === '세면대' || c === 
 /* ── 견적 한 건을 분류별 금액으로 쪼갠다 ──
    → { '세라믹': {sup, tot}, '세면대': {sup, tot}, … }  (그 견적에 있는 분류만 들어간다)
    공급가(sup)는 품목 금액을 그대로 더하고, 합계(tot, 부가세·할인 반영)는 품목 금액 비율대로 나눈다.
-   품목이 하나도 없으면 견적서에 고른 분류칸으로 통째로 넣는다. */
+   품목이 하나도 없으면 세라믹으로 센다 (2026-12-03 — 견적서 양식 칸은 매출 분류에 안 쓴다). */
 function quoteCatSplit(q) {
   const out = {};
   const add = (c, sup, tot) => { const o = out[c] || (out[c] = { sup: 0, tot: 0 }); o.sup += sup; o.tot += tot; };
-  const c0 = qcatNorm(q && q.category);
   const its = ((q && q.items) || []).filter(it => (it.name || '').trim());
   /* ★ 환불이 붙은 견적은 «환불 뺀 금액»으로 센다 — 공급가도 같은 비율로 줄인다 */
   const _raw = Math.round(+((q && q.total) || 0)), _net = quoteNetTotal(q);
@@ -150,11 +149,11 @@ function quoteCatSplit(q) {
      견적서 양식(category)·품목·금액은 그대로다 — 통계·필터·배지만 바뀐다. */
   const _fix = String((q && q.catFix) || '').trim();
   if (_fix && LCATS.indexOf(_fix) >= 0) { add(_fix, sup0, tot0); return out; }
-  if (c0 === '통관비용') { add('통관비용', sup0, tot0); return out; }   // 통관 견적은 통째로 통관비용
-  if (!its.length) { add(QCATS.indexOf(c0) >= 0 ? c0 : '세라믹', sup0, tot0); return out; }
-  /* ★ 2026-11-27 사용자: "통관비용이랑 세라믹은 같이 묶지 말고"
-     통관비용 품목이 하나라도 든 견적은 수입 통관 건이다 — 같이 적힌 물건값·이송비까지 통째로 «통관비용»으로 센다. */
-  if (its.some(it => itemCategory(it.name) === '통관비용')) { add('통관비용', sup0, tot0); return out; }
+  /* ★★ 2026-12-03 사용자: "템플릿이랑 좀 별개로 했으면 좋겠음" → «양식과 매출 분류 완전 분리»
+     견적서 양식(분류 칸: 세라믹·세면대·석재·통관비용)은 견적서 모양만 정한다. 매출 분류는 «품목»(또는 위 «분류 지정»)으로만.
+     예전 규칙 두 개를 뺐다 — ① 통관비용 양식이면 견적 통째로 통관비용 ② 통관 품목이 하나라도 있으면 통째로 통관비용.
+     이제 통관 견적 안의 «수입 세라믹 자재비»는 세라믹, «관세·부가가치세·D/O·적출료·수수료»는 통관비용으로 나뉜다. */
+  if (!its.length) { add('세라믹', sup0, tot0); return out; }
   let sumAll = 0; its.forEach(it => sumAll += Math.round(+it.amt || 0));
   its.forEach(it => { const amt = Math.round(+it.amt || 0); if (!amt && sumAll) return;   /* ★ 0원 줄(서비스로 넣어 준 GABO 폽업 등)은 그 분류 «건수»로 세지 않는다 */
     add(itemCategory(it.name), amt, sumAll ? Math.round(tot0 * (amt / sumAll)) : 0); });
