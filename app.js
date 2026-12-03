@@ -12048,7 +12048,9 @@ function cutMakeGroup() {
     if (items.some(x => !(x.l > 0 && x.w > 0))) { toast('치수가 없는 부재가 있습니다'); return; }
   } else { toast('연결할 부재를 2개 이상 체크하세요 (또는 수량 2 이상인 1개)'); return; }
   /* ★ 2026-12-03 회전 허용 부재는 길이·폭을 바꿔 적어도 돌려서 같은 폭(기장)을 찾는다 */
-  const oW = _cutOrientList(items, 'W', grainOn), oL = _cutOrientList(items, 'L', grainOn);
+  const rawW = items.every(x => Math.abs(x.w - items[0].w) < 0.01), rawL = items.every(x => Math.abs(x.l - items[0].l) < 0.01);
+  /* 적은 그대로 맞으면 그 방향만 쓴다 (돌리는 건 적은 그대로 안 맞을 때만) */
+  const oW = (rawW || !rawL) ? _cutOrientList(items, 'W', grainOn) : null, oL = (rawL || !rawW) ? _cutOrientList(items, 'L', grainOn) : null;
   const sameW = !!oW, sameL = !!oL;
   if (!sameW && !sameL) { toast('폭이 같거나 기장이 같은 부재끼리만 무늬연결됩니다 (회전 허용이면 돌려서도 봅니다)'); return; }
   const N = items.length;
@@ -13018,11 +13020,12 @@ function runCutSim() {
         → 수량이 되는 만큼 같은 연결 덩어리를 여러 개 만든다.
      ③ 길이·폭을 바꿔 적어도 «회전 허용» 부재면 돌려서 같은 폭(또는 기장)을 맞춘다. 결방향 자재는 안 돌린다.
      ══════════════════════════════════════════════════════════ */
-  const _orient = (ms, dir, fixed) => {      // ms: [{cid,l,w,rot}] → 돌린 치수 [{l,w}] / 못 맞추면 null
+  const _orient = (ms, dir, fixed, flipFirst) => {      // ms: [{cid,l,w,rot}] → 돌린 치수 [{l,w}] / 못 맞추면 null
     const cand = [];
     const f0 = fixed || ms[0];
     if (dir === 'W') { cand.push(f0.w); if (!fixed && f0.rot && !grainOn) cand.push(f0.l); }
     else { cand.push(f0.l); if (!fixed && f0.rot && !grainOn) cand.push(f0.w); }
+    if (flipFirst) cand.reverse();
     for (const V of cand) {
       const out = [];
       for (const m of ms) {
@@ -13051,27 +13054,30 @@ function runCutSim() {
     const need = {};
     if (cl.length === 1) cl[0].cids.forEach(c => { need[c] = (need[c] || 0) + 1; });
     else cl.forEach(x => x.cids.forEach(c => { need[c] = 1; }));
-    /* 배치 모양 (부재 치수만 보고 한 번 계산) */
+    /* 배치 모양 (부재 치수만 보고 한 번 계산) — 시작 연결·첫 부재 방향을 바꿔 가며 맞는 모양을 찾는다 */
+    const build = (order, flip) => {
     const placed = [];                       // [{cid, x, y, l, w}]
     const at = cid => placed.find(r => r.cid === cid);
     const hitsAny = (x, y, l, w) => placed.some(r => x < r.x + r.l - 0.01 && r.x < x + l - 0.01 && y < r.y + r.w - 0.01 && r.y < y + w - 0.01);
     let ok = true;
-    const todo = cl.slice();
+    const todo = order.slice();
     let guard = 0;
     while (todo.length && ok && guard++ < 50) {
       let k = placed.length ? todo.findIndex(x => x.cids.some(c => at(c))) : 0;
       if (k < 0) { ok = false; break; }
-      const x = todo.splice(k, 1)[0], dir = x.g.dir === 'L' ? 'L' : 'W';
+      const x = todo.splice(k, 1)[0]; let dir = x.g.dir === 'L' ? 'L' : 'W';
       const ms = x.cids.map(c => dimOf[c]);
       if (!placed.length || _self(x)) {
-        const od = _orient(ms, dir, null); if (!od) { ok = false; break; }
+        const od = _orient(ms, dir, null, flip); if (!od) { ok = false; break; }
         let px = 0, py = 0;
         ms.forEach((m, i) => { placed.push({ cid: _self(x) ? m.cid + '#' + i : m.cid, idx: m.idx, x: px, y: py, l: od[i].l, w: od[i].w }); if (dir === 'W') px += od[i].l + kerf; else py += od[i].w + kerf; });
         continue;
       }
       const anc = at(x.cids.find(c => at(c)));
       const rest = x.cids.filter(c => !at(c)).map(c => dimOf[c]);
-      const od = _orient(rest, dir, { l: anc.l, w: anc.w }); if (!od) { ok = false; break; }
+      let od = _orient(rest, dir, { l: anc.l, w: anc.w });
+      if (!od) { const d2 = dir === 'W' ? 'L' : 'W'; od = _orient(rest, d2, { l: anc.l, w: anc.w }); if (od) dir = d2; }   // 먼저 놓인 부재가 돌아가 있으면 반대 방향으로 붙는다
+      if (!od) { ok = false; break; }
       let px = dir === 'W' ? anc.x + anc.l + kerf : anc.x, py = dir === 'W' ? anc.y : anc.y + anc.w + kerf;
       rest.forEach((m, i) => {
         const l = od[i].l, w = od[i].w; let g2 = 0;
@@ -13083,8 +13089,13 @@ function runCutSim() {
         if (dir === 'W') px += l + kerf; else py += w + kerf;
       });
     }
+    return ok && placed.length ? placed : null;
+    };
+    let placed = null;
+    for (let st = 0; st < cl.length && !placed; st++) for (const fl of [false, true]) { placed = build(cl.slice(st).concat(cl.slice(0, st)), fl); if (placed) break; }
+    const ok = !!placed;
     const nos = cl.map(x => x.cids.map(c => (dimOf[c] || {}).idx).join('+')).join(' · ');
-    if (!ok || !placed.length) { toast('⚠ 연결 ' + nos + ' — 같은 폭·기장을 맞출 수 없어 연결 없이 배치했습니다'); return; }
+    if (!ok) { toast('⚠ 연결 ' + nos + ' — 같은 폭·기장을 맞출 수 없어 연결 없이 배치했습니다'); return; }
     const L = Math.max(...placed.map(r => r.x + r.l)), W = Math.max(...placed.map(r => r.y + r.w));
     const _rotOK = cl.every(x => x.g.rot !== false) && !grainOn;
     const _fit = (L <= Ws + 0.01 && W <= Hs + 0.01) || (_rotOK && W <= Ws + 0.01 && L <= Hs + 0.01);
