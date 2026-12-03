@@ -156,7 +156,8 @@ function quoteCatSplit(q) {
      통관비용 품목이 하나라도 든 견적은 수입 통관 건이다 — 같이 적힌 물건값·이송비까지 통째로 «통관비용»으로 센다. */
   if (its.some(it => itemCategory(it.name) === '통관비용')) { add('통관비용', sup0, tot0); return out; }
   let sumAll = 0; its.forEach(it => sumAll += Math.round(+it.amt || 0));
-  its.forEach(it => { const amt = Math.round(+it.amt || 0); add(itemCategory(it.name), amt, sumAll ? Math.round(tot0 * (amt / sumAll)) : 0); });
+  its.forEach(it => { const amt = Math.round(+it.amt || 0); if (!amt && sumAll) return;   /* ★ 0원 줄(서비스로 넣어 준 GABO 폽업 등)은 그 분류 «건수»로 세지 않는다 */
+    add(itemCategory(it.name), amt, sumAll ? Math.round(tot0 * (amt / sumAll)) : 0); });
   /* 나눠 담다 생긴 1~2원 오차는 금액이 가장 큰 분류에 얹어서 «분류별 합 = 견적 합계» 를 맞춘다 */
   const ks = Object.keys(out);
   if (ks.length) {
