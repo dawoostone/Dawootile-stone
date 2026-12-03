@@ -12041,16 +12041,18 @@ function cutMakeGroup() {
     const q = Math.max(1, Math.round(_numv(r.querySelector('.ct-q').value) || 0) || 1);
     if (!(l > 0 && w > 0)) { toast('치수를 입력하세요'); return; }
     if (q < 2) { toast('한 부재를 연결하려면 수량을 2 이상으로 하거나, 2개 이상 체크하세요'); return; }
-    items = Array.from({ length: q }, () => ({ cid: r.getAttribute('data-cid'), l, w }));
+    const rot1 = !!(r.querySelector('.ct-rot') && r.querySelector('.ct-rot').checked);
+    items = Array.from({ length: q }, () => ({ cid: r.getAttribute('data-cid'), l, w, rot: rot1 }));
   } else if (sel.length >= 2) {
-    items = sel.map(r => ({ cid: r.getAttribute('data-cid'), l: _numv(r.querySelector('.ct-l').value), w: _numv(r.querySelector('.ct-w').value) }));
+    items = sel.map(r => ({ cid: r.getAttribute('data-cid'), l: _numv(r.querySelector('.ct-l').value), w: _numv(r.querySelector('.ct-w').value), rot: !!(r.querySelector('.ct-rot') && r.querySelector('.ct-rot').checked) }));
     if (items.some(x => !(x.l > 0 && x.w > 0))) { toast('치수가 없는 부재가 있습니다'); return; }
   } else { toast('연결할 부재를 2개 이상 체크하세요 (또는 수량 2 이상인 1개)'); return; }
-  const sameW = items.every(x => Math.abs(x.w - items[0].w) < 0.01);
-  const sameL = items.every(x => Math.abs(x.l - items[0].l) < 0.01);
-  if (!sameW && !sameL) { toast('폭이 같거나 기장이 같은 부재끼리만 무늬연결됩니다'); return; }
+  /* ★ 2026-12-03 회전 허용 부재는 길이·폭을 바꿔 적어도 돌려서 같은 폭(기장)을 찾는다 */
+  const oW = _cutOrientList(items, 'W', grainOn), oL = _cutOrientList(items, 'L', grainOn);
+  const sameW = !!oW, sameL = !!oL;
+  if (!sameW && !sameL) { toast('폭이 같거나 기장이 같은 부재끼리만 무늬연결됩니다 (회전 허용이면 돌려서도 봅니다)'); return; }
   const N = items.length;
-  const blk = d => d === 'W' ? { L: items.reduce((a, x) => a + x.l, 0) + kerf * (N - 1), W: items[0].w } : { L: items[0].l, W: items.reduce((a, x) => a + x.w, 0) + kerf * (N - 1) };
+  const blk = d => { const o = d === 'W' ? oW : oL; return d === 'W' ? { L: o.reduce((a, x) => a + x.l, 0) + kerf * (N - 1), W: o[0].w } : { L: o[0].l, W: o.reduce((a, x) => a + x.w, 0) + kerf * (N - 1) }; };
   const fits = b => (b.L <= Ws + 0.01 && b.W <= Hs + 0.01) || (!grainOn && b.W <= Ws + 0.01 && b.L <= Hs + 0.01);
   let dir;
   if (sameW && sameL) {   // 정사각/동일부재 → 판재에 들어가는 방향 자동 선택
@@ -12066,6 +12068,22 @@ function cutMakeGroup() {
   sel.forEach(r => { const c = r.querySelector('.ct-sel'); if (c) c.checked = false; });
   const gb = el('cut-groups'); if (gb) gb.innerHTML = cutGroupsInner();
   toast(_nos + '번 ' + (dir === 'W' ? '폭 방향 무늬연결' : '기장 방향 무늬연결') + ' · ' + N + '장');
+}
+/* 같은 폭(W) · 같은 기장(L)이 되게 부재 방향을 고른다 — 회전 허용 부재만 돌린다. 못 맞추면 null */
+function _cutOrientList(items, dir, grainOn) {
+  const f0 = items[0]; const cand = dir === 'W' ? [f0.w] : [f0.l];
+  if (f0.rot && !grainOn) cand.push(dir === 'W' ? f0.l : f0.w);
+  for (const V of cand) {
+    const out = [];
+    for (const m of items) {
+      const a = dir === 'W' ? m.w : m.l, b = dir === 'W' ? m.l : m.w;
+      if (Math.abs(a - V) < 0.01) out.push({ l: m.l, w: m.w });
+      else if (m.rot && !grainOn && Math.abs(b - V) < 0.01) out.push({ l: m.w, w: m.l });
+      else break;
+    }
+    if (out.length === items.length) return out;
+  }
+  return null;
 }
 function cutDelGroup(i) { _cutGroups.splice(i, 1); const gb = el('cut-groups'); if (gb) gb.innerHTML = cutGroupsInner(); }
 /* ★ 2026-09-17 — 연결 블록만 따로 회전을 막을 수 있게 (사용자: "무늬연결 판재 회전하면 안되는 경우?")
@@ -12974,9 +12992,8 @@ function cutSawLength(sheets) {
     (sh.placed || []).forEach(pc => {
       const subs = pc.subs;
       if (!subs || subs.length < 2) return;
-      const sideBySide = Math.abs(subs[1].x - subs[0].x) > 0.01;   // 가로로 이어붙인 블록인가
-      const seam = sideBySide ? subs[0].w : subs[0].l;             // 이음선 한 줄의 길이
-      mm += seam * (subs.length - 1);
+      /* 첫 장 말고 나머지는 «오른쪽에 붙은 것 = 세로 이음선(그 장의 폭)» / «아래에 붙은 것 = 가로 이음선(그 장의 기장)» */
+      subs.slice(1).forEach(sp => { mm += (sp.y > 0.01) ? sp.l : sp.w; });
     });
   });
   return mm;
@@ -12990,22 +13007,96 @@ function runCutSim() {
   const grainOn = el('cut-grain') && el('cut-grain').checked;
   const rem = {}; const dimOf = {}; parts.forEach(p => { rem[p.cid] = p.q; dimOf[p.cid] = p; });
   const pieces = []; const gOver = [];   // gOver = 판재에 못 들어가는 연결 블록
-  _cutGroups.forEach(g => {
-    const mem = g.cids.map(c => dimOf[c]).filter(Boolean);
-    if (mem.length < 2) return;
-    const need = {}; mem.forEach(m => { need[m.cid] = (need[m.cid] || 0) + 1; });
-    if (Object.keys(need).some(c => (rem[c] || 0) < need[c])) return;   // 수량 부족한 연결은 건너뜀
-    Object.keys(need).forEach(c => { rem[c] -= need[c]; });
-    let L, W; const subs = [];
-    if (g.dir === 'W') { const w = mem[0].w; let x = 0; mem.forEach((m, i) => { if (i > 0) x += kerf; subs.push({ x: x, y: 0, l: m.l, w: w, idx: m.idx }); x += m.l; }); L = x; W = w; }
-    else { const l = mem[0].l; let yy = 0; mem.forEach((m, i) => { if (i > 0) yy += kerf; subs.push({ x: 0, y: yy, l: l, w: m.w, idx: m.idx }); yy += m.w; }); L = l; W = yy; }
-    /* ★ 2026-09-17 — 연결 블록이 판재보다 크면 «못 들어감»으로 딱지를 붙인다.
-       예전에는 3장 이상 연결해 블록이 판재보다 길어져도 조용히 3200 으로 «잘려서» 그려졌다.
-       (사용자: "3장 이상 연결하면 반영이 제대로 안되는 것 같음") */
-    const _rotOK = (g.rot !== false) && !grainOn;
+  /* ══════════════════════════════════════════════════════════
+     ★★ 2026-12-03 무늬연결 고침 — 사용자:
+       "1780*82랑 1780*820이 같이 연결되어야하는데 지금 그게 아예 반영이 안되어있음"
+       "같은 사이즈의 판재가 2개 이상인 경우에도 수량 2로 하면 연결 반영이 안됨"
+       "길이랑 폭을 바꿔서 쓰더라도 회전가능한 판재이면 연결할 때 같은 기장 혹은 폭을 알아서 보고 맞춰야 함"
+     ① 한 부재를 두 연결이 같이 쓰면(2+3 폭 연결 · 2+4 기장 연결) 예전엔 먼저 만든 연결만 들어가고 나머지는 «수량 부족»으로 버려졌다.
+        → 부재를 같이 쓰는 연결들은 «한 덩어리»로 묶는다. 이미 놓인 부재 옆(폭 연결 = 오른쪽, 기장 연결 = 아래)에 붙인다.
+     ② 연결을 한 번만 만들었다 — 수량이 2면 두 번째 묶음은 따로 놓였다.
+        → 수량이 되는 만큼 같은 연결 덩어리를 여러 개 만든다.
+     ③ 길이·폭을 바꿔 적어도 «회전 허용» 부재면 돌려서 같은 폭(또는 기장)을 맞춘다. 결방향 자재는 안 돌린다.
+     ══════════════════════════════════════════════════════════ */
+  const _orient = (ms, dir, fixed) => {      // ms: [{cid,l,w,rot}] → 돌린 치수 [{l,w}] / 못 맞추면 null
+    const cand = [];
+    const f0 = fixed || ms[0];
+    if (dir === 'W') { cand.push(f0.w); if (!fixed && f0.rot && !grainOn) cand.push(f0.l); }
+    else { cand.push(f0.l); if (!fixed && f0.rot && !grainOn) cand.push(f0.w); }
+    for (const V of cand) {
+      const out = [];
+      for (const m of ms) {
+        const a = dir === 'W' ? m.w : m.l, b = dir === 'W' ? m.l : m.w;
+        if (Math.abs(a - V) < 0.01) out.push({ l: m.l, w: m.w });
+        else if (m.rot && !grainOn && Math.abs(b - V) < 0.01) out.push({ l: m.w, w: m.l });
+        else { out.length = 0; break; }
+      }
+      if (out.length === ms.length) return out;
+    }
+    return null;
+  };
+  /* 부재를 같이 쓰는 연결끼리 묶는다 (같은 부재 여러 장 연결 — 2+2 — 은 따로) */
+  const _gs = _cutGroups.map(g => ({ g, cids: (g.cids || []).filter(c => dimOf[c]) })).filter(x => x.cids.length >= 2);
+  const _self = x => x.cids.every(c => c === x.cids[0]);
+  const clusters = [];
+  _gs.forEach(x => {
+    if (_self(x)) { clusters.push([x]); return; }
+    const hit = clusters.filter(cl => !_self(cl[0]) && cl.some(y => y.cids.some(c => x.cids.indexOf(c) >= 0)));
+    if (!hit.length) { clusters.push([x]); return; }
+    const merged = [x]; hit.forEach(cl => { merged.push(...cl); clusters.splice(clusters.indexOf(cl), 1); });
+    clusters.push(merged);
+  });
+  clusters.forEach(cl => {
+    /* 한 덩어리에 필요한 장수 */
+    const need = {};
+    if (cl.length === 1) cl[0].cids.forEach(c => { need[c] = (need[c] || 0) + 1; });
+    else cl.forEach(x => x.cids.forEach(c => { need[c] = 1; }));
+    /* 배치 모양 (부재 치수만 보고 한 번 계산) */
+    const placed = [];                       // [{cid, x, y, l, w}]
+    const at = cid => placed.find(r => r.cid === cid);
+    const hitsAny = (x, y, l, w) => placed.some(r => x < r.x + r.l - 0.01 && r.x < x + l - 0.01 && y < r.y + r.w - 0.01 && r.y < y + w - 0.01);
+    let ok = true;
+    const todo = cl.slice();
+    let guard = 0;
+    while (todo.length && ok && guard++ < 50) {
+      let k = placed.length ? todo.findIndex(x => x.cids.some(c => at(c))) : 0;
+      if (k < 0) { ok = false; break; }
+      const x = todo.splice(k, 1)[0], dir = x.g.dir === 'L' ? 'L' : 'W';
+      const ms = x.cids.map(c => dimOf[c]);
+      if (!placed.length || _self(x)) {
+        const od = _orient(ms, dir, null); if (!od) { ok = false; break; }
+        let px = 0, py = 0;
+        ms.forEach((m, i) => { placed.push({ cid: _self(x) ? m.cid + '#' + i : m.cid, idx: m.idx, x: px, y: py, l: od[i].l, w: od[i].w }); if (dir === 'W') px += od[i].l + kerf; else py += od[i].w + kerf; });
+        continue;
+      }
+      const anc = at(x.cids.find(c => at(c)));
+      const rest = x.cids.filter(c => !at(c)).map(c => dimOf[c]);
+      const od = _orient(rest, dir, { l: anc.l, w: anc.w }); if (!od) { ok = false; break; }
+      let px = dir === 'W' ? anc.x + anc.l + kerf : anc.x, py = dir === 'W' ? anc.y : anc.y + anc.w + kerf;
+      rest.forEach((m, i) => {
+        const l = od[i].l, w = od[i].w; let g2 = 0;
+        while (hitsAny(px, py, l, w) && g2++ < 20) {          // 그 자리에 이미 다른 부재가 있으면 그 뒤로 민다
+          const r = placed.find(q => px < q.x + q.l - 0.01 && q.x < px + l - 0.01 && py < q.y + q.w - 0.01 && q.y < py + w - 0.01);
+          if (dir === 'W') px = r.x + r.l + kerf; else py = r.y + r.w + kerf;
+        }
+        placed.push({ cid: m.cid, idx: m.idx, x: px, y: py, l, w });
+        if (dir === 'W') px += l + kerf; else py += w + kerf;
+      });
+    }
+    const nos = cl.map(x => x.cids.map(c => (dimOf[c] || {}).idx).join('+')).join(' · ');
+    if (!ok || !placed.length) { toast('⚠ 연결 ' + nos + ' — 같은 폭·기장을 맞출 수 없어 연결 없이 배치했습니다'); return; }
+    const L = Math.max(...placed.map(r => r.x + r.l)), W = Math.max(...placed.map(r => r.y + r.w));
+    const _rotOK = cl.every(x => x.g.rot !== false) && !grainOn;
     const _fit = (L <= Ws + 0.01 && W <= Hs + 0.01) || (_rotOK && W <= Ws + 0.01 && L <= Hs + 0.01);
-    if (!_fit) gOver.push({ nos: mem.map(m => m.idx).join('+'), L: Math.round(L), W: Math.round(W), n: mem.length, rotOK: _rotOK });
-    pieces.push({ l: L, w: W, idx: 0, rot: _rotOK, subs, gOver: !_fit });   // ★ 연결마다 지정한 회전 허용 여부를 따른다 (결방향 자재면 무조건 고정)
+    /* 수량이 되는 만큼 같은 덩어리를 여러 개 */
+    let times = Infinity; Object.keys(need).forEach(c => { times = Math.min(times, Math.floor((rem[c] || 0) / need[c])); });
+    if (!(times >= 1) || times === Infinity) return;          // 수량 부족한 연결은 건너뜀
+    for (let t = 0; t < times; t++) {
+      Object.keys(need).forEach(c => { rem[c] -= need[c]; });
+      const subs = placed.map(r => ({ x: r.x, y: r.y, l: r.l, w: r.w, idx: r.idx }));
+      if (!_fit && t === 0) gOver.push({ nos: placed.map(r => r.idx).join('+'), L: Math.round(L), W: Math.round(W), n: placed.length, rotOK: _rotOK });
+      pieces.push({ l: L, w: W, idx: 0, rot: _rotOK, subs, gOver: !_fit });   // ★ 연결마다 지정한 회전 허용 여부를 따른다 (결방향 자재면 무조건 고정)
+    }
   });
   parts.forEach(p => { for (let k = 0; k < rem[p.cid]; k++) pieces.push({ l: p.l, w: p.w, idx: p.idx, rot: p.rot }); });
   const sheets = _packPieces(Ws, Hs, pieces, kerf);
