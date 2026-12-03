@@ -12645,7 +12645,261 @@ async function cutPlanPdf() {
   } catch (e) { console.warn('cutPlanPdf', e); toast('PDF 만들기 실패 — ' + ((e && e.message) || e)); }
   finally { ifr.remove(); }
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 자재 무늬(패턴) 사진 — 커팅플랜 판재에 무늬 깔기 (2026-12-03, 1단계)
+   사용자: *"커팅플랜에 자재별 패턴을 삽입해서 재단 이렇게 진행되고
+            이 판재는 대략 이런 무늬로 나온다 하는 걸 보여주고 싶은데"*
+   · 사진은 `patterns` 컬렉션에 한 장씩 저장한다 (사진이 커서 앱 시작 때 구독하지 않는다 — 필요할 때만 읽는다).
+     문서: { key, no, name, img(dataURL jpeg), w, h, by, at }
+   · 자재별 요약(사진 번호 · 연결 방식)은 appmeta 'patternIndex' 한 장에 담는다 (목록 화면용, 가볍다).
+   · 파일 이름 규칙: «자재명_번호.jpg» — 자재명은 재고 이름 그대로(띄어쓰기 무시).
+     두께(12T·6T)를 빼고 쓰면 그 자재의 모든 두께에 같은 사진이 쓰인다.
+   · 사진은 «세로로 세운 판»(가로 1 : 세로 2) 기준. 가로로 찍힌 사진은 저장할 때 세로로 돌린다.
+   · 판재 도면(가로로 누운 판)에는 사진을 90° 돌려 깐다 — 사진 위쪽 = 도면 왼쪽.
+   · 연결 방식: 순서 연결(1·2·3면 차례로) / 북매치(짝수 번째 판재는 좌우 거울) / 없음
+   ══════════════════════════════════════════════════════════ */
+const PAT_COLL = 'patterns';
+let _patCache = {};            // key → [{id,key,no,img,w,h,name}]
+let _cutPat = null;            // { mat, imgs:[{no,img}], link, faces:{ si:{no,r180,flip} } }
+let _patPending = [];          // 사진 관리 창에서 고른 파일
+let _patDelKey = '', _patDelT = null;
+function patKey(name) { return String(name || '').replace(/\s+/g, '').toLowerCase(); }
+function patBaseKey(name) { return patKey(String(name || '').replace(/\s*\d+(\.\d+)?\s*[tT]\s*$/, '')); }
+function patIndex() { const m = (state.appmeta || []).find(x => x.key === 'patternIndex'); return (m && m.map) || {}; }
+async function patIndexSave(map) {
+  const m = (state.appmeta || []).find(x => x.key === 'patternIndex');
+  if (m) await Store.update('appmeta', m.id, { map }); else await Store.add('appmeta', { key: 'patternIndex', map });
+}
+async function patQuery(keys) {
+  keys = [...new Set(keys.filter(Boolean))];
+  if (!keys.length) return [];
+  if (CLOUD) { const snap = await cref(PAT_COLL).where('key', 'in', keys).get(); return snap.docs.map(d => Object.assign({ id: d.id }, d.data())); }
+  return Store.read(PAT_COLL).filter(x => keys.indexOf(x.key) >= 0);
+}
+/* 자재 하나의 무늬 사진 — 두께까지 맞는 사진이 있으면 그걸, 없으면 «두께 공통» 사진 */
+async function patLoadFor(name) {
+  const k = patKey(name), bk = patBaseKey(name);
+  const ck = k + '|' + bk;
+  if (_patCache[ck]) return _patCache[ck];
+  const all = await patQuery([k, bk]);
+  let list = all.filter(x => x.key === k);
+  if (!list.length) list = all.filter(x => x.key === bk);
+  list.sort((a, b) => (+a.no || 0) - (+b.no || 0));
+  _patCache[ck] = list;
+  return list;
+}
+function patLinkOf(name) {
+  const ix = patIndex(); const a = ix[patKey(name)], b = ix[patBaseKey(name)];
+  return ((a && a.n) ? a.link : (b && b.link)) || 'none';
+}
+const PAT_LINKS = { none: '연결 없음', seq: '순서 연결 (1·2·3)', book: '북매치' };
+
+/* ── 커팅플랜에서 쓰기 ─────────────────────────────────── */
+function patStatusInner() {
+  if (!_cutPat) return '자재를 고르고 [무늬 불러오기]를 누르면 판재 그림에 그 자재 무늬가 깔립니다.';
+  return `<b style="color:var(--gd)">${esc(_cutPat.mat)}</b> · 사진 ${_cutPat.imgs.length}장 (${_cutPat.imgs.map(x => x.no + '면').join(' · ')}) · ${esc(PAT_LINKS[_cutPat.link] || '')}`
+    + ` <span style="color:var(--t3)">— 판재마다 면 · 180° · 뒤집기를 바꿀 수 있습니다. 실제 판재와 무늬가 다를 수 있습니다.</span>`;
+}
+function patStatusRefresh() { const b = el('cut-pat-status'); if (b) b.innerHTML = patStatusInner(); }
+async function cutPatUse(nameArg, faces) {
+  const inp = el('cut-pat-mat');
+  const name = String(nameArg != null ? nameArg : (inp && inp.value) || '').trim();
+  if (!name) { toast('자재명을 입력하세요'); return; }
+  if (inp) inp.value = name;
+  const sb = el('cut-pat-status'); if (sb) sb.innerHTML = '무늬 사진 불러오는 중…';
+  let list = [];
+  try { list = await patLoadFor(name); } catch (e) { console.warn('patLoad', e); if (sb) sb.innerHTML = '<span style="color:var(--red-t)">무늬 사진을 불러오지 못했습니다 — 인터넷 연결을 확인해 주세요</span>'; return; }
+  if (!list.length) {
+    _cutPat = null;
+    if (sb) sb.innerHTML = `<span style="color:var(--red-t)">«${esc(name)}» 무늬 사진이 아직 없습니다</span> — 오른쪽 위 [무늬 사진 관리]에서 올려 주세요.`;
+    if (_cutSheets) cutRenderResult();
+    return;
+  }
+  _cutPat = { mat: name, imgs: list.map(x => ({ no: +x.no || 1, img: x.img })), link: patLinkOf(name), faces: faces || {} };
+  patStatusRefresh();
+  if (_cutSheets) cutRenderResult(); else toast('무늬를 불러왔습니다 — [재단 시뮬레이션 실행]을 누르면 판재에 깔립니다');
+}
+function cutPatClear() { _cutPat = null; patStatusRefresh(); if (_cutSheets) cutRenderResult(); }
+/* 판재 si 에 깔 무늬 — 사람이 바꾼 게 없으면 연결 방식대로 */
+function _cutPatFaceOf(si) {
+  const P = _cutPat; if (!P || !P.imgs.length) return null;
+  const f = P.faces && P.faces[si];
+  if (f && P.imgs.some(x => x.no === f.no)) return f;
+  if (P.link === 'book') return { no: P.imgs[0].no, r180: false, flip: si % 2 === 1 };
+  return { no: P.imgs[si % P.imgs.length].no, r180: false, flip: false };
+}
+function cutPatFace(si, what, v) {
+  if (!_cutPat) return;
+  const f = Object.assign({}, _cutPatFaceOf(si));
+  if (what === 'no') f.no = v; else if (what === 'r180') f.r180 = !f.r180; else if (what === 'flip') f.flip = !f.flip;
+  _cutPat.faces = Object.assign({}, _cutPat.faces || {}); _cutPat.faces[si] = f;
+  cutRenderResult();
+}
+/* 판재 그림(W×H, 그림 단위) 위에 깔 무늬 — 사진은 세로로 세운 판 기준이라 누운 판재엔 90° 돌린다.
+   뒤집기(북매치)는 «세운 판» 기준 좌우 거울 = 사진 안에서 뒤집은 뒤 돌린다. */
+function patSheetImg(si, W, H) {
+  const f = _cutPatFaceOf(si); if (!f) return '';
+  const im = _cutPat.imgs.find(x => x.no === f.no) || _cutPat.imgs[0];
+  const land = W >= H;
+  const iw = land ? H : W, ih = land ? W : H;               // 사진 좌표계(세로) 크기
+  const inner = [land ? `translate(0,${H.toFixed(1)}) rotate(-90)` : '', f.flip ? `translate(${iw.toFixed(1)},0) scale(-1,1)` : ''].filter(Boolean).join(' ');
+  const outer = f.r180 ? `translate(${W.toFixed(1)},${H.toFixed(1)}) scale(-1,-1)` : '';
+  return `<g${outer ? ` transform="${outer}"` : ''}><image href="${im.img}" x="0" y="0" width="${iw.toFixed(1)}" height="${ih.toFixed(1)}" preserveAspectRatio="none"${inner ? ` transform="${inner}"` : ''}/></g>`;
+}
+function patFaceBar(si) {
+  const f = _cutPatFaceOf(si); if (!f) return '';
+  const b = 'padding:1px 8px;font-size:11px;border-radius:7px;border:1px solid var(--bd2);background:#fff;cursor:pointer';
+  const on = 'padding:1px 8px;font-size:11px;border-radius:7px;border:1px solid var(--gd);background:var(--gd);color:#fff;cursor:pointer';
+  return `<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;margin-left:6px">무늬 ${_cutPat.imgs.map(x => `<button type="button" style="${f.no === x.no ? on : b}" onclick="cutPatFace(${si},'no',${x.no})">${x.no}면</button>`).join('')}`
+    + `<button type="button" style="${f.r180 ? on : b}" onclick="cutPatFace(${si},'r180')">↻ 180°</button><button type="button" style="${f.flip ? on : b}" onclick="cutPatFace(${si},'flip')">⇋ 뒤집기</button></span>`;
+}
+/* 부재별 무늬 미리보기 — 판재에서 잘려 나오는 자리 그대로 잘라 보여준다 */
+function patPiecePreview(sh, si, sc, W, H) {
+  const LB = (_cutCtx && _cutCtx.labels) || {};
+  const bg = patSheetImg(si, W, H); if (!bg) return '';
+  const list = [];
+  sh.placed.forEach(pc => {
+    if (pc.over) return;
+    if (pc.subs && pc.subs.length) pc.subs.forEach(sp => {
+      let ex, ey, ew, eh;
+      if (pc.rotated) { ex = pc.l - sp.y - sp.w; ey = sp.x; ew = sp.w; eh = sp.l; } else { ex = sp.x; ey = sp.y; ew = sp.l; eh = sp.w; }
+      list.push({ x: (pc.x + ex) * sc, y: (pc.y + ey) * sc, w: ew * sc, h: eh * sc, t: `${sp.l}×${sp.w}`, idx: sp.idx });
+    });
+    else list.push({ x: pc.x * sc, y: pc.y * sc, w: pc.l * sc, h: pc.w * sc, t: `${pc.l}×${pc.w}`, idx: pc.idx });
+  });
+  if (!list.length) return '';
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px"><span style="font-size:11.5px;color:var(--t3);width:100%">부재별 무늬 (판재에서 잘려 나오는 자리 그대로)</span>` + list.map(r => {
+    const hh = 64, ww = Math.max(28, Math.min(220, hh * r.w / Math.max(r.h, 1)));
+    return `<div style="display:flex;flex-direction:column;gap:2px;align-items:center"><svg viewBox="${r.x.toFixed(1)} ${r.y.toFixed(1)} ${r.w.toFixed(1)} ${r.h.toFixed(1)}" preserveAspectRatio="none" style="width:${ww.toFixed(0)}px;height:${hh}px;border:1.5px solid #b91c1c;border-radius:3px;background:#fff">${bg}</svg><span style="font-size:10.5px;color:var(--t2)">${r.idx ? '#' + r.idx + ' ' : ''}${esc(r.t)}${LB[r.idx] ? ' · <b>' + esc(LB[r.idx]) + '</b>' : ''}</span></div>`;
+  }).join('') + `</div>`;
+}
+
+/* ── 무늬 사진 관리 창 ─────────────────────────────────── */
+function openPatMgr() {
+  if (isCustomerRole()) { toast('권한이 없습니다'); return; }
+  _patPending = [];
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-photo"></i>자재 무늬 사진</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12px;color:var(--t2);background:var(--soft);border-radius:10px;padding:10px 12px;margin-bottom:10px;line-height:1.7">
+      <b>파일 이름 = 자재명_번호.jpg</b> (예: <code>카무스 비앙코_1.jpg</code>, <code>카무스 비앙코 6T_2.jpg</code>)<br>
+      · 자재명은 재고에 등록된 이름 그대로 (띄어쓰기는 달라도 됨)<br>
+      · 두께를 빼면 그 자재의 <b>모든 두께</b>에 같은 사진이 쓰입니다<br>
+      · 번호 = 순서 연결 순번(1·2·3…). 사진이 한 장이면 _1<br>
+      · 판을 <b>세로로 세운 방향</b>(가로 1 : 세로 2)으로. 가로 사진은 저장할 때 세로로 돌립니다<br>
+      · 북매치는 사진 1장이면 됩니다 (짝 판재는 자동으로 뒤집어 보여줌)</div>
+    <label class="btn btn-pri btn-block" style="cursor:pointer"><i class="ti ti-upload"></i>사진 고르기 (여러 장 한 번에)<input type="file" id="pat-files" accept="image/*" multiple style="display:none" onchange="patFilesPicked(this)"></label>
+    <div id="pat-pick" style="margin-top:10px"></div>
+    <div style="font-weight:700;font-size:13.5px;margin:14px 0 6px">등록된 자재</div>
+    <div id="pat-index">${patIndexInner()}</div>`);
+}
+function patMatchName(np) {
+  const k = patKey(np); const inv = state.inventory || [];
+  const ex = inv.find(i => patKey(i.name) === k);
+  if (ex) return { key: k, label: ex.name, common: false };
+  const fam = inv.filter(i => patBaseKey(i.name) === k);
+  if (fam.length) return { key: k, label: np.trim() + ' (두께 공통 · ' + fam.length + '종)', common: true };
+  return null;
+}
+function patFilesPicked(inp) {
+  const files = [...(inp.files || [])];
+  _patPending = files.map(f => {
+    const base = f.name.replace(/\.[^.]+$/, '');
+    const m = base.match(/^(.*?)[_\-\s](\d{1,2})$/);
+    const np = m ? m[1] : base, no = m ? +m[2] : 1;
+    const hit = patMatchName(np);
+    return { file: f, fname: f.name, np: np, no: no, hit: hit, noNum: !m };
+  });
+  patPickRender();
+}
+function patPickRender() {
+  const b = el('pat-pick'); if (!b) return;
+  if (!_patPending.length) { b.innerHTML = ''; return; }
+  const ok = _patPending.filter(x => x.hit).length;
+  b.innerHTML = `<div style="font-size:12.5px;margin-bottom:6px"><b>${_patPending.length}장</b> 중 <b style="color:var(--gd)">${ok}장 연결됨</b>${ok < _patPending.length ? ` · <b style="color:var(--red-t)">${_patPending.length - ok}장 자재를 못 찾음</b>` : ''}</div>
+    <div class="tbl-wrap"><table class="tbl" style="font-size:12px"><thead><tr><th>파일</th><th>찾은 자재</th><th style="text-align:center">번호</th><th>상태</th></tr></thead><tbody>
+    ${_patPending.map(x => `<tr${x.hit ? '' : ' style="background:#fff4ec"'}><td>${esc(x.fname)}</td><td>${x.hit ? esc(x.hit.label) : '<span style="color:var(--red-t)">못 찾음</span>'}</td><td style="text-align:center">${x.no}${x.noNum ? '<br><span style="font-size:10px;color:var(--amber-t)">번호 없음→1</span>' : ''}</td><td>${x.hit ? '<span style="color:var(--gd)">✓ 저장 가능</span>' : '<span style="color:var(--red-t)">파일 이름을 «자재명_번호» 로 바꿔 주세요</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <button class="btn btn-pri btn-block" style="margin-top:8px" ${ok ? '' : 'disabled'} onclick="patSaveAll(this)"><i class="ti ti-device-floppy"></i>연결된 ${ok}장 저장</button>`;
+}
+/* 사진 줄이기 — 세로로 세우고, 긴 변 2000px 이하, 한 장 약 0.9MB 이하 (저장 한도 1MB) */
+function patResize(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file); const im = new Image();
+    im.onload = () => {
+      try {
+        let w = im.naturalWidth, h = im.naturalHeight; const rot = w > h;
+        let s = Math.min(1, 2000 / Math.max(w, h));
+        for (let t = 0; t < 6; t++) {
+          const cw = Math.round((rot ? h : w) * s), ch = Math.round((rot ? w : h) * s);
+          const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d');
+          if (rot) { g.translate(cw, 0); g.rotate(Math.PI / 2); g.drawImage(im, 0, 0, Math.round(w * s), Math.round(h * s)); }
+          else g.drawImage(im, 0, 0, cw, ch);
+          for (const q of [0.82, 0.72, 0.62]) { const d = cv.toDataURL('image/jpeg', q); if (d.length <= 900000) { URL.revokeObjectURL(url); res({ img: d, w: cw, h: ch }); return; } }
+          s *= 0.8;
+        }
+        URL.revokeObjectURL(url); rej(new Error('사진이 너무 큽니다'));
+      } catch (e) { URL.revokeObjectURL(url); rej(e); }
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('사진을 읽지 못했습니다')); };
+    im.src = url;
+  });
+}
+async function patSaveAll(btn) {
+  const list = _patPending.filter(x => x.hit); if (!list.length) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '저장 중…'; }
+  const ix = Object.assign({}, patIndex()); let ok = 0, fail = 0;
+  for (const x of list) {
+    try {
+      const r = await patResize(x.file);
+      const old = (await patQuery([x.hit.key])).filter(d => +d.no === x.no);
+      const row = { key: x.hit.key, no: x.no, name: x.hit.label, img: r.img, w: r.w, h: r.h, by: (me && me.name) || '', at: Date.now() };
+      if (old.length) { await Store.update(PAT_COLL, old[0].id, row); for (const d of old.slice(1)) await Store.remove(PAT_COLL, d.id); }
+      else await Store.add(PAT_COLL, row);
+      const e0 = ix[x.hit.key] || { name: x.hit.label, nos: [], link: 'none' };
+      const nos = [...new Set((e0.nos || []).concat([x.no]))].sort((a, b) => a - b);
+      ix[x.hit.key] = Object.assign({}, e0, { name: x.hit.label, nos: nos, n: nos.length, at: Date.now() });
+      ok++;
+      if (btn) btn.innerHTML = '저장 중… ' + ok + ' / ' + list.length;
+    } catch (e) { console.warn('patSave', x.fname, e); fail++; }
+  }
+  try { await patIndexSave(ix); } catch (e) { console.warn('patIndex', e); }
+  _patCache = {}; _patPending = [];
+  toast(ok + '장 저장' + (fail ? ' · ' + fail + '장 실패' : ''));
+  patPickRender();
+  const b = el('pat-index'); if (b) b.innerHTML = patIndexInner(ix);
+  if (_cutPat) cutPatUse(_cutPat.mat, _cutPat.faces);
+}
+function patIndexInner(ixArg) {
+  const ix = ixArg || patIndex(); const ks = Object.keys(ix).filter(k => ix[k] && ix[k].n).sort((a, b) => String(ix[a].name).localeCompare(String(ix[b].name), 'ko'));
+  if (!ks.length) return '<div style="font-size:12px;color:var(--t3)">아직 올린 무늬 사진이 없습니다.</div>';
+  return ks.map(k => { const e = ix[k];
+    return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 9px;border:1px solid var(--bd);border-radius:10px;margin-bottom:6px">
+      <div style="flex:1;min-width:140px"><div style="font-size:12.5px;font-weight:700">${esc(e.name)}</div><div style="font-size:10.5px;color:var(--t3)">사진 ${e.n}장 (${(e.nos || []).map(n => n + '면').join(' · ')})</div></div>
+      <select onchange="patSetLink('${esc(k)}',this.value)" style="font-size:12px;padding:4px 6px;border:1px solid var(--bd2);border-radius:7px">${Object.keys(PAT_LINKS).map(v => `<option value="${v}"${(e.link || 'none') === v ? ' selected' : ''}>${PAT_LINKS[v]}</option>`).join('')}</select>
+      ${_patDelKey === k ? `<button class="btn btn-sm btn-danger" onclick="patDel('${esc(k)}')"><i class="ti ti-trash"></i>정말 삭제?</button>` : `<button class="btn btn-sm btn-ghost" style="color:var(--red-t)" title="사진 전부 삭제 (두 번 눌러야 지워집니다)" onclick="patDel('${esc(k)}')"><i class="ti ti-trash"></i></button>`}
+    </div>`; }).join('');
+}
+async function patSetLink(k, v) {
+  const ix = Object.assign({}, patIndex()); if (!ix[k]) return;
+  ix[k] = Object.assign({}, ix[k], { link: v });
+  try { await patIndexSave(ix); toast('연결 방식: ' + (PAT_LINKS[v] || v)); } catch (e) { toast('저장 실패'); }
+  if (_cutPat && (patKey(_cutPat.mat) === k || patBaseKey(_cutPat.mat) === k)) { _cutPat.link = v; _cutPat.faces = {}; patStatusRefresh(); if (_cutSheets) cutRenderResult(); }
+}
+async function patDel(k) {
+  if (_patDelKey !== k) {
+    _patDelKey = k; const b = el('pat-index'); if (b) b.innerHTML = patIndexInner();
+    clearTimeout(_patDelT); _patDelT = setTimeout(() => { _patDelKey = ''; const b2 = el('pat-index'); if (b2) b2.innerHTML = patIndexInner(); }, 5000);
+    toast('한 번 더 누르면 이 자재 무늬 사진이 모두 지워집니다'); return;
+  }
+  clearTimeout(_patDelT); _patDelKey = '';
+  try {
+    const docs = await patQuery([k]); for (const d of docs) await Store.remove(PAT_COLL, d.id);
+    const ix = Object.assign({}, patIndex()); delete ix[k]; await patIndexSave(ix);
+    _patCache = {}; toast('삭제됨 — ' + docs.length + '장');
+    const b = el('pat-index'); if (b) b.innerHTML = patIndexInner(ix);
+  } catch (e) { toast('삭제 실패'); }
+}
 function cutSheetSvg(sh, Ws, Hs, n, si) {
+  const PAT = !!(_cutPat && _cutPat.imgs && _cutPat.imgs.length), psi = (si != null ? si : n - 1);
   const LB = (_cutCtx && _cutCtx.labels) || {};
   const maxW = 620; const sc = maxW / Ws; const W = Ws * sc, H = Hs * sc;
   const colors = ['#FCE9B8', '#D8ECB0', '#F7C9A8', '#C9DAF0', '#E8CDEA', '#CDEAE0', '#F5D0D0', '#D0E8F0'];
@@ -12667,13 +12921,14 @@ function cutSheetSvg(sh, Ws, Hs, n, si) {
         if (pc.rotated) { ex = pc.l - sp.y - sp.w; ey = sp.x; ew = sp.w; eh = sp.l; }
         else { ex = sp.x; ey = sp.y; ew = sp.l; eh = sp.w; }
         const sx = (pc.x + ex) * sc, sy = (pc.y + ey) * sc, sw = ew * sc, sh2 = eh * sc; const cc = colors[((sp.idx || 1) - 1) % colors.length];
-        return `<rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw.toFixed(1)}" height="${sh2.toFixed(1)}" fill="${cc}" stroke="#555" stroke-width="0.7"/>` + _cutPieceText(sx, sy, sw, sh2, `${sp.l}×${sp.w}${sp.idx ? ' #' + sp.idx : ''}`, LB[sp.idx]); }).join('');
+        return `<rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw.toFixed(1)}" height="${sh2.toFixed(1)}" fill="${PAT ? 'rgba(255,255,255,.12)' : cc}" stroke="${PAT ? '#b91c1c' : '#555'}" stroke-width="${PAT ? 1.3 : 0.7}"/>` + _cutPieceText(sx, sy, sw, sh2, `${sp.l}×${sp.w}${sp.idx ? ' #' + sp.idx : ''}`, LB[sp.idx]); }).join('');
       return `<g${_dg(pi)}>${inner}<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="none" stroke="${_selQ(pi) ? '#d97706' : '#185fa5'}" stroke-width="${_selQ(pi) ? 3 : 1.8}" stroke-dasharray="5 3"/></g>`;
     }
     const c = pc.over ? '#f2b0b0' : colors[((pc.idx || 1) - 1) % colors.length];
-    return `<g${_dg(pi)}><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${c}" stroke="${_selQ(pi) ? '#d97706' : '#555'}" stroke-width="${_selQ(pi) ? 2.6 : 0.7}"/>` +
+    return `<g${_dg(pi)}><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${PAT && !pc.over ? 'rgba(255,255,255,.12)' : c}" stroke="${_selQ(pi) ? '#d97706' : (PAT ? '#b91c1c' : '#555')}" stroke-width="${_selQ(pi) ? 2.6 : (PAT ? 1.4 : 0.7)}"/>` +
       _cutPieceText(x, y, w, h, `${pc.l}×${pc.w}${pc.idx ? ' #' + pc.idx : ''}`, LB[pc.idx]) + `</g>`;
   }).join('');
+  const rectsOut = PAT ? rects.replace(/<text /g, '<text stroke="#fff" stroke-width="2.6" paint-order="stroke" stroke-linejoin="round" ') : rects;
   /* ★ 2026-09-09 — 「남는 부분(자투리) 치수도 표기해줘」
      배치가 끝나고 남은 빈 자리(sh.free)를 회색 빗금으로 칠하고 «가로×세로»를 적는다.
      가장 큰 한 장은 초록으로 구분한다 — 다음에 다시 쓸 수 있는 조각이라 눈에 띄어야 한다.
@@ -12698,9 +12953,9 @@ function cutSheetSvg(sh, Ws, Hs, n, si) {
     : `<div style="font-size:11.5px;color:var(--t3);margin-top:3px">남는 부분 없음 — 판재를 다 썼습니다</div>`;
   // 톱질 선 — 한 번 들어가면 그 조각 끝까지 쭉 나가는 직선만 그린다
   const cuts = (_cutTouched ? [] : (sh.cuts || [])).map(c => `<line x1="${(c.x1 * sc).toFixed(1)}" y1="${(c.y1 * sc).toFixed(1)}" x2="${(c.x2 * sc).toFixed(1)}" y2="${(c.y2 * sc).toFixed(1)}" stroke="#d94a3d" stroke-width="1.1" stroke-dasharray="6 4" opacity=".85"/>`).join('');
-  return `<div style="margin-bottom:12px"><div style="font-size:12px;color:var(--t3);margin-bottom:3px">판재 ${n} · ${Ws}×${Hs} · <b style="color:#185fa5">${cutSheetPcs(sh)}조각</b>${_cutTouched ? ' <span style="color:#d69e2e">— 손으로 옮긴 배치</span>' : ' <span style="color:#d94a3d">— 빨간 점선 = 톱질 선</span> <span style="color:#2e7d5b">· 빗금 = 남는 부분</span>'}</div><svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" style="width:100%;max-width:${W.toFixed(0)}px;border:1px solid #999;background:#fff">
-    <defs><pattern id="${pid}" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#f7f8f9"/><line x1="0" y1="0" x2="0" y2="7" stroke="#c9ced6" stroke-width="1.6"/></pattern></defs>
-    ${scrapSvg}${rects}${cuts}<rect x="0.5" y="0.5" width="${(W - 1).toFixed(1)}" height="${(H - 1).toFixed(1)}" fill="none" stroke="#333" stroke-width="1"/></svg>${scrapList}</div>`;
+  return `<div style="margin-bottom:12px"><div style="font-size:12px;color:var(--t3);margin-bottom:3px">판재 ${n} · ${Ws}×${Hs} · <b style="color:#185fa5">${cutSheetPcs(sh)}조각</b>${_cutTouched ? ' <span style="color:#d69e2e">— 손으로 옮긴 배치</span>' : ' <span style="color:#d94a3d">— 빨간 점선 = 톱질 선</span> <span style="color:#2e7d5b">· 빗금 = 남는 부분</span>'}${PAT && si != null ? patFaceBar(si) : ''}</div><svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" style="width:100%;max-width:${W.toFixed(0)}px;border:1px solid #999;background:#fff">
+    <defs><pattern id="${pid}" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#f7f8f9"${PAT ? ' fill-opacity=".55"' : ''}/><line x1="0" y1="0" x2="0" y2="7" stroke="#c9ced6" stroke-width="1.6"/></pattern></defs>
+    ${PAT ? patSheetImg(psi, W, H) : ''}${scrapSvg}${rectsOut}${cuts}<rect x="0.5" y="0.5" width="${(W - 1).toFixed(1)}" height="${(H - 1).toFixed(1)}" fill="none" stroke="#333" stroke-width="1"/></svg>${scrapList}${PAT ? patPiecePreview(sh, psi, sc, W, H) : ''}</div>`;
 }
 /* ── 실제 톱질 길이 (2026-09-08 수정) ─────────────────────────
    예전 「재단 미터수」는 부재 4면 둘레를 그냥 다 더한 값이었다. 그래서
@@ -12790,7 +13045,8 @@ function cutPlanSnapshot() {
     grain: !!(el('cut-grain') && el('cut-grain').checked),
     /* ★ 라벨은 «있을 때만» 담는다 — 라벨 없는 플랜은 예전과 똑같은 값이라 같은 플랜이 두 번 저장되지 않는다 */
     parts: parts.map(p => Object.assign({ l: p.l, w: p.w, q: p.q, rot: !!p.rot }, p.lb ? { lb: p.lb } : {})),
-    groups: groups
+    groups: groups,
+    ...(_cutPat ? { pat: { mat: _cutPat.mat, faces: _cutPat.faces || {} } } : {})   // ★ 무늬는 서명(sig)에 안 넣는다 — 같은 플랜이 두 번 저장되지 않게
   };
 }
 function cutPlanSig(s) { return s ? JSON.stringify([s.sheet, s.grain, s.parts, s.groups]) : ''; }
@@ -12813,7 +13069,7 @@ async function cutPlanAutoSave(nSheets, partArea) {
   try {
     const same = list.find(x => x.sig === sig);
     // 내용이 똑같으면 새로 만들지 않는다. '마지막으로 쓴 때'만 새로 고친다 (만든 사람은 그대로 둔다)
-    if (same) { await Store.update('cutPlans', same.id, { at: row.at, date: row.date, sheets: row.sheets, area: row.area }); return; }
+    if (same) { await Store.update('cutPlans', same.id, Object.assign({ at: row.at, date: row.date, sheets: row.sheets, area: row.area }, s.pat ? { pat: s.pat } : {})); return; }
     const last = list[0];
     if (last && !last.pinned && (last.by || '') === row.by && (Date.now() - (+last.at || 0)) < CUT_PLAN_REDO_MS) {
       await Store.update('cutPlans', last.id, Object.assign({}, row, { name: last.name || '' }));   // 고쳐가며 시험 중 → 마지막 칸 갱신
@@ -12899,6 +13155,7 @@ function cutPlanApply(p) {
   cutRenumber();   // 왼쪽 # 번호 다시 매김 (연결 칩의 «몇 번» 표시도 같이 갱신)
   cutSheetChipsRefresh();
   runCutSim();
+  if (p.pat && p.pat.mat) cutPatUse(p.pat.mat, p.pat.faces || {});   // ★ 저장할 때 깔려 있던 무늬도 다시 깐다
   toast('불러왔습니다 — ' + (p.name ? p.name + ' · ' : '') + (p.title || ''));
   const r = el('cut-result'); if (r && r.scrollIntoView) r.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
@@ -12924,6 +13181,12 @@ function cutSimBodyHtml() {
       </div>
       <label style="display:inline-flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;background:var(--soft);border-radius:9px;padding:8px 11px;cursor:pointer"><input type="checkbox" id="cut-grain" onchange="cutGrainToggle()" style="width:17px;height:17px"> 결방향 자재 (무늬결 있음) <span style="color:var(--t3);font-size:11.5px">— 체크 시 회전 없이 결 방향 유지</span></label>
       <div style="margin-top:9px;font-size:11.5px;color:var(--t2);background:#fdf4f3;border:1px solid #f0cfcb;border-radius:9px;padding:8px 11px"><i class="ti ti-info-circle" style="color:#d94a3d"></i> <b>톱날은 한 번 들어가면 끝까지 나갑니다.</b> 중간에 멈추거나 꺾는 배치는 만들지 않습니다 — 실제로 자를 수 있는 모양만 나옵니다.</div>
+    </div>
+    <div class="card" style="padding:13px 15px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-weight:700;font-size:13.5px"><i class="ti ti-texture"></i> 자재 무늬 <span style="font-size:11.5px;font-weight:500;color:var(--t3)">(선택)</span></div><button class="btn btn-sm" onclick="openPatMgr()"><i class="ti ti-photo"></i>무늬 사진 관리</button></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><input id="cut-pat-mat" list="cut-pat-list" lang="ko" placeholder="자재명 (예: 카무스 비앙코 12T)" value="${_cutPat ? esc(_cutPat.mat) : ''}" style="flex:1;min-width:180px;font-size:14px;padding:8px 10px;border:1.5px solid var(--bd2);border-radius:9px">${itemDatalist('cut-pat-list')}
+        <button class="btn btn-sm btn-pri" onclick="cutPatUse()"><i class="ti ti-texture"></i>무늬 불러오기</button><button class="btn btn-sm btn-ghost" onclick="cutPatClear()">끄기</button></div>
+      <div id="cut-pat-status" style="font-size:11.5px;color:var(--t2);margin-top:7px;line-height:1.6">${patStatusInner()}</div>
     </div>
     <div class="card" style="padding:13px 15px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-weight:700;font-size:13.5px">부재 목록 (길이 × 폭 × 수량)</div><button class="btn btn-sm" onclick="addCutRow()"><i class="ti ti-plus"></i>행 추가</button></div>
