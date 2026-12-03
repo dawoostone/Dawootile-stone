@@ -12444,10 +12444,10 @@ function _cutDown(e) {
 /* ══════════════════════════════════════════════════════════
    ★★ 커팅플랜 자가 검사 (2026-10-02)
    공장에 그대로 나가는 그림이라 «조용히 틀리는 것»이 가장 위험하다.
-   그릴 때마다 아래 세 가지를 직접 재 본다.
+   그릴 때마다 아래 두 가지를 직접 재 본다.
      ① 조각이 판재 밖으로 나가지 않는가
      ② 조각끼리 겹치지 않는가 (톱날 두께는 배치 때 이미 띄웠다)
-     ③ «남는 부분»이 조각과 겹치지 않는가 (로스 계산이 틀어진다)
+     (③ «남는 부분 ↔ 조각» 검사는 2026-12-03 에 뺐다 — 아래 설명)
    하나라도 걸리면 화면 맨 위에 빨간 경고를 띄운다.
    ══════════════════════════════════════════════════════════ */
 function cutPlanAudit(sheets, Ws, Hs) {
@@ -12463,9 +12463,11 @@ function cutPlanAudit(sheets, Ws, Hs) {
     for (let i = 0; i < Pp.length; i++) for (let j = i + 1; j < Pp.length; j++) {
       if (ov(Pp[i], Pp[j])) out.push('판재 ' + n + ' — 조각 #' + (Pp[i].idx || '?') + ' 와 #' + (Pp[j].idx || '?') + ' 가 서로 겹칩니다');
     }
-    (sh.free || []).forEach(f => Pp.forEach(p => {
-      if (ov({ x: f.x, y: f.y, l: f.w, w: f.h }, p)) out.push('판재 ' + n + ' — 남는 부분(' + Math.round(f.w) + '×' + Math.round(f.h) + ')이 조각 #' + (p.idx || '?') + ' 와 겹칩니다');
-    }));
+    /* ★ 2026-12-03 ③ «남는 부분 ↔ 조각 겹침» 검사는 뺐다.
+       사용자: "남는 부분이 겹칠 게 뭐가 있어 남는 부분은 그냥 돌려서 쓸 수 있으면 쓰는거지"
+       조각을 손으로 옮기거나 돌리면 자동배치 때 계산한 «남는 부분» 목록이 옛 위치로 남아서
+       조각은 멀쩡한데도 «공장에 보내지 마세요»가 떴다. 남는 부분은 참고용이라 막을 이유가 없다.
+       (그림에 칠하는 남는 부분은 아래 cutSheetSvg 에서 조각과 겹치는 것을 걸러 낸다) */
   });
   const uniq = [];
   out.forEach(x => { if (uniq.indexOf(x) < 0) uniq.push(x); });
@@ -12935,7 +12937,7 @@ function cutSheetSvg(sh, Ws, Hs, n, si) {
      ※ sh.free 는 톱날(3mm)을 이미 뺀 «실제로 쓸 수 있는» 크기다. */
   const frees = _cutTouched
     ? (() => { const b = (typeof _cutBigFree === 'function') ? _cutBigFree(sh) : null; return b ? [b] : []; })()
-    : (sh.free || []).filter(f => f.w > 1 && f.h > 1).slice().sort((a, b) => (b.w * b.h) - (a.w * a.h));
+    : (sh.free || []).filter(f => f.w > 1 && f.h > 1 && !(sh.placed || []).some(p => !p.over && f.x < p.x + p.l - 0.01 && p.x < f.x + f.w - 0.01 && f.y < p.y + p.w - 0.01 && p.y < f.y + f.h - 0.01)).slice().sort((a, b) => (b.w * b.h) - (a.w * a.h));   // ★ 조각과 겹치는 옛 자투리는 안 칠한다
   const pid = 'hx' + n;
   const scrapSvg = frees.map((f, i) => {
     const x = f.x * sc, y = f.y * sc, w = f.w * sc, h = f.h * sc;
