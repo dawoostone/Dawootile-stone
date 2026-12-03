@@ -4048,6 +4048,75 @@ function chipThick(v, label, n) {
   return `<button class="chip ${on ? 'active' : ''}" onclick="stockSetThick('${v}')">${label}${n != null ? ` <span style="opacity:.65">${n}</span>` : ''}</button>`;
 }
 function stockSetThick(v) { filters.stockThick = v; _viewSave('stockThick', v); renderStock(); }
+/* ══════════════════════════════════════════════════════════
+   ★★ 운영 업체별 컬러 (2026-12-03)
+   사용자: "현대엘엔씨에서 운영하는 컬러만 따로 모아보고 싶음 … 현대엘엔씨 / 롯데케미칼 이렇게 2개 업체가 운영하는 컬러
+            따로 모아볼 수 있게 / 12티에 다 뜨긴 뜨되 현대엘엔씨, 롯데케미칼 누르면 따로 볼 수 있게"
+   · 재고 품목에 ops: ['현대엘앤씨', '롯데케미칼'] 꼬리표를 붙인다 (한 컬러를 두 업체가 같이 운영할 수도 있다)
+   · 재고 화면 «전체업체 · 현대엘앤씨 · 롯데케미칼» 칩 — 두께·종류 칩과 함께 걸린다 (12T + 현대엘앤씨)
+   · 꼬리표는 [운영 컬러 지정] 창에서 컬러마다 눌러서 붙이고 뗀다
+   ══════════════════════════════════════════════════════════ */
+const STOCK_OPS = ['현대엘앤씨', '롯데케미칼'];
+const STOCK_OPS_TAG = { '현대엘앤씨': ['L&C', '#1b4fb0', '#eaf1ff'], '롯데케미칼': ['롯데', '#c0341d', '#fdecea'] };
+function itemOps(i) { return (i && Array.isArray(i.ops)) ? i.ops.filter(x => STOCK_OPS.indexOf(x) >= 0) : []; }
+function stockOpsCur() { const v = filters.stockOps || _viewPref('stockOps', 'all'); return (v === 'all' || STOCK_OPS.indexOf(v) >= 0) ? v : 'all'; }
+function stockSetOps(v) { filters.stockOps = v; _viewSave('stockOps', v); renderStock(); }
+function chipOps(v, label, n) {
+  const on = stockOpsCur() === v;
+  return `<button class="chip ${on ? 'active' : ''}" onclick="stockSetOps('${esc(v)}')">${esc(label)}${n != null ? ` <span style="opacity:.65">${n}</span>` : ''}</button>`;
+}
+function stockOpsChipsHtml() {
+  const n = o => (state.inventory || []).filter(i => itemOps(i).indexOf(o) >= 0).length;
+  return `<div class="chips">${chipOps('all', '전체업체')}${STOCK_OPS.map(o => chipOps(o, o, n(o))).join('')}${isRestrictedRole() ? '' : `<button class="chip" onclick="openOpsManage()" title="업체별 운영 컬러 지정"><i class="ti ti-tags"></i> 운영 컬러 지정</button>`}</div>`;
+}
+function opsTagsHtml(i) {
+  return itemOps(i).map(o => { const t = STOCK_OPS_TAG[o]; return ` <span style="display:inline-block;font-size:9.5px;font-weight:700;color:${t[1]};background:${t[2]};border-radius:7px;padding:0 5px;vertical-align:1px">${t[0]}</span>`; }).join('');
+}
+/* 운영 컬러 지정 창 */
+function openOpsManage() {
+  if (isRestrictedRole()) { toast('권한이 없습니다'); return; }
+  filters.opsSearch = ''; filters.opsThick = filters.opsThick || '12T';
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-tags"></i>업체별 운영 컬러</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12px;color:var(--t3);margin-bottom:8px;line-height:1.55">컬러마다 <b>현대엘앤씨 · 롯데케미칼</b> 버튼을 눌러 운영 업체를 붙이거나 뗍니다. 두 업체를 같이 붙여도 됩니다.<br>재고 화면에서 업체 칩을 누르면 붙인 컬러만 모아 봅니다.</div>
+    <div id="ops-count" style="font-size:12px;margin-bottom:8px">${opsCountHtml()}</div>
+    <div class="chips" id="ops-thick" style="margin-bottom:6px">${opsThickChips()}</div>
+    <div class="search-box" style="margin-bottom:8px"><i class="ti ti-search"></i><input placeholder="컬러 이름 검색" oninput="filters.opsSearch=this.value;opsRefresh()" autocomplete="off" lang="ko"></div>
+    <div data-keepscroll id="ops-list" style="max-height:50vh;overflow:auto">${opsRowsHtml()}</div>`);
+}
+function opsThickChips() {
+  const cur = filters.opsThick || 'all';
+  return ['all'].concat(stockThickList().map(x => x.t).filter(t => t !== 'none')).map(t => `<button class="chip ${cur === t ? 'active' : ''}" onclick="filters.opsThick='${t}';opsRefresh()">${t === 'all' ? '전체두께' : t}</button>`).join('');
+}
+function opsCountHtml() { return STOCK_OPS.map(o => { const t = STOCK_OPS_TAG[o]; return `<b style="color:${t[1]}">${esc(o)}</b> ${(state.inventory || []).filter(i => itemOps(i).indexOf(o) >= 0).length}개`; }).join(' · '); }
+function opsRowsHtml() {
+  const q = (filters.opsSearch || '').trim().toLowerCase(), th = filters.opsThick || 'all';
+  let l = (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i)));
+  if (th !== 'all') l = l.filter(i => parseThick(i.name, i.spec) === th);
+  if (q) l = l.filter(i => (i.name || '').toLowerCase().includes(q));
+  l = l.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+  if (!l.length) return '<div class="empty" style="padding:16px">' + (q ? '찾은 컬러가 없습니다' : '컬러가 없습니다') + '</div>';
+  return l.map(i => {
+    const ops = itemOps(i);
+    return `<div style="display:flex;align-items:center;gap:8px;padding:7px 6px;border-bottom:1px solid var(--soft)">
+      <div style="min-width:0;flex:1"><div style="font-weight:600;font-size:13.5px">${esc(i.name || '')}</div><div style="font-size:11px;color:var(--t3)">${esc(i.spec || '')}</div></div>
+      ${STOCK_OPS.map(o => { const on = ops.indexOf(o) >= 0, t = STOCK_OPS_TAG[o]; return `<button class="btn btn-sm" style="flex:none;min-width:86px;${on ? `background:${t[2]};color:${t[1]};border-color:${t[1]};font-weight:700` : 'color:var(--t3)'}" onclick="opsToggle('${i.id}','${o}')">${on ? '<i class="ti ti-check"></i>' : ''}${esc(o)}</button>`; }).join('')}
+    </div>`;
+  }).join('');
+}
+function opsRefresh() {
+  const b = el('ops-list'); if (b) b.innerHTML = opsRowsHtml();
+  const c = el('ops-count'); if (c) c.innerHTML = opsCountHtml();
+  const t = el('ops-thick'); if (t) t.innerHTML = opsThickChips();
+}
+async function opsToggle(id, o) {
+  const i = (state.inventory || []).find(x => x.id === id); if (!i) return;
+  const cur = itemOps(i), on = cur.indexOf(o) >= 0;
+  const next = on ? cur.filter(x => x !== o) : cur.concat([o]);
+  try { await Store.update('inventory', id, { ops: next }); }
+  catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  toast((i.name || '컬러') + ' — ' + o + (on ? ' 뺌' : ' 운영 컬러로 지정'));
+  setTimeout(opsRefresh, 250);
+}
 function stockSetSort(v) {
   filters.stockSort = (stockSortCur() === v ? '' : v);
   _viewSave('stockSort', filters.stockSort);
@@ -4069,6 +4138,8 @@ function stockBaseList() {
   const th = stockThickCur();
   if (th === 'none') list = list.filter(i => !parseThick(i.name, i.spec));
   else if (th !== 'all') list = list.filter(i => parseThick(i.name, i.spec) === th);
+  const op = stockOpsCur();
+  if (op !== 'all') list = list.filter(i => itemOps(i).indexOf(op) >= 0);
   const q = (filters.stockSearch || '').trim().toLowerCase();
   if (q) list = list.filter(i => (i.name || '').toLowerCase().includes(q) || (i.spec || '').toLowerCase().includes(q) || (i.vendor || '').toLowerCase().includes(q) || itemCat(i).includes(q));
   /* 머리글 정렬 — 고른 게 없으면 자재명 오름차순(위에서 이미 정렬해 둔 상태) */
@@ -4137,7 +4208,7 @@ function stockRowsHtml(list) {
     const cat = itemCat(i), u = itemUnit(cat), ceramic = catIsCeramicLike(cat);
     const planTxt = plan > 0 ? `<div style="font-size:10px;color:#2f6fed;font-weight:700">입고 예정 ${plan}${u}${planD ? ` <span style="font-weight:500;color:#5a86e0">(${(() => { const p = String(planD).split('-'); return p.length === 3 ? +p[1] + '/' + +p[2] : planD; })()})</span>` : ''}</div>` : '';
     return `<tr onclick="openItemForm('${i.id}')">
-      <td><b>${esc(i.name)}</b>${catBadge(cat)}${dmg > 0 ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손 ${dmg}</span>` : ''}<div style="font-size:11px;color:var(--t3)">${esc(i.vendor || '')}${i.stone ? ` · 석종 ${esc(i.stone)}` : ''}</div></td>
+      <td><b>${esc(i.name)}</b>${catBadge(cat)}${opsTagsHtml(i)}${dmg > 0 ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손 ${dmg}</span>` : ''}<div style="font-size:11px;color:var(--t3)">${esc(i.vendor || '')}${i.stone ? ` · 석종 ${esc(i.stone)}` : ''}</div></td>
       <td>${esc(i.spec || '-')}</td>
       <td style="font-size:11px">${ceramic ? patternStockCell(i.name) : '-'}</td>
       <td><b${(+i.jang || 0) < 0 ? ' style="color:var(--red-t)"' : ''}>${(+i.jang || 0)}</b>${u}${(+i.jang || 0) < 0 ? `<div style="font-size:10px;color:var(--red-t);font-weight:700">과다출고 ${-(+i.jang || 0)}${u}</div>` : ''}${i.safeJang ? `<div style="font-size:10px;color:var(--t3)">안전 ${i.safeJang}</div>` : ''}${planTxt}</td>
@@ -4330,6 +4401,7 @@ function renderStock() {
     </div>
     <div class="chips">${['all'].concat(itemCatList()).map(chipCat).join('')}${isAdmin() ? `<button class="chip" onclick="openItemCatManage()" title="제품 종류 추가·수정"><i class="ti ti-settings"></i> 종류 관리</button>` : ''}</div>
     <div class="chips">${chipThick('all', '전체두께')}${stockThickList().map(x => chipThick(x.t, x.t === 'none' ? '두께없음' : x.t, x.n)).join('')}</div>
+    ${stockOpsChipsHtml()}
     <div class="chips">${chipS('all', '전체', f)}${chipS('none', '없음', f)}${chipS('short', '부족', f)}${chipS('ok', '정상', f)}${chipS('dmg', '파손', f)}</div>
     ${f === 'low' ? `<div class="banner warn"><i class="ti ti-alert-triangle"></i><span><b>입고가 필요한 자재</b>만 모았습니다. 자재명과 현재 수량을 확인하세요.</span></div>` : ''}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span style="font-size:12px;color:var(--t3)">검색 결과 <b id="stock-count" style="color:var(--t1)">${list.length}종</b> <span style="color:var(--bd2)">·</span> 머리글을 누르면 정렬</span><button class="btn btn-sm" onclick="stockExportExcel()"><i class="ti ti-download"></i>재고 엑셀</button></div>
