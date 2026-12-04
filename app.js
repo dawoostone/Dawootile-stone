@@ -13936,6 +13936,74 @@ function quoteShipDateMap() {
   _shipDateAt = Date.now(); _shipDateMap = m;
   return m;
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 견적 자재별 출고 현황 (2026-12-04)
+   사용자: "견적서에서 이 자재 출고 됐는지 안됐는지 확인 할 수 있었으면 함"
+   · 견적에서 [출고]로 등록한 출고 기록(transactions · quoteId)을 견적 자재 줄과 맞춘다.
+   · 이름이 조금 달라도(«팝업/폽업», 뒤에 붙은 «(니켈)»·«| BOX») 같은 자재로 본다.
+   · 결과: 자재마다 견적 수량 · 출고 수량 · 마지막 출고일 / 견적 전체 상태 all · part · none
+   · 2026-09 이전 출고는 견적 번호가 출고 기록에 안 남아 있어 자재별로는 알 수 없다 → legacy
+   ══════════════════════════════════════════════════════════ */
+let _qsAll = null, _qsSrcT = null, _qsSrcQ = null;
+function _qsKey(n) { return String(n || '').split('|')[0].toLowerCase().replace(/팝업/g, '폽업').replace(/\s+/g, ''); }
+function _qsLoose(n) { return _qsKey(n).replace(/\([^)]*\)/g, '').replace(/（[^）]*）/g, ''); }
+/* 모든 견적의 자재별 출고를 한 번에 계산해 둔다 (출고 기록·견적이 바뀔 때만 다시)
+   ① 견적에서 [출고]로 등록한 기록(quoteId 있음) → 그 견적 자재에
+   ② 홀딩·출고 화면에서 바로 등록한 기록(quoteId 없음) → 같은 거래처 · 같은 자재 · 견적일 이후 출고를
+      «아직 덜 나간» 오래된 견적부터 채운다 (자재 줄에 «추정»으로 표시) */
+function _qsBuild() {
+  if (_qsAll && _qsSrcT === state.transactions && _qsSrcQ === state.quotes) return _qsAll;
+  const all = {}, byClient = {};
+  const match = (rows, nm) => { const k = _qsKey(nm), lk = _qsLoose(nm);
+    let c = rows.filter(x => x.k === k); if (!c.length) c = rows.filter(x => x.lk === lk);
+    if (!c.length) c = rows.filter(x => x.lk && lk && (x.lk.indexOf(lk) === 0 || lk.indexOf(x.lk) === 0));
+    return c; };
+  const put = (cands, qty, d, guess) => {      // 같은 자재 줄이 여럿이면 앞 줄부터 채우고, 넘치면 마지막 줄에 얹는다
+    let left = qty;
+    cands.forEach((r, i) => { if (left <= 0) return; const room = i === cands.length - 1 ? left : Math.max(0, r.need - r.out); const u = Math.min(room, left); if (u > 0) { r.out += u; left -= u; r.last = d || r.last; if (guess) r.guess = true; } });
+    return left;
+  };
+  (state.quotes || []).forEach(q => {
+    if (!q || q.supersededBy || !(q.ordered || q.shipped)) return;
+    const mats = quoteMaterialItems(q); if (!mats.length) return;
+    const rec = { q, rows: mats.map(m => ({ name: m.name, need: +m.qty || 0, out: 0, last: '', guess: false, k: _qsKey(m.name), lk: _qsLoose(m.name) })), linked: 0 };
+    all[q.id] = rec;
+    const c = _normName(q.client); (byClient[c] = byClient[c] || []).push(rec);
+  });
+  const outs = (state.transactions || []).filter(t => t && t.type === 'out' && !t.damaged).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  outs.forEach(t => { const r = t.quoteId && all[t.quoteId]; if (!r) return; r.linked++; put(match(r.rows, t.itemName), +t.jang || 0, t.date, false); });
+  Object.keys(byClient).forEach(c => byClient[c].sort((a, b) => String(qDate(a.q) || '').localeCompare(String(qDate(b.q) || ''))));
+  outs.forEach(t => {
+    if (t.quoteId && all[t.quoteId]) return;
+    const L = byClient[_normName(t.targetName)]; if (!L) return;
+    let left = +t.jang || 0; const td = String(t.date || '');
+    for (const rec of L) {
+      if (left <= 0) break;
+      if (_moneyMinusDays(String(qDate(rec.q) || ''), 3) > td) continue;          // 견적보다 먼저 나간 출고는 그 견적 것이 아니다
+      const c = match(rec.rows, t.itemName).filter(r => r.out < r.need - 0.001); if (!c.length) continue;
+      const room = c.reduce((a, r) => a + (r.need - r.out), 0), u = Math.min(room, left);
+      put(c.slice().concat([]), u, t.date, true); left -= u;
+    }
+  });
+  _qsAll = all; _qsSrcT = state.transactions; _qsSrcQ = state.quotes;
+  return all;
+}
+function quoteShipStatus(q) {
+  if (!q) return null;
+  const rec = _qsBuild()[q.id]; if (!rec) return null;
+  const rows = rec.rows;
+  const any = rows.some(r => r.out > 0);
+  const legacy = !any && !!q.shipped && (+q.shippedAt > 0 || !!(q.shipDate || '').trim());   // 2026-09 이전 출고 — 자재별 기록 없음
+  const st = rows.every(r => r.out >= r.need - 0.001) ? 'all' : (any ? 'part' : 'none');
+  return { rows, legacy, st: legacy ? 'legacy' : st };
+}
+function quoteShipRowHtml(r) {
+  const d = r.last ? ' ' + esc(_shortDate(r.last)) : '';
+  const g = r.guess ? ' <span style="font-weight:500;color:var(--t3)" title="견적에서 출고하지 않고 출고·홀딩 화면에서 등록한 기록을 거래처·자재로 맞춘 것">(출고 기록으로 확인)</span>' : '';
+  if (r.out >= r.need - 0.001) return `<div style="font-size:10.5px;font-weight:700;color:var(--gd)"><i class="ti ti-truck-delivery"></i> 출고 ${Math.round(Math.min(r.out, r.need) * 10) / 10}${d}${g}</div>`;
+  if (r.out > 0) return `<div style="font-size:10.5px;font-weight:700;color:#b45309"><i class="ti ti-truck-delivery"></i> 일부 출고 ${Math.round(r.out * 10) / 10}/${r.need}${d} · 남음 ${Math.round((r.need - r.out) * 10) / 10}${g}</div>`;
+  return `<div style="font-size:10.5px;font-weight:700;color:#c0341d"><i class="ti ti-clock"></i> 미출고</div>`;
+}
 function quoteShipDate(q) {
   if (!q) return '';
   const d1 = String(q.shipDate || '').trim(); if (d1) return d1;
@@ -13989,7 +14057,11 @@ function quoteCardHtml(q) {
   const paidPill = paidPill0 + puPill + refundPill + taxModPill;   // 결제 + «입금 확인» + 환불 + 정정분 미발행
   const taxPill = taxPillHtml(q, true);
   const _shipD = q.shipped ? quoteShipDate(q) : '';
-  const shipBadge = q.shipped ? `<span class="pill p-done"><i class="ti ti-truck-delivery"></i> 출고 완료${_shipD ? ' ' + esc(_shortDate(_shipD)) : ''}</span>` : '';
+  const _qss = (q.shipped || q.ordered) ? quoteShipStatus(q) : null;   // ★ 자재별 출고 현황 (2026-12-04)
+  const shipBadge = (_qss && _qss.st === 'part')
+    ? `<button class="pill" style="background:#fff5e0;color:#b45309;border:1px solid #f0d49a;cursor:pointer;font-weight:700" onclick="event.stopPropagation();openQuoteView('${q.id}')" title="${esc(_qss.rows.map(r => r.name + ' ' + r.out + '/' + r.need).join(' · '))}"><i class="ti ti-truck-delivery"></i> 일부 출고 ${_qss.rows.filter(r => r.out >= r.need - 0.001).length}/${_qss.rows.length}품목</button>`
+    : (q.shipped && !(_qss && _qss.st === 'none') ? `<span class="pill p-done"><i class="ti ti-truck-delivery"></i> 출고 완료${_shipD ? ' ' + esc(_shortDate(_shipD)) : ''}</span>`
+      : (q.shipped && _qss && _qss.st === 'none' ? `<span class="pill" style="background:#fdecea;color:#c0341d;border:1px solid #f3c6c0" title="출고 버튼은 눌렀지만 출고 등록이 저장되지 않았습니다"><i class="ti ti-truck-off"></i> 출고 기록 없음</span>` : ''));
   /* 현장 등록 완료 배지 — 누르면 그 현장 상세가 열린다 (현장명도 같이 보여준다) */
   const _qSite = q.siteDone ? quoteSiteOf(q) : null;
   const _qSiteNm = _qSite ? (_qSite.name || _qSite.client || '') : String(q.siteName || '').trim();
@@ -14061,15 +14133,22 @@ function openQuoteView(id) {
     isDeductPay(q) ? `<span class="pill" style="background:#f3e8ff;color:#6d28d9"><i class="ti ti-arrows-exchange"></i> 시공비 차감${q.deductDate ? ' ' + esc(String(q.deductDate).slice(5)) : ''}${(+q.deductAmt || 0) > 0 ? ' · ' + fmtWon(q.deductAmt) : ''}</span>` :
     isCashRcpt(q) ? badge(1, 'p-done', 'ti-receipt', '현금영수증 발행' + (q.cashRcptDate ? ' ' + esc(String(q.cashRcptDate).slice(5)) : ''))
       : (q.taxInvoice ? badge(1, 'p-prog', 'ti-file-check', '계산서 발행') : badge(1, 'p-gray', 'ti-file-off', '계산서 미발행')),
-    badge(q.shipped, 'p-done', 'ti-truck-delivery', '출고 완료' + (quoteShipDate(q) ? (' ' + _shortDate(quoteShipDate(q))) : '')),
+    (() => { const s = (q.shipped || q.ordered) ? quoteShipStatus(q) : null;
+      if (s && s.st === 'part') return `<span class="pill" style="background:#fff5e0;color:#b45309;border:1px solid #f0d49a;font-weight:700"><i class="ti ti-truck-delivery"></i> 일부 출고 ${s.rows.filter(r => r.out >= r.need - 0.001).length}/${s.rows.length}품목</span>`;
+      if (s && s.st === 'none' && q.ordered) return `<span class="pill" style="background:#fdecea;color:#c0341d;border:1px solid #f3c6c0"><i class="ti ti-clock"></i> 미출고</span>`;
+      return badge(q.shipped, 'p-done', 'ti-truck-delivery', '출고 완료' + (quoteShipDate(q) ? (' ' + _shortDate(quoteShipDate(q))) : '')); })(),
     q.siteDone ? `<button class="pill p-done" style="border:none;cursor:pointer" onclick="quoteOpenSite('${q.id}')" title="현장 정보 보기"><i class="ti ti-building-community"></i> 현장 등록${(() => { const s = quoteSiteOf(q); const n = s ? (s.name || s.client || '') : String(q.siteName || '').trim(); return n ? ' · ' + esc(n) : ''; })()} <i class="ti ti-chevron-right" style="font-size:11px;vertical-align:-1px"></i></button>` : '',
     badge(q.basinDone, 'p-done', 'ti-bath', '세면대 발주'),
     badge(q.manualDone, 'p-done', 'ti-checks', '완료')
   ].join('');
   const meta = (k, v) => v ? `<div style="display:flex;gap:8px;padding:5px 0;border-bottom:1px dashed var(--bd)"><div style="width:74px;flex:none;color:var(--t3);font-size:12px">${k}</div><div style="font-size:12.5px;font-weight:600;word-break:break-all">${esc(v)}</div></div>` : '';
+  /* ★ 자재 줄마다 출고 현황 (2026-12-04) — 확정됐거나 출고한 견적만 */
+  const _vss = (q.shipped || q.ordered) ? quoteShipStatus(q) : null;
+  const _vsUsed = new Set();
+  const _vsRow = it => { if (!_vss || _vss.st === 'legacy') return ''; const r = _vss.rows.find(x => !_vsUsed.has(x) && x.name === it.name && x.need === (+it.qty || 0)); if (!r) return ''; _vsUsed.add(r); return quoteShipRowHtml(r); };
   const rows = items.length ? items.map((it, i) => `<tr>
       <td style="text-align:center;color:var(--t3)">${i + 1}</td>
-      <td><b>${esc(it.name || '')}</b>${it.extra ? ' <span class="pill p-gray" style="font-size:9.5px;padding:0 5px">부대·가공</span>' : ''}${it.stone ? `<div style="font-size:10.5px;color:#8a7350;font-weight:600">석종: ${esc(it.stone)}</div>` : ''}</td>
+      <td><b>${esc(it.name || '')}</b>${_vsRow(it)}${it.extra ? ' <span class="pill p-gray" style="font-size:9.5px;padding:0 5px">부대·가공</span>' : ''}${it.stone ? `<div style="font-size:10.5px;color:#8a7350;font-weight:600">석종: ${esc(it.stone)}</div>` : ''}</td>
       <td style="text-align:center;font-size:11px">${esc(it.spec || '')}</td>
       <td style="text-align:right">${esc(it.qty)}${it.unit ? ' ' + esc(it.unit) : ''}</td>
       <td style="text-align:right">${fmtWon(it.price)}</td>
