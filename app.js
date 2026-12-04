@@ -4028,7 +4028,7 @@ async function saveItemCats() {
     closeModal(); toast('제품 종류 저장됨' + (ops.length ? ' · 품목 ' + ops.length + '종 변경' : ''));
   } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); }
 }
-function basinStoneNames() { const set = new Set(basinStones().map(s => s.k)); (state.inventory || []).forEach(i => { if (catType(itemCat(i)) === '세면대' && i.stone) set.add(i.stone); }); return [...set]; }
+function basinStoneNames() { const set = new Set(basinStones().filter(s => !s.off).map(s => s.k)); (state.inventory || []).forEach(i => { if (catType(itemCat(i)) === '세면대' && i.stone) set.add(i.stone); }); return [...set]; }
 function catColor(c) { const base = { '세라믹': '#0F6E56', '석재': '#7a5b2e', '세면대': '#2f6fed', '무늬목': '#9a6a12', '기타': '#6b7280' }; return base[c || '세라믹'] || base[catType(c)] || '#6b7280'; }
 function catBadge(cat) { const c = cat || '세라믹'; const col = catColor(c); return `<span style="display:inline-block;font-size:9.5px;font-weight:700;color:${col};background:${col}1a;border:1px solid ${col}55;border-radius:7px;padding:1px 6px;vertical-align:middle;margin-left:4px">${esc(c)}</span>`; }
 /* ★★ 2026-09-18 — 재고를 두께별로 보고, 머리글을 눌러 정렬한다
@@ -6249,7 +6249,7 @@ function qRowHtml(d) {
       <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.q-row').remove();quoteRecalc()" aria-label="삭제" title="이 품목 줄을 통째로 삭제"><i class="ti ti-x"></i></button>
     </div>
     <div class="q-avail" style="font-size:11.5px;margin:-2px 2px 6px;min-height:14px">${qAvailText(d.name)}${qLockNote(d.name)}</div>
-    <div class="q-stone-wrap" style="margin-bottom:6px;display:${_isBasin ? 'block' : 'none'}"><select class="q-stone" onchange="bcInput(this)" style="width:100%;font-size:14px;padding:8px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff"><option value="">— 석종(컬러) 선택 · 세면대 발주에 적용 —</option>${basinStones().map(st => `<option value="${esc(st.k)}" ${d.stone === st.k ? 'selected' : ''}>${esc(st.k)}${st.t ? ' · ' + st.t : ''}</option>`).join('')}</select></div>
+    <div class="q-stone-wrap" style="margin-bottom:6px;display:${_isBasin ? 'block' : 'none'}"><select class="q-stone" onchange="bcInput(this)" style="width:100%;font-size:14px;padding:8px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff"><option value="">— 석종(컬러) 선택 · 세면대 발주에 적용 —</option>${basinStonesPick(d.stone).map(st => `<option value="${esc(st.k)}" ${d.stone === st.k ? 'selected' : ''}>${esc(st.k)}${basinStoneOffTag(st)}${st.t ? ' · ' + st.t : ''}</option>`).join('')}</select></div>
     ${basinCalcHtml(_isBasin, d)}
     ${halfMakeHtml(_isHalf, d)}
     <div style="display:flex;gap:6px;align-items:center">
@@ -20017,7 +20017,7 @@ const BASIN_STAGE_META = {
 };
 function basinStageIndex(b) { let s = b.stage || '견적'; if (s === '입항대기') s = '입항'; return Math.max(0, BASIN_STAGES.indexOf(s)); }
 /* ══════════════════════════════════════════════════════════
-   석종(컬러) — 한국어 / 중국어 / 두께. 팬텀·아스팬·알래스카는 기장 1500mm 제한
+   석종(컬러) — 한국어 / 중국어 / 두께. 아스팬은 기장 1500mm 제한 (팬텀은 2026-12 부터 15티 · 2200까지, 알래스카는 단종)
    ★★ 2026-10-01 — 사용자: "세면대 석종 추가 및 수정할 수 있게 해줘"
    아래는 «처음 들어 있는 목록»이고, 세면대 화면의 「석종 관리」에서 고치면
    고친 목록이 저장되어 그 뒤로는 그걸 쓴다 (앱을 고치지 않아도 된다).
@@ -20035,10 +20035,14 @@ const BASIN_STONES_DEFAULT = [
   { k: '아메리칸 블랙', c: '美洲砂岩', t: '15mm' },
   { k: '퓨어 블랙', c: '', t: '15mm' },
   { k: '플래티넘 그레이', c: '', t: '15mm' },
-  { k: '팬텀 화이트', c: '罗马幻影白', t: '12mm', maxLen: 1500 },
+  { k: '팬텀 화이트', c: '罗马幻影白', t: '15mm', maxLen: 2200 },        // ★ 2026-12-04 15티로 바뀌면서 2200까지 제작
   { k: '아스팬라이트그레이', c: '塞浦路斯', t: '', maxLen: 1500 },
-  { k: '알래스카 화이트', c: '阿拉斯加白', t: '12mm', maxLen: 1500 }
+  { k: '알래스카 화이트', c: '阿拉斯加白', t: '12mm', maxLen: 1500, off: true }   // ★ 2026-12-04 단종
 ];
+/* ★ 2026-12-04 사용자: "알래스카는 이제 단종" — 목록에서 지우면 이미 쓴 발주·견적·도면(59건)의 중국어 이름·두께를 못 찾는다.
+   그래서 지우지 않고 «단종»(off) 표시만 한다 → 새로 고르는 목록에서는 빠지고, 이미 고른 건에는 «(단종)»으로 남는다. */
+function basinStonesPick(cur) { return basinStones().filter(s => !s.off || s.k === cur); }
+function basinStoneOffTag(s) { return s && s.off ? ' (단종)' : ''; }
 /* 지금 쓰는 석종 목록 — 고친 적이 없으면 기본 목록 그대로 */
 function basinStones() {
   const m = (state.appmeta || []).find(x => x.key === 'basinStones');
@@ -20067,6 +20071,7 @@ function basinStoneRowHtml(st) {
     <td><input class="bs-c" autocomplete="off" value="${esc(st.c || '')}" placeholder="中文 (중국 도면용)" style="${ip}"></td>
     <td><input class="bs-t" autocomplete="off" value="${esc(st.t || '')}" placeholder="15mm" style="${ip};text-align:center"></td>
     <td><input class="bs-m" inputmode="numeric" autocomplete="off" value="${(+st.maxLen || 0) > 0 ? +st.maxLen : ''}" placeholder="제한없음" style="${ip};text-align:right"></td>
+    <td style="text-align:center"><input type="checkbox" class="bs-off" ${st.off ? 'checked' : ''} title="단종 — 새로 고르는 목록에서 뺀다 (이미 쓴 건은 그대로)" style="width:17px;height:17px"></td>
     <td style="text-align:center;white-space:nowrap;font-size:11.5px;color:${used ? 'var(--t2)' : 'var(--bd2)'}">${used ? used + '건' : '·'}</td>
     <td style="text-align:center"><button type="button" class="btn btn-sm btn-ghost" style="padding:2px 6px;color:var(--red-t)" title="이 줄 빼기" onclick="this.closest('tr').remove()"><i class="ti ti-trash"></i></button></td></tr>`;
 }
@@ -20084,9 +20089,10 @@ function openBasinStones() {
       세면대 <b>발주 · 도면 · 견적서</b>에서 고르는 석종 목록입니다.<br>
       <b>중국어</b> 이름은 중문 도면·중국 발주표에 그대로 쓰입니다.
       <b>두께</b>는 석종을 고르면 도면의 판 두께에 자동으로 들어갑니다.
-      <b>최대 길이</b>는 그 석종으로 만들 수 있는 최대 기장(mm)입니다 — 넘으면 발주 화면에서 알려 줍니다.</div>
+      <b>최대 길이</b>는 그 석종으로 만들 수 있는 최대 기장(mm)입니다 — 넘으면 발주 화면에서 알려 줍니다.
+      <b>단종</b>을 체크하면 새로 고르는 목록에서 빠집니다 (이미 고른 발주·견적·도면에는 그대로 남습니다).</div>
     <div class="tbl-wrap" style="margin-bottom:9px"><table class="tbl" style="font-size:12.5px">
-      <thead><tr><th>한글 이름 <span style="color:var(--red-t)">*</span></th><th>중국어</th><th style="width:76px">두께</th><th style="width:96px">최대 길이</th><th style="width:56px">쓰임</th><th style="width:38px"></th></tr></thead>
+      <thead><tr><th>한글 이름 <span style="color:var(--red-t)">*</span></th><th>중국어</th><th style="width:76px">두께</th><th style="width:96px">최대 길이</th><th style="width:46px">단종</th><th style="width:56px">쓰임</th><th style="width:38px"></th></tr></thead>
       <tbody id="bs-rows">${list.map(x => basinStoneRowHtml(x)).join('')}</tbody></table></div>
     <button type="button" class="btn btn-sm btn-block" style="margin-bottom:10px" onclick="basinStoneAddRow()"><i class="ti ti-plus"></i>석종 추가</button>
     <div style="font-size:11.5px;color:var(--t3);line-height:1.6;margin-bottom:8px">
@@ -20109,6 +20115,7 @@ async function saveBasinStonesForm() {
     const o = { k: k, c: (r.querySelector('.bs-c').value || '').trim(), t: (r.querySelector('.bs-t').value || '').trim() };
     const mx = Math.round(_numv(r.querySelector('.bs-m').value));
     if (mx > 0) o.maxLen = mx;
+    if (r.querySelector('.bs-off') && r.querySelector('.bs-off').checked) o.off = true;
     items.push(o);
   });
   if (dup) { toast('같은 이름이 두 번 있습니다 — ' + dup); return; }
@@ -20932,8 +20939,8 @@ function _openDrawFor(coll, docId, drawId, itemIdx) {
   const moldOpts = BASIN_MOLD_GROUPS.map(g => `<optgroup label="${g.ko} ${g.cn}">`
     + BASIN_MOLDS.filter(m => m.g === g.g).map(m => `<option value="${basinMoldKey(m)}" ${_bdCur.mold === basinMoldKey(m) ? 'selected' : ''}>${m.l}×${m.w}</option>`).join('')
     + '</optgroup>').join('');
-  const stoneOpts = '<option value="">— 선택 —</option>' + basinStones().map(st =>
-    `<option value="${esc(st.k)}" ${_bdCur.stone === st.k ? 'selected' : ''}>${esc(st.k)}${st.c ? ' · ' + esc(st.c) : ''}</option>`).join('');
+  const stoneOpts = '<option value="">— 선택 —</option>' + basinStonesPick(_bdCur.stone).map(st =>
+    `<option value="${esc(st.k)}" ${_bdCur.stone === st.k ? 'selected' : ''}>${esc(st.k)}${basinStoneOffTag(st)}${st.c ? ' · ' + esc(st.c) : ''}</option>`).join('');
   const ck = (id, on, label) => `<label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:14px;font-weight:600"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} oninput="basinDrawPreview()" style="width:18px;height:18px">${label}</label>`;
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-ruler-2"></i>세면대 도면</h3><button class="x" onclick="closeModal()">×</button></div>
@@ -21593,7 +21600,7 @@ async function basinShipOut(id, dPick) {
   setTimeout(() => printBasinSlip(id, shipD), 250);
 }
 function basinStoneSelectHtml(cls, val) {
-  return `<select class="${cls}" onchange="basinLenHint()" style="width:100%;font-size:15px;padding:9px 8px;border:1.5px solid var(--bd2);border-radius:9px;background:#fff">${'<option value="">— 석종(컬러) 선택 —</option>' + basinStones().map(s => `<option value="${esc(s.k)}" ${val === s.k ? 'selected' : ''}>${esc(s.k)}${s.t ? ' · ' + s.t : ''}${s.maxLen ? ' · 최대' + s.maxLen : ''}</option>`).join('')}</select>`;
+  return `<select class="${cls}" onchange="basinLenHint()" style="width:100%;font-size:15px;padding:9px 8px;border:1.5px solid var(--bd2);border-radius:9px;background:#fff">${'<option value="">— 석종(컬러) 선택 —</option>' + basinStonesPick(val).map(s => `<option value="${esc(s.k)}" ${val === s.k ? 'selected' : ''}>${esc(s.k)}${basinStoneOffTag(s)}${s.t ? ' · ' + s.t : ''}${s.maxLen ? ' · 최대' + s.maxLen : ''}</option>`).join('')}</select>`;
 }
 function basinItemRowHtml(it) {
   it = it || {};
