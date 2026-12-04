@@ -13993,7 +13993,8 @@ function quoteShipStatus(q) {
   const rec = _qsBuild()[q.id]; if (!rec) return null;
   const rows = rec.rows;
   const any = rows.some(r => r.out > 0);
-  const legacy = !any && !!q.shipped && (+q.shippedAt > 0 || !!(q.shipDate || '').trim());   // 2026-09 이전 출고 — 자재별 기록 없음
+  const legacy = !any && ((!!q.shipped && (+q.shippedAt > 0 || !!(q.shipDate || '').trim()))   // 2026-09 이전 출고 — 자재별 기록 없음
+    || !!q.manualDone);                                                                       // 손으로 «완료» 처리한 건(주문제작 등)은 출고 표시를 안 한다
   const st = rows.every(r => r.out >= r.need - 0.001) ? 'all' : (any ? 'part' : 'none');
   return { rows, legacy, st: legacy ? 'legacy' : st };
 }
