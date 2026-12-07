@@ -12523,6 +12523,31 @@ function cutAddSheet() {
 /* ★ 2026-12-07 사용자: "판재 서로 옆으로 놓고 볼수 있게도 해줘" — 화면이 넓으면 판재를 옆으로 나란히 (끌어서 옮기기 그대로 된다) */
 function cutSideOn() { return _viewPref('cutSide', '') === '1'; }
 function cutSideToggle() { _viewSave('cutSide', cutSideOn() ? '' : '1'); cutRenderResult(); }
+/* ★ 2026-12-07 사용자: "판재 나란히 보기할 때 이판재랑 이판재랑 나란히 볼 수 있게 선택하게"
+   판재가 3장 이상이면 나란히 볼 두 장을 고른다 (판재 번호 칩 — 누르면 그 판재가 들어오고 먼저 고른 것이 빠진다) */
+let _cutPick = null;
+function cutSidePicks() {
+  const n = (_cutSheets || []).length;
+  let p = (_cutPick || []).filter(i => i >= 0 && i < n);
+  p = p.filter((v, k) => p.indexOf(v) === k);
+  for (let i = 0; p.length < Math.min(2, n) && i < n; i++) if (p.indexOf(i) < 0) p.push(i);
+  if (_cutSel && p.indexOf(_cutSel.si) < 0 && _cutSel.si < n) p = [p[0], _cutSel.si];   // 고른 조각이 간 판재는 보이게
+  _cutPick = p.slice(0, 2);
+  return _cutPick;
+}
+function cutSidePick(i) {
+  const p = cutSidePicks();
+  if (p.indexOf(i) >= 0) return;
+  _cutPick = [p[1], i];                                // 먼저 고른 쪽이 빠지고 새 판재가 오른쪽으로
+  if (_cutSel && _cutPick.indexOf(_cutSel.si) < 0) _cutSel = null;
+  cutRenderResult();
+}
+function cutSidePickHtml() {
+  const p = cutSidePicks();
+  return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px"><span style="color:var(--t2);font-weight:700"><i class="ti ti-layout-columns"></i> 나란히 볼 판재</span>
+    ${_cutSheets.map((sh, i) => `<button class="chip ${p.indexOf(i) >= 0 ? 'active' : ''}" onclick="cutSidePick(${i})">판재 ${i + 1} <span style="opacity:.65">${sh.placed.length}조각</span></button>`).join('')}
+    <span style="color:var(--t3)">— 누른 판재가 들어오고 먼저 본 판재가 빠집니다</span></div>`;
+}
 function cutAutoAgain() { _cutTouched = false; _cutSel = null; runCutSim(); toast('자동배치로 되돌렸습니다'); }
 
 /* ── 끌어서 옮기기 ─────────────────────────────────────── */
@@ -12709,7 +12734,8 @@ function cutRenderResult() {
     ${_cutTouched ? `<div class="banner" style="margin-bottom:9px;font-size:12px;background:#fff8e8;border-left:4px solid #d69e2e;border-radius:0 10px 10px 0;padding:9px 12px;color:#7a5b12"><span style="flex:1;min-width:0">
       <b><i class="ti ti-hand-move"></i> 손으로 옮긴 배치입니다</b> — 톱질선은 다시 계산하지 않아 지웠습니다. 이 배치는 <b>플랜에 저장되지 않습니다</b> (확인용).</span></div>` : ''}
     ${bar}
-    <div style="${cutSideOn() ? 'display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-items:start' : ''}">${_cutSheets.map((sh, i) => cutSheetSvg(sh, c.Ws, c.Hs, i + 1, i)).join('')}</div>`;
+    ${cutSideOn() && _cutSheets.length > 2 ? cutSidePickHtml() : ''}
+    <div style="${cutSideOn() ? 'display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-items:start' : ''}">${(cutSideOn() && _cutSheets.length > 2 ? cutSidePicks() : _cutSheets.map((sh, i) => i)).map(i => cutSheetSvg(_cutSheets[i], c.Ws, c.Hs, i + 1, i)).join('')}</div>`;
   cutDragBind();
 }
 
@@ -13250,7 +13276,7 @@ function runCutSim() {
   let partArea = 0, edgeLen = 0, over = false;
   parts.forEach(p => { partArea += p.l * p.w * p.q; edgeLen += 2 * (p.l + p.w) * p.q; const big = Math.max(p.l, p.w), small = Math.min(p.l, p.w); if (big > Math.max(Ws, Hs) + 0.001 || small > Math.min(Ws, Hs) + 0.001) over = true; });
   /* ★ 배치를 기억해 둔다 — 손으로 옮길 수 있게 (cutRenderResult 가 그린다) */
-  _cutSheets = sheets; _cutTouched = false; _cutSel = null;
+  _cutSheets = sheets; _cutTouched = false; _cutSel = null; _cutPick = null;
   const labels = {}; parts.forEach(p => { if (p.lb) labels[p.idx] = p.lb; });   // ★ 도면 #번호 → 라벨
   _cutCtx = { Ws: Ws, Hs: Hs, kerf: kerf, partArea: partArea, edgeLen: edgeLen, over: over, gOver: gOver, noFit: (sheets.noFit || []).slice(), labels: labels };
   cutRenderResult();
