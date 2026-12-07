@@ -12450,7 +12450,38 @@ function cutPcRotate() {
   if (p.subs && p.subs.length) p.rotated = !p.rotated;
   _cutTouched = true; cutRenderResult();
 }
-/* ── 고른 조각을 다른 판재로 ───────────────────────────── */
+/* ── 고른 조각을 다른 판재로 ─────────────────────────────
+   ★ 2026-12-07 사용자: "뒤판재로 말고 판재 몇번으로 할 수 있게 해주고 / 안에서도 옮길 수 있어야지
+     이걸 뒤판재로 보냈다가 다시 앞으로 가져왔다가 언제함"
+     → 판재 번호 버튼으로 바로 보낸다 ([새 판재]도). 끌어서 다른 판재 그림 위에 놓아도 옮겨진다.
+     → 고른 조각 메뉴는 그 조각이 있는 판재 바로 위에 뜬다 (예전엔 화면 맨 위에 떠서 아래 판재에선 안 보였다). */
+function cutPcMoveTo(to) {
+  const p = cutSelPc(); if (!p) return;
+  const from = _cutSel.si;
+  if (to === 'new') { _cutSheets.push({ placed: [], cuts: [], free: [] }); to = _cutSheets.length - 1; }
+  to = +to; if (to === from) return;
+  if (!(to >= 0 && to < _cutSheets.length)) { toast('그 판재가 없습니다'); return; }
+  const spot = _cutFindSpot(to, p.l, p.w) || ((p.rot !== false) ? (() => { const s2 = _cutFindSpot(to, p.w, p.l); if (s2) { const t = p.l; p.l = p.w; p.w = t; if (p.subs && p.subs.length) p.rotated = !p.rotated; } return s2; })() : null);
+  if (!spot) { toast('판재 ' + (to + 1) + ' 에 빈 자리가 없습니다 — [새 판재]로 보내 보세요'); return; }
+  _cutSheets[from].placed.splice(_cutSel.pi, 1);
+  p.x = spot.x; p.y = spot.y;
+  _cutSheets[to].placed.push(p);
+  _cutSel = { si: to, pi: _cutSheets[to].placed.length - 1 };
+  _cutTouched = true; cutRenderResult();
+  toast('판재 ' + (to + 1) + ' 로 옮겼습니다');
+}
+/* 고른 조각 메뉴 — 그 판재 그림 바로 위에 */
+function cutSelBarHtml(si) {
+  const p = cutSelPc(); if (!p || !_cutSel || _cutSel.si !== si) return '';
+  const nb = (_cutSheets || []).map((sh, i) => i === si
+    ? `<button class="btn btn-sm" disabled style="padding:2px 8px;font-size:11px;background:#185fa5;color:#fff;border-color:#185fa5;opacity:1">판재 ${i + 1}</button>`
+    : `<button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="cutPcMoveTo(${i})">판재 ${i + 1}</button>`).join('');
+  return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#eaf3ff;border:1px solid #b5d4f4;border-radius:10px;padding:7px 10px;margin:4px 0 6px;font-size:12px;color:#185fa5">
+      <b>고른 조각</b> ${p.subs && p.subs.length ? '연결블록' : ('#' + (p.idx || '?'))} · ${Math.round(p.l)}×${Math.round(p.w)} · (${Math.round(p.x)}, ${Math.round(p.y)})
+      <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="cutPcRotate()"><i class="ti ti-rotate-clockwise"></i>90° 돌리기</button>
+      <span style="display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center"><span style="color:var(--t3)">보낼 판재:</span>${nb}<button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="cutPcMoveTo('new')"><i class="ti ti-plus"></i>새 판재</button></span>
+      <button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11px;margin-left:auto" onclick="_cutSel=null;cutRenderResult()">선택 해제</button></div>`;
+}
 function cutPcMove(d) {
   const p = cutSelPc(); if (!p) return;
   const from = _cutSel.si, to = from + d;
@@ -12478,6 +12509,9 @@ function cutAddSheet() {
   _cutTouched = true; cutRenderResult();
   toast('빈 판재를 한 장 더 놓았습니다');
 }
+/* ★ 2026-12-07 사용자: "판재 서로 옆으로 놓고 볼수 있게도 해줘" — 화면이 넓으면 판재를 옆으로 나란히 (끌어서 옮기기 그대로 된다) */
+function cutSideOn() { return _viewPref('cutSide', '') === '1'; }
+function cutSideToggle() { _viewSave('cutSide', cutSideOn() ? '' : '1'); cutRenderResult(); }
 function cutAutoAgain() { _cutTouched = false; _cutSel = null; runCutSim(); toast('자동배치로 되돌렸습니다'); }
 
 /* ── 끌어서 옮기기 ─────────────────────────────────────── */
@@ -12497,13 +12531,27 @@ function _cutDown(e) {
   const mmPx = _cutCtx.Ws / box.width;                 // 화면 1px 이 몇 mm 인가
   const uu = (620 / _cutCtx.Ws);                       // mm → SVG 안쪽 단위
   const x0 = e.clientX, y0 = e.clientY, px = p.x, py = p.y;
-  let moved = false, last = { x: px, y: py };
+  const offX = (x0 - box.left) * mmPx - px, offY = (y0 - box.top) * mmPx - py;   // 조각 왼쪽 위에서 잡은 자리까지 (mm)
+  let moved = false, last = { x: px, y: py }, tgt = null;   // tgt = 다른 판재 위에 놓을 때 { si, x, y }
+  const sheetAt = ev => { const n = document.elementFromPoint(ev.clientX, ev.clientY); const sv = n && n.closest && n.closest('svg[data-cutsheet]'); return sv ? { si: +sv.getAttribute('data-cutsheet'), sv } : null; };
   g.style.cursor = 'grabbing';
   const warn = el('cut-dragmsg');
   const move = ev => {
     const dx = (ev.clientX - x0) * mmPx, dy = (ev.clientY - y0) * mmPx;
     if (!moved && Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 4) return;
     moved = true;
+    /* ★ 다른 판재 그림 위로 가면 그 판재 자리로 계산한다 */
+    const on = sheetAt(ev);
+    if (on && on.si !== si) {
+      const tb = on.sv.getBoundingClientRect(), tm = _cutCtx.Ws / tb.width;
+      const t = _cutSnap(on.si, -1, (ev.clientX - tb.left) * tm - offX, (ev.clientY - tb.top) * tm - offY, p.l, p.w);
+      tgt = { si: on.si, x: t.x, y: t.y };
+      const bad2 = _cutBad(on.si, -1, t.x, t.y, p.l, p.w);
+      g.setAttribute('opacity', '0.35');
+      if (warn) { warn.textContent = bad2 ? ('⚠ 판재 ' + (on.si + 1) + ' — ' + bad2) : ('판재 ' + (on.si + 1) + ' 로 · ' + t.x + ' , ' + t.y); warn.style.color = bad2 ? '#c0341d' : '#185fa5'; }
+      ev.preventDefault(); return;
+    }
+    tgt = null;
     const s = _cutSnap(si, pi, px + dx, py + dy, p.l, p.w);
     last = s;
     g.setAttribute('transform', `translate(${((s.x - px) * uu).toFixed(1)},${((s.y - py) * uu).toFixed(1)})`);
@@ -12518,6 +12566,14 @@ function _cutDown(e) {
     g.style.cursor = 'grab';
     if (warn) warn.textContent = '';
     if (!moved) { cutPick(si, pi); return; }
+    if (tgt) {                                       // 다른 판재에 놓기
+      const bad2 = _cutBad(tgt.si, -1, tgt.x, tgt.y, p.l, p.w);
+      if (bad2) { toast('놓을 수 없습니다 — 판재 ' + (tgt.si + 1) + ' : ' + bad2); cutRenderResult(); return; }
+      sh.placed.splice(pi, 1);
+      p.x = tgt.x; p.y = tgt.y; _cutSheets[tgt.si].placed.push(p);
+      _cutSel = { si: tgt.si, pi: _cutSheets[tgt.si].placed.length - 1 }; _cutTouched = true;
+      cutRenderResult(); toast('판재 ' + (tgt.si + 1) + ' 로 옮겼습니다'); return;
+    }
     const bad = _cutBad(si, pi, last.x, last.y, p.l, p.w);
     if (bad) { toast('놓을 수 없습니다 — ' + bad); cutRenderResult(); return; }
     p.x = last.x; p.y = last.y; _cutTouched = true;
@@ -12579,8 +12635,10 @@ function cutRenderResult() {
   if (!_cutSheets || !_cutCtx) return;
   const c = _cutCtx;
   // 빈 판재는 맨 뒤 한 장만 남기고 치운다
+  const _selP = cutSelPc();                          // ★ 판재가 빠져 번호가 당겨져도 고른 조각을 놓치지 않게
   _cutSheets = _cutSheets.filter((s, i) => s.placed.length || i === _cutSheets.length - 1);
   if (_cutSheets.length > 1 && !_cutSheets[_cutSheets.length - 1].placed.length && !_cutTouched) _cutSheets.pop();
+  if (_selP) { _cutSel = null; _cutSheets.forEach((sh, i) => { const k = sh.placed.indexOf(_selP); if (k >= 0) _cutSel = { si: i, pi: k }; }); }
   if (_cutSel && (!_cutSheets[_cutSel.si] || !_cutSheets[_cutSel.si].placed[_cutSel.pi])) _cutSel = null;
 
   const used = _cutSheets.filter(s => s.placed.length).length;
@@ -12588,22 +12646,14 @@ function cutRenderResult() {
   const sawLen = _cutTouched ? null : cutSawLength(_cutSheets);
   const m2 = v => (v / 1e6).toFixed(3);
   const sc = (lab, val, sub, col) => `<div style="background:var(--soft);border-radius:10px;padding:9px 8px;text-align:center"><div style="font-size:10.5px;color:var(--t2)">${lab}</div><div style="font-size:16px;font-weight:800;color:${col || 'var(--gd)'}">${val}</div>${sub ? `<div style="font-size:10px;color:var(--t3)">${sub}</div>` : ''}</div>`;
-  const p = cutSelPc();
   const bar = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--soft);border-radius:10px;padding:7px 10px;margin-bottom:8px;font-size:12px">
       <i class="ti ti-hand-move" style="color:var(--gd)"></i><b>조각을 끌어서 옮길 수 있습니다</b>
-      <span style="color:var(--t3)">— 옆 조각·모서리에 톱날 ${c.kerf}mm 띄우고 붙습니다</span>
+      <span style="color:var(--t3)">— 다른 판재 그림 위로 끌어다 놓아도 됩니다 · 옆 조각·모서리에 톱날 ${c.kerf}mm 띄우고 붙습니다 · 누르면 돌리기·판재 번호로 보내기</span>
       <span id="cut-dragmsg" style="margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums"></span>
     </div>
-    ${p ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#eaf3ff;border:1px solid #b5d4f4;border-radius:10px;padding:7px 10px;margin-bottom:8px;font-size:12px;color:#185fa5">
-      <b>고른 조각</b> ${p.subs && p.subs.length ? '연결블록' : ('#' + (p.idx || '?'))} · ${Math.round(p.l)}×${Math.round(p.w)} · 판재 ${_cutSel.si + 1} (${Math.round(p.x)}, ${Math.round(p.y)})
-      <span style="margin-left:auto;display:flex;gap:5px;flex-wrap:wrap">
-        <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="cutPcRotate()"><i class="ti ti-rotate-clockwise"></i>90° 돌리기</button>
-        <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="cutPcMove(-1)"><i class="ti ti-arrow-left"></i>앞 판재로</button>
-        <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="cutPcMove(1)">뒤 판재로<i class="ti ti-arrow-right"></i></button>
-        <button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11px" onclick="_cutSel=null;cutRenderResult()">선택 해제</button>
-      </span></div>` : ''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px">
       <button class="btn btn-sm" onclick="cutAddSheet()"><i class="ti ti-plus"></i>판재 추가</button>
+      <button class="btn btn-sm" onclick="cutSideToggle()" title="판재를 옆으로 나란히 / 위아래로">${cutSideOn() ? '<i class="ti ti-layout-rows"></i>위아래로 보기' : '<i class="ti ti-layout-columns"></i>판재 나란히 보기'}</button>
       <button class="btn btn-sm btn-pri" onclick="cutPlanPdf()"><i class="ti ti-file-type-pdf"></i>PDF 저장</button>
       ${_cutTouched ? `<button class="btn btn-sm" style="color:var(--gd);border-color:var(--gd)" onclick="cutAutoAgain()"><i class="ti ti-refresh"></i>자동배치로 되돌리기</button>` : ''}
     </div>`;
@@ -12645,7 +12695,7 @@ function cutRenderResult() {
     ${_cutTouched ? `<div class="banner" style="margin-bottom:9px;font-size:12px;background:#fff8e8;border-left:4px solid #d69e2e;border-radius:0 10px 10px 0;padding:9px 12px;color:#7a5b12"><span style="flex:1;min-width:0">
       <b><i class="ti ti-hand-move"></i> 손으로 옮긴 배치입니다</b> — 톱질선은 다시 계산하지 않아 지웠습니다. 이 배치는 <b>플랜에 저장되지 않습니다</b> (확인용).</span></div>` : ''}
     ${bar}
-    ${_cutSheets.map((sh, i) => cutSheetSvg(sh, c.Ws, c.Hs, i + 1, i)).join('')}`;
+    <div style="${cutSideOn() ? 'display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-items:start' : ''}">${_cutSheets.map((sh, i) => cutSheetSvg(sh, c.Ws, c.Hs, i + 1, i)).join('')}</div>`;
   cutDragBind();
 }
 
@@ -13047,7 +13097,7 @@ function cutSheetSvg(sh, Ws, Hs, n, si) {
     : `<div style="font-size:11.5px;color:var(--t3);margin-top:3px">남는 부분 없음 — 판재를 다 썼습니다</div>`;
   // 톱질 선 — 한 번 들어가면 그 조각 끝까지 쭉 나가는 직선만 그린다
   const cuts = (_cutTouched ? [] : (sh.cuts || [])).map(c => `<line x1="${(c.x1 * sc).toFixed(1)}" y1="${(c.y1 * sc).toFixed(1)}" x2="${(c.x2 * sc).toFixed(1)}" y2="${(c.y2 * sc).toFixed(1)}" stroke="#d94a3d" stroke-width="1.1" stroke-dasharray="6 4" opacity=".85"/>`).join('');
-  return `<div style="margin-bottom:12px"><div style="font-size:12px;color:var(--t3);margin-bottom:3px">판재 ${n} · ${Ws}×${Hs} · <b style="color:#185fa5">${cutSheetPcs(sh)}조각</b>${_cutTouched ? ' <span style="color:#d69e2e">— 손으로 옮긴 배치</span>' : ' <span style="color:#d94a3d">— 빨간 점선 = 톱질 선</span> <span style="color:#2e7d5b">· 빗금 = 남는 부분</span>'}${PAT && si != null ? patFaceBar(si) : ''}</div><svg viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" style="width:100%;max-width:${W.toFixed(0)}px;border:1px solid #999;background:#fff">
+  return `<div style="margin-bottom:12px"><div style="font-size:12px;color:var(--t3);margin-bottom:3px">판재 ${n} · ${Ws}×${Hs} · <b style="color:#185fa5">${cutSheetPcs(sh)}조각</b>${_cutTouched ? ' <span style="color:#d69e2e">— 손으로 옮긴 배치</span>' : ' <span style="color:#d94a3d">— 빨간 점선 = 톱질 선</span> <span style="color:#2e7d5b">· 빗금 = 남는 부분</span>'}${PAT && si != null ? patFaceBar(si) : ''}</div>${si != null ? cutSelBarHtml(si) : ''}<svg${si != null ? ` data-cutsheet="${si}"` : ''} viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" style="width:100%;max-width:${W.toFixed(0)}px;border:1px solid #999;background:#fff">
     <defs><pattern id="${pid}" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#f7f8f9"${PAT ? ' fill-opacity=".55"' : ''}/><line x1="0" y1="0" x2="0" y2="7" stroke="#c9ced6" stroke-width="1.6"/></pattern></defs>
     ${PAT ? patSheetImg(psi, W, H) : ''}${scrapSvg}${rectsOut}${cuts}<rect x="0.5" y="0.5" width="${(W - 1).toFixed(1)}" height="${(H - 1).toFixed(1)}" fill="none" stroke="#333" stroke-width="1"/></svg>${scrapList}${PAT ? patPiecePreview(sh, psi, sc, W, H) : ''}</div>`;
 }
