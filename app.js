@@ -5885,8 +5885,7 @@ const BC_MARKUP = { dist: 60000, interior: 240000, consumer: 440000 };
    · 1200 이하 접합 주문 발주   : 유통·인테리어 95만, 소비자 110만 (치마 200 초과는 금액 그대로 «추가 확인» 안내만)
    · 1200 이하 비접합 주문 발주 : 85만 통일
    · 「1200 상판 즉시 출고」 는 뺐다 */
-const BC_NATL = [[950000, 950000, 1100000], [850000, 850000, 850000]];
-const BC_NATL_NAME = ['1200 이하 접합 주문 발주', '1200 이하 비접합 주문 발주'];
+/* ★ 2026-12-07 위 국내제작 단가표(BC_NATL)는 없앴다 → 원판 기준 계산 domCheck / DOM_PRICE 로 바뀜 */
 /* ★ 2026-11-03 규격 사이즈 변경 (사용자 지정) — [유통, 인테리어, 소비자]
    · 규격을 600*470*180 (R) 로, 예전 단가에 개당 +10만
        팬텀 아이보리 42/54/68만 → 52/64/78만
@@ -5970,6 +5969,10 @@ function basinCalcHtml(isBasin, d) {
   const _bcCt = (el('q-ctype') && el('q-ctype').value) || '';
   const sz = bcParseSpec(d && d.spec);
   const _round = String((d && d.name) || '').indexOf('라운드') >= 0;
+  const _natl = !!(d && d.made === 'natl');                  // ★ 국내제작으로 저장한 줄은 그대로 국내제작으로 연다
+  const _no = (d && d.natl) || {};
+  const _nj = _no.j || hbParseSpec(d && d.spec).kind || 'join';
+  const _nf = _no.f || '3';
   const num = (cls, ph, v) => `<label style="display:block;min-width:0"><span style="font-size:10.5px;color:var(--t3)">${ph}</span><input class="${cls}" inputmode="numeric" placeholder="${ph}(mm)" value="${esc(v)}" oninput="bcInput(this)" style="width:100%;box-sizing:border-box;${inp}"></label>`;
   return `<div class="q-bcalc" style="display:${isBasin ? 'block' : 'none'};margin-bottom:8px;border:1.5px solid #f0c060;background:#fffaf0;border-radius:10px;padding:9px 10px">
     <div style="font-size:11.5px;font-weight:700;color:#8a5a00;margin-bottom:7px"><i class="ti ti-calculator"></i> 세면대 단가 자동계산 <span style="font-weight:500;color:var(--t3)">· 기장·폭·높이를 넣으면 단가가 자동으로 들어갑니다</span></div>
@@ -5977,12 +5980,19 @@ function basinCalcHtml(isBasin, d) {
       ? `<span style="color:#0f766e"><i class="ti ti-wand"></i> 거래처 유형 <b>${esc(_bcCt)}</b> 에 맞춰 업체 구분을 자동으로 골랐습니다 (직접 바꿔도 됩니다)</span>`
       : (_bcCt ? `<span style="color:#a2560f"><i class="ti ti-alert-circle"></i> 거래처 유형 <b>${esc(_bcCt)}</b> 는 자동으로 정할 수 없습니다 — 업체 구분을 직접 골라주세요</span>` : '')}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-      <select class="bc-cat" onchange="bcInput(this)" style="${inp}"><option value="mono">모놀리스(주문제작)</option><option value="natl">국내제작(조건별)</option><option value="std">규격 600*470*180 (R)</option><option value="round"${_round ? ' selected' : ''}>라운드형</option></select>
+      <select class="bc-cat" onchange="bcInput(this)"${_natl ? ' data-touched="1"' : ''} style="${inp}"><option value="mono">모놀리스(주문제작)</option><option value="natl"${_natl ? ' selected' : ''}>국내제작</option><option value="std">규격 600*470*180 (R)</option><option value="round"${_round && !_natl ? ' selected' : ''}>라운드형</option></select>
       <select class="bc-biz" onchange="bcBizTouched(this)" style="${inp}"><option value="dist"${_bcAuto === 'dist' ? ' selected' : ''}>유통 업체</option><option value="interior"${_bcAuto === 'interior' ? ' selected' : ''}>인테리어 업체</option><option value="consumer"${_bcAuto && _bcAuto !== 'consumer' ? '' : ' selected'}>소비자</option></select>
       <select class="bc-std" onchange="bcInput(this)" style="display:none;${inp}">${BC_STD_NAME.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select>
-      <select class="bc-natl" onchange="bcInput(this)" style="display:none;${inp}">${BC_NATL_NAME.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px">${num('bc-l', '기장', sz.L)}${num('bc-w', '폭', sz.W)}${num('bc-h', '높이', sz.H)}</div>
+    <div class="bc-natlopt" style="display:${_natl ? 'block' : 'none'};margin-top:6px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <select class="bc-nj" onchange="bcInput(this)" style="${inp}"><option value="join"${_nj === 'join' ? ' selected' : ''}>치마 접합</option><option value="plain"${_nj === 'plain' ? ' selected' : ''}>치마 비접합</option></select>
+        <select class="bc-nf" onchange="bcInput(this)" style="${inp}">${DOM_FACES.map(f => `<option value="${f[0]}"${_nf === f[0] ? ' selected' : ''}>${f[1]}</option>`).join('')}</select>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:var(--t2);white-space:nowrap">볼 왼쪽 여백 <input class="bc-na" inputmode="numeric" placeholder="비우면 가운데" value="${esc(_no.a == null ? '' : _no.a)}" oninput="bcInput(this)" style="flex:1;min-width:0;${inp}"> mm</label>
+      <div class="bc-nprev" style="margin-top:6px"></div>
+    </div>
     <div class="bc-monoopt" style="display:flex;gap:8px;align-items:center;margin-top:6px">
       <select class="bc-ball" onchange="bcInput(this)" style="flex:1;${inp}"><option value="0">1볼 기본</option><option value="150000">2볼(+15만)</option></select>
       <label style="flex:1;font-size:12px;display:flex;align-items:center;gap:5px;white-space:nowrap"><input type="checkbox" class="bc-top" onchange="bcInput(this)"> 상판만 (치마 없음 -3만)</label>
@@ -6030,15 +6040,22 @@ function basinCalcRow(row, apply) {
   const bizSel = q('bc-biz');
   const biz = bizSel ? bizSel.value : 'consumer';
   const sd = (cls, on) => { const e = q(cls); if (e) e.style.display = on ? '' : 'none'; };
-  sd('bc-std', cat === 'std'); sd('bc-natl', cat === 'natl');
+  sd('bc-std', cat === 'std'); sd('bc-natlopt', cat === 'natl');
   const mo = q('bc-monoopt'); if (mo) mo.style.display = cat === 'mono' ? 'flex' : 'none';
   const n = c => parseInt(String(((q(c) || {}).value) || '').replace(/[^\d]/g, ''), 10) || 0;
   const L = n('bc-l'), H = n('bc-h');
   const bi = BC_BIZ[biz]; let total = null, note = '', why = '';
   if (cat === 'natl') {
-    const ni = Math.min(BC_NATL.length - 1, Math.max(0, +q('bc-natl').value || 0));
-    total = BC_NATL[ni][bi]; why = '국내제작 · ' + BC_NATL_NAME[ni];
-    if (ni === 0 && H > 200) why += ' · ⚠ 치마 200 초과 — 추가 비용 확인 필요';
+    /* ★ 2026-12-07 국내제작 — 원판 기준으로 단가·치마를 확인한다 (domCheck) */
+    const r = domCheck({ L: L, W: n('bc-w'), H: H, join: (q('bc-nj') || {}).value, faces: (q('bc-nf') || {}).value, a: (q('bc-na') || {}).value });
+    const pv = q('bc-nprev'); if (pv) pv.innerHTML = domMsgHtml(r) + domSvgHtml(r);
+    if (r.empty) note = '기장을 넣어 주세요';
+    else if (r.err.length) note = '국내제작 불가 — ' + r.err[0];
+    else if (r.price == null) note = '접합 / 비접합을 골라 주세요';
+    else {
+      total = r.price;
+      why = `국내제작 · ${r.tier === 's' ? '1200' : '1800'} 이하 ${HB_NAME[r.join]} ${fmtWon(r.base)}` + (r.add ? ` · 치마 원판 초과 +${fmtWon(r.add)}` : '');
+    }
   }
   else if (cat === 'std') { const si = Math.min(BC_STD.length - 1, Math.max(0, +q('bc-std').value || 0)); total = BC_STD[si][bi]; why = '규격 ' + BC_STD_SIZE[si] + ' · ' + BC_STD_NAME[si].replace(/\s*\(.*\)$/, ''); }
   else if (cat === 'round') {
@@ -6069,7 +6086,7 @@ function basinCalcRow(row, apply) {
   const tEl = q('bc-total');
   if (tEl) { if (total != null) { tEl.textContent = fmtWon(total) + '원'; tEl.dataset.v = total; } else { tEl.textContent = note || '-'; tEl.dataset.v = ''; } }
   /* 별도(예외 단가) 거래처는 업체 구분을 사람이 직접 골랐을 때만 단가 칸에 넣는다 — 거래처 전용 단가를 덮어쓰지 않게 */
-  const bizOk = !!bcBizFromCtype() || !!(bizSel && bizSel.dataset.touched === '1');
+  const bizOk = cat === 'natl' || !!bcBizFromCtype() || !!(bizSel && bizSel.dataset.touched === '1');   // 국내제작은 업체 구분과 상관없이 같은 단가
   const pEl = q('q-price');
   if (apply && total != null && pEl && bizOk) { row.dataset.bcAuto = String(total); if (_numv(pEl.value) !== total) { pEl.value = total; try { quoteRecalc(); } catch (e) { } } }
   /* 제작 불가·별도 견적이 되면, 계산기가 넣었던 단가는 지운다 (사람이 직접 넣은 단가는 그대로) */
@@ -6162,6 +6179,184 @@ function qPerHebeRefresh(row) {
    ══════════════════════════════════════════════════════════ */
 const HB_PRICE = { join: 950000, plain: 850000 };
 const HB_NAME = { join: '접합', plain: '비접합' };
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-07 — 국내제작 세면대: 원판 기준 단가·치마 확인
+   사용자: "국내제작할 때 단가는 1200이하 치마 비접합 시 85만 별도 / 접합 95만 별도
+            인데 치마 높이가 높아서 판재 사이즈 넘어가면 20만 추가 / 1800이하는 95만 / 105만 별도
+            도면을 반제품 기준으로 그려보고 치마가 판재를 넘어가는지 안넘어가는지 체크도 미리 해야함
+            반제품을 가져다 놓고 그걸로 재단해서 잘라서 판매한다는 내용을 굳이 노출하고 싶지 않으니 참고"
+   (질문 답) 치마 판재 = 치마 원판 1800×600×15 / 1200 이하라도 볼이 한쪽으로 치우쳐 1210 원판에서 안 나오면 1800 단가
+
+   ── 원판 (재고에 있는 국내제작용 판) ──
+     상판(볼) 1210×610 : 볼 580×340 이 한가운데 → 볼 좌우로 315 씩
+     상판(볼) 1800×600 : 볼 580×340 이 한가운데 → 볼 좌우로 610 씩, 앞뒤 130
+     치마     1800×600 : 치마 조각(앞=기장, 좌·우=폭, 높이=H)을 잘라낸다 (톱날 3mm)
+   ── 단가 (VAT 별도 · 업체 구분 없이 같음) ──
+     1200 이하(1210 원판에서 나옴)  비접합 85만 / 접합 95만
+     1800 이하                     비접합 95만 / 접합 105만
+     치마 조각이 치마 원판 1장에 다 안 들어가면 +20만 (원판 1장 더 쓸 때마다)
+   ── 고객에게 나가는 문서(견적서·청구서·엑셀·세금계산서)에는 «반제품» 이라는 말을 쓰지 않는다 ── */
+const DOM_BOWL = { l: 580, w: 340 };
+const DOM_SMALL = { L: 1210, W: 610, ab: 315, maxL: 1200 };   // 1210 원판에서 나오는 조건
+const DOM_LARGE = { L: 1800, W: 600, ab: 610 };
+const DOM_SKIRT = { L: 1800, W: 600 };
+const DOM_KERF = 3;
+const DOM_MAX = { L: 1800, W: 600, Hmin: 50 };
+const DOM_PRICE = { s: { plain: 850000, join: 950000 }, l: { plain: 950000, join: 1050000 } };
+const DOM_SKIRT_ADD = 200000;
+const DOM_FACES = [['3', '치마 3면 (앞·좌·우)'], ['FL', '치마 앞·좌'], ['FR', '치마 앞·우'], ['F', '치마 앞만'], ['0', '치마 없음 (상판만)']];
+/* 직사각형 조각들을 원판 한 장(BW×BH)에 넣어 본다 — 조각 3개 이하라 전부 시도해도 순식간이다.
+   돌려 넣기 허용, 조각 사이 톱날 k. 들어가면 놓인 자리 목록, 안 들어가면 null */
+function domPack(pieces, BW, BH, k) {
+  const ps = pieces.slice().sort((a, b) => (b.l * b.h) - (a.l * a.h));
+  let best = null;
+  const rec = (i, free, placed) => {
+    if (best) return;
+    if (i === ps.length) { best = placed.slice(); return; }
+    const p = ps[i];
+    for (let fi = 0; fi < free.length && !best; fi++) {
+      const r = free[fi];
+      const ors = p.l === p.h ? [[p.l, p.h]] : [[p.l, p.h], [p.h, p.l]];
+      for (const [w, h] of ors) {
+        if (best) return;
+        if (w > r.w || h > r.h) continue;
+        const rest = free.filter((_, j) => j !== fi);
+        const pl = { n: p.n, l: p.l, h: p.h, x: r.x, y: r.y, w: w, hh: h };
+        const splits = [
+          [{ x: r.x + w + k, y: r.y, w: r.w - w - k, h: h }, { x: r.x, y: r.y + h + k, w: r.w, h: r.h - h - k }],
+          [{ x: r.x + w + k, y: r.y, w: r.w - w - k, h: r.h }, { x: r.x, y: r.y + h + k, w: w, h: r.h - h - k }]
+        ];
+        for (const sp of splits) { rec(i + 1, rest.concat(sp.filter(s => s.w > 0 && s.h > 0)), placed.concat([pl])); if (best) return; }
+      }
+    }
+  };
+  rec(0, [{ x: 0, y: 0, w: BW, h: BH }], []);
+  return best;
+}
+/* 치마 조각 → 원판 몇 장? (한 장에 안 들어가면 최대한 많이 넣고 나머지를 다음 장에) */
+function domSkirtSheets(pieces) {
+  if (!pieces.length) return [];
+  const one = domPack(pieces, DOM_SKIRT.L, DOM_SKIRT.W, DOM_KERF);
+  if (one) return [one];
+  const n = pieces.length; let bestSet = null;
+  for (let m = 1; m < (1 << n) - 1; m++) {
+    const a = pieces.filter((_, i) => m & (1 << i)), b = pieces.filter((_, i) => !(m & (1 << i)));
+    const pa = domPack(a, DOM_SKIRT.L, DOM_SKIRT.W, DOM_KERF); if (!pa) continue;
+    const rest = domSkirtSheets(b); if (!rest) continue;
+    const cand = [pa].concat(rest);
+    if (!bestSet || cand.length < bestSet.length) bestSet = cand;
+  }
+  return bestSet;
+}
+/* 치마 면: '3' = 앞·좌·우 / '0' = 없음 / 그 외는 글자로 — F 앞, L 좌, R 우 (예: 'FL', 'LR') */
+function domFacesOf(f) { f = String(f == null || f === '' ? '3' : f); if (f === '3') return { F: true, Lf: true, Rf: true }; return { F: f.indexOf('F') >= 0, Lf: f.indexOf('L') >= 0, Rf: f.indexOf('R') >= 0 }; }
+/* 국내제작 가능 여부·단가 계산
+   o = { L: 기장, W: 폭(앞뒤), H: 전체 높이, join: 'join'|'plain'|'', faces: '3'|'FL'|'FR'|'F'|'0', a: 볼 왼쪽 여백('' = 가운데) } */
+function domCheck(o) {
+  const L = +o.L || 0, W = +o.W || 0, H = +o.H || 0;
+  const join = o.join === 'plain' ? 'plain' : (o.join === 'join' ? 'join' : '');
+  const faces = String(o.faces || '3');
+  const fz = domFacesOf(faces), anyS = fz.F || fz.Lf || fz.Rf;
+  const r = { L, W, H, join, faces, err: [], warn: [], info: [], tier: null, base: null, add: 0, price: null, A: 0, B: 0, C: 0, sheets: null };
+  if (!(L > 0) || !(W > 0)) { r.err.push(!(L > 0) ? '기장을 넣어 주세요' : '폭을 넣어 주세요'); r.empty = true; return r; }
+  if (L > DOM_MAX.L) r.err.push(`국내제작은 기장 최대 ${DOM_MAX.L} — 더 길면 해외제작으로 진행`);
+  if (W > DOM_MAX.W) r.err.push(`국내제작은 폭 최대 ${DOM_MAX.W}`);
+  if (L < DOM_BOWL.l) r.err.push(`기장이 볼(${DOM_BOWL.l})보다 짧습니다`);
+  if (W < DOM_BOWL.w) r.err.push(`폭이 볼(${DOM_BOWL.w})보다 좁습니다`);
+  const aIn = String(o.a == null ? '' : o.a).replace(/[^\d.]/g, '');
+  const A = aIn !== '' ? +aIn : (L - DOM_BOWL.l) / 2, B = L - DOM_BOWL.l - A;
+  r.A = A; r.B = B; r.C = (W - DOM_BOWL.w) / 2; r.centered = aIn === '';
+  if (aIn !== '' && B < 0) r.err.push('볼 왼쪽 여백이 너무 커서 볼이 판 밖으로 나갑니다');
+  if (A > DOM_LARGE.ab || B > DOM_LARGE.ab) r.err.push(`볼에서 판 끝까지 ${DOM_LARGE.ab} 초과 (좌 ${Math.round(A)} / 우 ${Math.round(B)}) — 국내제작 불가`);
+  if (anyS && H > DOM_SKIRT.W) r.err.push(`치마 높이 ${DOM_SKIRT.W} 초과 — 국내제작 불가`);
+  if (r.err.length) return r;
+  const small = L <= DOM_SMALL.maxL && A <= DOM_SMALL.ab && B <= DOM_SMALL.ab;
+  r.tier = small ? 's' : 'l';
+  if (!small && L <= DOM_SMALL.maxL) r.info.push(`볼이 한쪽으로 치우쳐 (좌 ${Math.round(A)} / 우 ${Math.round(B)}) 1210 원판에서 안 나옵니다 → 1800 단가`);
+  if (anyS) {
+    if (H > 0 && H < DOM_MAX.Hmin) r.warn.push(`치마 높이는 최소 ${DOM_MAX.Hmin}`);
+    if (!(H > 0)) r.warn.push('높이를 넣으면 치마가 원판 1장에 들어가는지 확인합니다');
+    else {
+      const ps = [];
+      if (fz.F) ps.push({ n: '앞', l: L, h: H });
+      if (fz.Lf) ps.push({ n: '좌', l: W, h: H });
+      if (fz.Rf) ps.push({ n: '우', l: W, h: H });
+      const sh = domSkirtSheets(ps);
+      if (!sh) r.err.push('치마 조각을 원판에서 잘라낼 수 없습니다');
+      else { r.sheets = sh; if (sh.length > 1) r.add = DOM_SKIRT_ADD * (sh.length - 1); }
+    }
+  }
+  if (r.err.length) return r;
+  if (!join) r.warn.push('접합 / 비접합을 골라야 단가가 정해집니다');
+  else { r.base = DOM_PRICE[r.tier][join]; r.price = r.base + r.add; }
+  return r;
+}
+/* 화면용 그림 (직원만 봄 — 견적서·PNG 에는 안 나간다) : 상판 원판 + 치마 원판 */
+function domSvgHtml(r) {
+  if (!r || !r.tier) return '';
+  const S = 0.17, pad = 4;
+  const blank = r.tier === 's' ? DOM_SMALL : DOM_LARGE;
+  const bw = blank.L * S, bh = blank.W * S;
+  // 상판: 원판 가운데 볼, 잘라낼 상판은 볼 기준으로 놓는다
+  const bx = (blank.L - DOM_BOWL.l) / 2, by = (blank.W - DOM_BOWL.w) / 2;
+  const tx = bx - r.A, ty = by - r.C;
+  let s = `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;margin-top:6px">`;
+  s += `<div><div style="font-size:10.5px;color:var(--t3);margin-bottom:2px">상판 원판 ${blank.L}×${blank.W}</div>
+    <svg width="${bw + pad * 2}" height="${bh + pad * 2}" style="display:block;background:#fff;border-radius:4px">
+      <rect x="${pad}" y="${pad}" width="${bw}" height="${bh}" fill="#eef1ef" stroke="#9aa39f" stroke-width="1"/>
+      <rect x="${pad + tx * S}" y="${pad + ty * S}" width="${r.L * S}" height="${r.W * S}" fill="#d8efe3" stroke="#12684a" stroke-width="1.4"/>
+      <rect x="${pad + bx * S}" y="${pad + by * S}" width="${DOM_BOWL.l * S}" height="${DOM_BOWL.w * S}" rx="3" fill="#fff" stroke="#12684a" stroke-width="1"/>
+      <text x="${pad + (tx + r.L / 2) * S}" y="${pad + (ty + r.W) * S - 3}" font-size="9" text-anchor="middle" fill="#12684a">${r.L}×${r.W}</text>
+    </svg></div>`;
+  (r.sheets || []).forEach((sh, si) => {
+    const w2 = DOM_SKIRT.L * S, h2 = DOM_SKIRT.W * S, over = si > 0;
+    s += `<div><div style="font-size:10.5px;color:${over ? '#c0341d' : 'var(--t3)'};margin-bottom:2px${over ? ';font-weight:700' : ''}">치마 원판 ${DOM_SKIRT.L}×${DOM_SKIRT.W}${(r.sheets.length > 1) ? ` (${si + 1}장째${over ? ' · +' + fmtWon(DOM_SKIRT_ADD) : ''})` : ''}</div>
+      <svg width="${w2 + pad * 2}" height="${h2 + pad * 2}" style="display:block;background:#fff;border-radius:4px">
+        <rect x="${pad}" y="${pad}" width="${w2}" height="${h2}" fill="#eef1ef" stroke="${over ? '#c0341d' : '#9aa39f'}" stroke-width="1"/>
+        ${sh.map(p => `<rect x="${pad + p.x * S}" y="${pad + p.y * S}" width="${p.w * S}" height="${p.hh * S}" fill="#fff3d6" stroke="#a86a00" stroke-width="1"/>
+          <text x="${pad + (p.x + p.w / 2) * S}" y="${pad + (p.y + p.hh / 2) * S + 3}" font-size="9" text-anchor="middle" fill="#7a4d00">${p.n} ${p.l}×${p.h}</text>`).join('')}
+      </svg></div>`;
+  });
+  return s + `</div>`;
+}
+/* 확인 결과 → 안내 글 (직원용) */
+function domMsgHtml(r) {
+  if (!r || r.empty) return '';
+  const li = [];
+  r.err.forEach(t => li.push(`<div style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> ${esc(t)}</div>`));
+  if (!r.err.length && r.tier) {
+    const tierTxt = r.tier === 's' ? '1200 이하 (1210 원판)' : '1800 이하 (1800 원판)';
+    li.push(`<div style="color:#12684a"><i class="ti ti-check"></i> 국내제작 가능 · <b>${tierTxt}</b> · 볼 좌 ${Math.round(r.A)} / 우 ${Math.round(r.B)} · 앞뒤 ${Math.round(r.C)}</div>`);
+    if (r.sheets) li.push(r.sheets.length > 1
+      ? `<div style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> 치마 높이 ${r.H} — 치마 조각이 원판 1장에 다 안 들어갑니다 (원판 ${r.sheets.length}장) → <b>+${fmtWon(r.add)}원</b></div>`
+      : `<div style="color:#12684a"><i class="ti ti-check"></i> 치마 조각이 원판 1장에 들어갑니다 (높이 ${r.H})</div>`);
+  }
+  r.info.forEach(t => li.push(`<div style="color:#1b4fb0"><i class="ti ti-info-circle"></i> ${esc(t)}</div>`));
+  r.warn.forEach(t => li.push(`<div style="color:#a2560f"><i class="ti ti-alert-circle"></i> ${esc(t)}</div>`));
+  return `<div style="font-size:11.5px;line-height:1.6">${li.join('')}</div>`;
+}
+/* 고객 문서에 나갈 품목명 — «반제품» 이라는 말을 뺀다.
+   단, 원판 자체를 그대로 파는 경우(규격이 원판 그대로 · 접합/비접합 없음)는 원래 이름 그대로 둔다 */
+function halfIsMade(it) {
+  if (!it || !isHalfMat(it.name)) return false;
+  if (it.made === 'natl') return true;
+  const p = hbParseSpec(it.spec || '');
+  return !!p.kind || (+p.H || 0) > 15 || /국내/.test(String(it.spec || ''));
+}
+function custItemName(it) {
+  const nm = String((it && it.name) || '');
+  if (!isHalfMat(nm) || !halfIsMade(it)) return nm;
+  const out = nm.replace(/상판\s*\(\s*볼\s*\)\s*반제품/g, '세면대 국내제작').replace(/치마\s*반제품/g, '세면대 치마').replace(/\s*반제품\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return out || '세면대 국내제작';
+}
+/* 이 품목은 국내제작 세면대인가, 해외제작 세면대인가 ('' = 세면대 아님) */
+function basinMadeOf(it) {
+  const nm = String((it && it.name) || ''), sp = String((it && it.spec) || '');
+  if (isHalfMat(nm)) return halfIsMade(it) ? 'natl' : '';
+  if (nm.indexOf('세면대') < 0) return '';
+  if (it.made === 'natl' || /국내/.test(nm + ' ' + sp)) return 'natl';
+  return 'intl';
+}
 /* 이 자재가 «반제품» 인가 — 이름에 반제품이 들어가면 전부 해당 */
 function isHalfMat(name) { return String(name || '').indexOf('반제품') >= 0; }
 /* 비규격 세면대 주문제작 — 건마다 규격·금형·석종이 달라 «단가»라는 게 성립하지 않는다.
@@ -6184,7 +6379,10 @@ function halfMakeHtml(on, d) {
   const p = hbParseSpec((d && d.spec) || '');
   const inp = 'font-size:15px;padding:8px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff;text-align:right;width:100%';
   const lb = t => `<div style="font-size:11px;color:var(--t3);margin-bottom:3px">${t}</div>`;
-  const btn = k => `<button type="button" class="hb-b" data-k="${k}" onclick="hbPick(this,'${k}')" style="${_hbBtnStyle(p.kind === k)}">${HB_NAME[k]} 출고<div style="font-size:11.5px;font-weight:600;opacity:.85;margin-top:1px">${fmtWon(HB_PRICE[k])}원</div></button>`;
+  const _top = !/치마/.test(String((d && d.name) || ''));      // 상판(볼) 원판이면 국내제작 조건(1200/1800 · 치마)으로 계산
+  const _no = (d && d.natl) || {};
+  const btn = k => `<button type="button" class="hb-b" data-k="${k}" onclick="hbPick(this,'${k}')" style="${_hbBtnStyle(p.kind === k)}">${HB_NAME[k]} 출고<div class="hb-bp" style="font-size:11.5px;font-weight:600;opacity:.85;margin-top:1px">${_top ? fmtWon(DOM_PRICE.s[k]) + ' / ' + fmtWon(DOM_PRICE.l[k]) : fmtWon(HB_PRICE[k]) + '원'}</div></button>`;
+  const sel = 'font-size:13px;padding:7px 8px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff';
   return `<div class="q-half" data-kind="${esc(p.kind)}" style="display:${on ? 'block' : 'none'};margin-bottom:8px;border:1.5px solid #7cc3a6;background:#f2fbf7;border-radius:10px;padding:9px 10px">
     <div style="font-size:11.5px;font-weight:700;color:#12684a;margin-bottom:3px"><i class="ti ti-scissors"></i> 반제품 제작 규격 · 접합 여부</div>
     <div class="hb-stock" style="font-size:11px;color:var(--t3);margin-bottom:7px"></div>
@@ -6194,7 +6392,12 @@ function halfMakeHtml(on, d) {
       <div>${lb('치마 높이 <span style="color:var(--bd2)">(선택)</span>')}<input class="hb-h" inputmode="numeric" placeholder="180" value="${esc(p.H)}" oninput="hbCalc(this)" style="${inp}"></div>
     </div>
     <div style="display:flex;gap:6px;margin-top:8px">${btn('join')}${btn('plain')}</div>
+    <div class="hb-topopt" style="display:${_top ? 'flex' : 'none'};gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap">
+      <select class="hb-nf" onchange="hbCalc(this)" style="flex:1;min-width:120px;${sel}">${DOM_FACES.map(f => `<option value="${f[0]}"${(_no.f || '3') === f[0] ? ' selected' : ''}>${f[1]}</option>`).join('')}</select>
+      <label style="flex:1;display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--t2);white-space:nowrap">볼 왼쪽 <input class="hb-na" inputmode="numeric" placeholder="비우면 가운데" value="${esc(_no.a == null ? '' : _no.a)}" oninput="hbCalc(this)" style="flex:1;min-width:0;${sel}"></label>
+    </div>
     <div class="hb-note" style="font-size:11.5px;margin-top:7px;line-height:1.6"></div>
+    <div class="hb-nprev"></div>
   </div>`;
 }
 /* 접합 / 비접합 버튼 — 고르면 단가가 그 자리에서 들어간다 */
@@ -6202,11 +6405,10 @@ function hbPick(btn, kind) {
   const row = btn.closest('.q-row'); if (!row) return;
   const box = row.querySelector('.q-half'); if (box) box.dataset.kind = kind;
   row.querySelectorAll('.hb-b').forEach(b => b.setAttribute('style', _hbBtnStyle(b.dataset.k === kind)));
-  const pe = row.querySelector('.q-price'); if (pe) pe.value = HB_PRICE[kind] || '';
-  hbCalc(row);
+  hbCalc(row, true);
 }
 /* 입력값 → 견적서 규격 칸에 「1200*550*180 접합」 형태로 써 넣는다 */
-function hbCalc(node) {
+function hbCalc(node, picked) {
   const row = (node && node.closest) ? node.closest('.q-row') : node; if (!row) return;
   const box = row.querySelector('.q-half'); if (!box) return;
   const num = c => { const e = row.querySelector(c); if (!e) return ''; const v = String(e.value || '').replace(/[^0-9]/g, ''); if (e.value !== v) e.value = v; return v; };
@@ -6228,8 +6430,30 @@ function hbCalc(node) {
   const msgs = [];
   if (!kind) msgs.push('<span style="color:#a2560f"><i class="ti ti-alert-circle"></i> <b>접합 / 비접합</b>을 골라야 단가가 들어갑니다</span>');
   if (!(L && W)) msgs.push('<span style="color:var(--t3)">기장·폭을 넣으면 견적서 <b>규격</b> 칸에 자동으로 찍힙니다</span>');
-  // 원판보다 크게는 재단할 수 없다
   const bm = String((it && it.spec) || '').match(/(\d{2,5})\s*[*xX×]\s*(\d{2,5})/);
+  /* ★ 2026-12-07 상판(볼) 원판 — 국내제작 조건으로 단가(1200/1800 · 치마 원판 초과 +20만)와 원판을 확인한다 */
+  const _top = !/치마/.test(nm);
+  const topo = box.querySelector('.hb-topopt'); if (topo) topo.style.display = _top ? 'flex' : 'none';
+  const pv = box.querySelector('.hb-nprev');
+  const pe = row.querySelector('.q-price');
+  const setPrice = v => {          // 손으로 넣은 단가는 건드리지 않는다 — 비어 있거나, 앞서 자동으로 넣은 값일 때만
+    if (!pe) return;
+    const cur = _numv(pe.value), auto = +(row.dataset.hbAuto || 0);
+    if (picked || !cur || cur === auto) { pe.value = v || ''; row.dataset.hbAuto = String(v || ''); }
+  };
+  if (_top) {
+    const r = domCheck({ L: L, W: W, H: H, join: kind, faces: (box.querySelector('.hb-nf') || {}).value, a: (box.querySelector('.hb-na') || {}).value });
+    if (pv) pv.innerHTML = (L && W && kind) ? domMsgHtml(r) + domSvgHtml(r) : '';
+    if (kind) setPrice(r.price);
+    if (r.tier && bm && Math.max(+bm[1], +bm[2]) < 1800 && r.tier === 'l') msgs.push(`<span style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> 이 크기는 1800 원판에서 나옵니다 — 자재를 1800 원판 품목으로 바꿔 주세요 (지금 ${esc(bm[1])}×${esc(bm[2])})</span>`);
+    if (kind && L && W && r.price != null) msgs.push(`<span style="color:#12684a;font-weight:700"><i class="ti ti-check"></i> ${esc(L)}×${esc(W)}${H ? '×' + esc(H) : ''} ${HB_NAME[kind]} · ${fmtWon(r.price)}원 (VAT 별도)${r.add ? ' · 치마 원판 초과 +' + fmtWon(r.add) + ' 포함' : ''}</span>`);
+    note.innerHTML = msgs.join('<br>');
+    try { quoteRecalc(); } catch (e) { }
+    return;
+  }
+  if (pv) pv.innerHTML = '';
+  if (picked && kind) setPrice(HB_PRICE[kind]);
+  // 원판보다 크게는 재단할 수 없다
   if (bm && L && W) {
     const bl = Math.max(+bm[1], +bm[2]), bw = Math.min(+bm[1], +bm[2]);
     const cl = Math.max(+L, +W), cw = Math.min(+L, +W);
@@ -6589,10 +6813,17 @@ function quoteRecalc() {
   document.querySelectorAll('.qx-row').forEach(r => { const qty = _numv(r.querySelector('.qx-qty').value); const price = _numv(r.querySelector('.qx-price').value); const amt = Math.round(qty * price); r.querySelector('.qx-amt').textContent = fmtWon(amt); supply += amt; try { qxPrevRefresh(r); } catch (e) { } });
   const noteEl = el('q-basin-note');
   if (noteEl) {
-    let basin = false;
-    document.querySelectorAll('#q-rows .q-row').forEach(r => { if ((r.querySelector('.q-mat').value || '').includes('세면대')) basin = true; });
-    document.querySelectorAll('.qx-row').forEach(r => { if ((r.getAttribute('data-name') || '').includes('세면대') && _numv(r.querySelector('.qx-qty').value) > 0) basin = true; });
-    noteEl.style.display = basin ? 'block' : 'none';
+    /* ★ 2026-12-07 국내제작 / 해외제작 세면대 특이사항을 따로 — 지금 적힌 품목으로 어느 쪽을 붙일지 정한다 */
+    const sets = basinNoticeSets(collectQItems());
+    noteEl.style.display = sets.length ? 'block' : 'none';
+    const bd = el('q-basin-note-body');
+    if (bd) {
+      const key = sets.map(x => x.k).join(',');
+      if (bd.dataset.k !== key) {
+        bd.dataset.k = key;
+        bd.innerHTML = sets.map(set => `${set.title ? `<div style="font-weight:800;color:#8a1c10;font-size:12px;margin:${set === sets[0] ? 0 : 8}px 0 3px">— ${esc(set.title)}</div>` : ''}<ul style="margin:0;padding-left:20px;font-size:12px;line-height:1.65;color:#8a1c10">${set.lines.map(l => { const e0 = basinNoticeEm(l); return `<li${e0.em ? ' style="color:#c0341d;font-weight:800;font-size:13px"' : ''}>${esc(e0.t)}</li>`; }).join('')}</ul>`).join('');
+      }
+    }
   }
   const vat = Math.round(supply * 0.1); const raw = supply + vat; _qRawTotal = raw;
   const dc = el('q-dc') ? _numv(el('q-dc').value) : 0;
@@ -6801,7 +7032,7 @@ function qDraftRestore() {
       g('bc-l').value = z.L; g('bc-w').value = z.W; g('bc-h').value = z.H;
       if (g('bc-top')) g('bc-top').checked = false;
       if (g('bc-ball')) g('bc-ball').value = '0';
-      ['bc-std', 'bc-natl'].forEach(c => { const e = g(c); if (e && !e.value) e.value = '0'; });
+      { const e = g('bc-std'); if (e && !e.value) e.value = '0'; }
       const cs = g('bc-cat'); if (cs && !cs.value) cs.value = 'mono';
     });
     document.querySelectorAll('#q-rows .q-row').forEach(r => { try { basinCalcRow(r); } catch (e3) { } });
@@ -7063,7 +7294,63 @@ async function resetBasinNotice() {
   toast('기본 문구로 되돌렸습니다');
   setTimeout(() => { if (filters.quoteSettings) renderQuoteSettings(); }, 300);
 }
-function hasBasinItems(items) { return (items || []).some(it => (it.name || '').includes('세면대')); }
+function hasBasinItems(items) { return (items || []).some(it => !!basinMadeOf(it)); }
+/* ★★ 2026-12-07 — 국내제작 세면대 특이사항 (해외제작과 따로)
+   사용자: "세면대 해외제작 / 국내제작 비고란 내용 다르게 하고 싶음"
+   · 견적에 국내제작 세면대만 있으면 → 아래 국내 문구만
+   · 해외제작만 있으면 → 위 BASIN_NOTICE (예전과 같음)
+   · 둘 다 있으면 → 두 칸으로 나눠서 «국내 제작 품목» / «해외 제작 품목» 제목을 붙인다
+   ★ 고객이 보는 문구라 «반제품»·«원판» 같은 말은 쓰지 않는다. 견적 설정에서 고칠 수 있다. */
+const BASIN_NOTICE_NATL = [
+  '※발주 후 수정 불가※',
+  '※수정 시 비용 개당 10만원 발생※',
+  '국내 제작 건은 발주부터 출고까지 영업일 기준 4~5일 정도 소요됩니다.',
+  '볼은 사각 1구, 볼 내부 치수 580×340mm 로 변경이 불가합니다.',
+  '세면대 발주 1개 당 브라켓 1SET 포함되어 있으며, 이외 부속품은 별도 구매입니다. (별도 : 폽업, 수전, 트랩 등)',
+  '시공비, 운송비는 별도입니다.',
+  '조적벽 및 가벽에는 각관 하지를 짜놓으셔야 합니다. (동봉된 브라켓은 콘크리트 벽 설치용입니다.)',
+  '치수는 ±2mm 오차가 있을 수 있으며, 에이프런(치마)은 수작업으로 정 90°가 아닐 수 있습니다.'
+];
+function basinNoticeNatlDoc() { return (state.appmeta || []).find(x => x.key === 'basinNoticeNatl') || null; }
+function basinNoticeNatlList() {
+  const m = basinNoticeNatlDoc();
+  const a = (m && Array.isArray(m.lines)) ? m.lines.map(x => String(x == null ? '' : x).trim()).filter(Boolean) : null;
+  return (a && a.length) ? a : BASIN_NOTICE_NATL;
+}
+/* 품목 목록 → 붙여야 할 특이사항 묶음 [{k, title, lines}] (없으면 빈 배열) */
+function basinNoticeSets(items) {
+  let natl = false, intl = false;
+  (items || []).forEach(it => { const k = basinMadeOf(it); if (k === 'natl') natl = true; else if (k === 'intl') intl = true; });
+  const both = natl && intl, out = [];
+  if (natl) out.push({ k: 'natl', title: both ? '국내 제작 품목' : '', lines: basinNoticeNatlList() });
+  if (intl) out.push({ k: 'intl', title: both ? '해외 제작 품목' : '', lines: basinNoticeList() });
+  return out;
+}
+/* 견적서·청구서(인쇄·이미지)용 — 기존 .notice 모양 그대로, 묶음마다 한 칸 */
+function basinNoticeDocHtml(items, e) {
+  e = e || (s => esc(s == null ? '' : String(s)));
+  return basinNoticeSets(items).map(set => `<div class="notice"><div class="nh">⚠ 세면대 주문제작 특이사항 (필독)${set.title ? ' — ' + e(set.title) : ''}</div><ul>${set.lines.map(l => { const e0 = basinNoticeEm(l); return `<li${e0.em ? ' class="em"' : ''}>${e(e0.t)}</li>`; }).join('')}</ul></div>`).join('');
+}
+async function saveBasinNoticeNatl() {
+  const t = (el('qs-bnotice-natl') && el('qs-bnotice-natl').value) || '';
+  const lines = t.split('\n').map(x => x.trim()).filter(Boolean);
+  if (!lines.length) { toast('한 줄도 없습니다 — 「기본 문구로 되돌리기」를 눌러주세요'); return; }
+  const m = basinNoticeNatlDoc();
+  try {
+    if (m) await Store.update('appmeta', m.id, { lines: lines, at: Date.now() });
+    else await Store.add('appmeta', { key: 'basinNoticeNatl', lines: lines, at: Date.now() });
+  } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); return; }
+  toast('국내제작 특이사항 저장됨 — ' + lines.length + '줄');
+}
+async function resetBasinNoticeNatl() {
+  if (!confirm('국내제작 세면대 특이사항을 기본 문구로 되돌릴까요?\n(지금 적어 둔 내용은 사라집니다)')) return;
+  const m = basinNoticeNatlDoc();
+  try { if (m) await Store.remove('appmeta', m.id); }
+  catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  const t = el('qs-bnotice-natl'); if (t) t.value = BASIN_NOTICE_NATL.join('\n');
+  toast('기본 문구로 되돌렸습니다');
+  setTimeout(() => { if (filters.quoteSettings) renderQuoteSettings(); }, 300);
+}
 function extraPrices() { const m = (state.appmeta || []).find(x => x.key === 'extraPrices'); return (m && m.prices) || {}; }
 async function saveExtraPrices(prices) { const m = (state.appmeta || []).find(x => x.key === 'extraPrices'); if (m) await Store.update('appmeta', m.id, { prices }); else await Store.add('appmeta', { key: 'extraPrices', prices }); }
 function extraItemsList() {
@@ -7210,7 +7497,7 @@ function renderQuoteForm() {
         </div>
         <div id="q-basin-note" style="display:none;margin-bottom:10px;border:2px solid #c0341d;border-radius:10px;background:#fff5f5;padding:10px 12px">
           <div style="font-weight:800;color:#c0341d;font-size:13px;margin-bottom:5px">⚠ 세면대 주문제작 특이사항 — 견적서에 자동으로 강조 표기됩니다</div>
-          <ul style="margin:0;padding-left:20px;font-size:12px;line-height:1.65;color:#8a1c10">${basinNoticeList().map(l => { const e0 = basinNoticeEm(l); return `<li${e0.em ? ' style="color:#c0341d;font-weight:800;font-size:13px"' : ''}>${esc(e0.t)}</li>`; }).join('')}</ul>
+          <div id="q-basin-note-body"></div>
         </div>
         <div class="fld full" style="margin-bottom:10px"><label>비고 <span style="color:var(--t3);font-weight:500">(기본 양식은 견적 설정에서 관리)</span></label><textarea id="q-memo" lang="ko" placeholder="결제조건·납기 등" style="min-height:64px">${esc(editing ? (v.memo || '') : (v.memo || quoteMemoTemplate()))}</textarea>
           <div style="font-size:11.5px;color:#c0341d;margin-top:5px;line-height:1.5"><i class="ti ti-info-circle"></i> <b>가견적으로 저장</b>하면 견적서 비고 맨 위에 «${esc(quotePreNote())}» 가 자동으로 붙습니다 <span style="color:var(--t3)">(문구는 견적 설정에서 고칩니다 · 여기 비고는 이 견적에만 저장)</span></div></div>
@@ -7304,13 +7591,25 @@ function renderQuoteForm() {
     }
   } catch (e) { }
 }
+/* ★ 2026-12-07 — 이 줄이 국내제작 세면대인지 견적에 같이 적어 둔다 (특이사항을 국내/해외로 나누는 데 씀)
+   · 세면대 계산기에서 «국내제작» 을 골랐거나
+   · 반제품 자재로 접합/비접합 제작을 넣었으면 → made:'natl' + 고른 조건(natl) */
+function qRowMade(r) {
+  const vis = c => { const e = r.querySelector(c); return e && e.style.display !== 'none' ? e : null; };
+  const val = c => String(((r.querySelector(c) || {}).value) || '').trim();
+  const bc = vis('.q-bcalc');
+  if (bc && val('.bc-cat') === 'natl') return { made: 'natl', natl: { j: val('.bc-nj') || 'join', f: val('.bc-nf') || '3', a: val('.bc-na').replace(/[^\d]/g, '') } };
+  const hf = vis('.q-half');
+  if (hf && hf.dataset.kind) return { made: 'natl', natl: { j: hf.dataset.kind, f: val('.hb-nf') || '3', a: val('.hb-na').replace(/[^\d]/g, '') } };
+  return {};
+}
 function collectQItems() {
   const items = [];
   document.querySelectorAll('#q-rows .q-row').forEach(r => {
     const name = (r.querySelector('.q-mat').value || '').trim(); const spec = (r.querySelector('.q-spec').value || '').trim();
     const qty = _numv(r.querySelector('.q-qty').value); const price = _numv(r.querySelector('.q-price').value);
     const stone = (r.querySelector('.q-stone') && r.querySelector('.q-stone').value) || '';
-    if (name && qty !== 0) items.push(Object.assign({ name, spec, unit: '', qty, price, amt: Math.round(qty * price) }, stone ? { stone } : {}));   // 마이너스 = 환불/반품
+    if (name && qty !== 0) items.push(Object.assign({ name, spec, unit: '', qty, price, amt: Math.round(qty * price) }, stone ? { stone } : {}, qRowMade(r)));   // 마이너스 = 환불/반품
   });
   document.querySelectorAll('.qx-row').forEach(r => {
     const name = r.getAttribute('data-name'); const unit = r.getAttribute('data-unit') || ''; const qty = _numv(r.querySelector('.qx-qty').value); const price = _numv(r.querySelector('.qx-price').value);
@@ -8713,7 +9012,7 @@ function buildTaxPayload(id) {
     const dp = quoteDeposit(q);
     if (!dp || !taxScopeCanDep(q)) { toast('이 견적은 계약금 계산서를 낼 수 없습니다 (계약금이 없거나 이미 발행됨)'); return null; }
     const nmList = (q.items || []).filter(it => String(it.name || '').trim() && (+it.amt || 0) > 0);
-    const nm0 = (nmList.find(it => !isGagongItem(it)) || nmList[0] || {}).name || '자재';
+    const nm0 = custItemName(nmList.find(it => !isGagongItem(it)) || nmList[0] || {}) || '자재';
     const nm = String(nm0).trim() + (nmList.length > 1 ? ' 외 ' + (nmList.length - 1) + '건' : '') + ' 계약금';
     const dSup = Math.round(dp.amt / 1.1), dVat = dp.amt - dSup;
     const dKey = taxFreeMgtKey(_rawBase.slice(0, 20) + '-D', q.id);
@@ -8739,7 +9038,7 @@ function buildTaxPayload(id) {
   const _vatIncl = Math.abs(_sumAmt - (+q.supply || 0)) >= 2 && Math.abs(_sumAmt - (+q.total || 0)) < 2;
   const _supOf = it => { const raw = Math.round(+it.amt || 0); return _vatIncl ? Math.round(raw / 1.1) : raw; };
   const _priceOf = it => { const p = +it.price || 0; if (!p) return it.price || ''; return _vatIncl ? Math.round(p / 1.1) : p; };
-  const detailList = _rest.map(it => { const sc = _supOf(it); return { itemName: it.name, spec: it.spec || '', qty: it.qty || '', unitCost: _priceOf(it), supplyCost: sc, tax: Math.round(sc * 0.1), remark: '' }; });
+  const detailList = _rest.map(it => { const sc = _supOf(it); return { itemName: custItemName(it), spec: it.spec || '', qty: it.qty || '', unitCost: _priceOf(it), supplyCost: sc, tax: Math.round(sc * 0.1), remark: '' }; });
   if (_gag.length) {   // 가공비는 '세라믹 가공' 한 줄로 합침 — 세무서에서 가공 내용 구분 요청
     const sc = _gag.reduce((a, it) => a + _supOf(it), 0);
     const nm = _gag.map(it => it.name);
@@ -13855,6 +14154,17 @@ function renderQuoteSettings() {
       </div>
 
       <div class="card" style="margin-bottom:12px;padding:13px 15px">
+        <div class="card-h"><h3><i class="ti ti-alert-triangle"></i>세면대 국내제작 특이사항</h3><span class="more" style="font-size:11px;color:var(--t3)">국내제작 세면대 견적서에 표시</span></div>
+        <div style="font-size:11.5px;color:var(--t3);margin-bottom:7px">세면대 계산기에서 <b>국내제작</b>으로 넣은 품목이 있는 견적서에는 위 문구 대신 이 문구가 나갑니다. 국내·해외가 섞여 있으면 두 칸으로 나눠서 둘 다 나갑니다.<br>
+          <span style="color:#c0341d;font-weight:700">고객이 보는 문구입니다 — 내부 사정(원판·재단 등)은 적지 마세요.</span> 강조 규칙(※ 문구 ※ / !)은 위와 같습니다.</div>
+        <textarea id="qs-bnotice-natl" lang="ko" style="width:100%;min-height:158px;font-size:13.5px;line-height:1.65;padding:10px;border:1.5px solid var(--bd2);border-radius:10px">${esc(basinNoticeNatlList().join('\n'))}</textarea>
+        <div style="display:flex;gap:6px;margin-top:8px">
+          <button class="btn btn-pri btn-sm" style="flex:1" onclick="saveBasinNoticeNatl()"><i class="ti ti-check"></i>국내제작 특이사항 저장</button>
+          <button class="btn btn-sm" onclick="resetBasinNoticeNatl()"><i class="ti ti-rotate"></i>기본 문구로 되돌리기</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:12px;padding:13px 15px">
         <div class="card-h"><h3><i class="ti ti-tools"></i>부대비용 · 가공 단가</h3><span class="more" style="font-size:11px;color:var(--t3)">견적 작성 시 자동 표시</span></div>
         <div style="font-size:11.5px;color:var(--t3);margin-bottom:8px">기본 단가를 미리 저장하면 견적 작성 시 자동으로 채워집니다. 항목을 추가·삭제할 수 있습니다.</div>
         <div id="qs-extras" data-keepscroll style="max-height:340px;overflow:auto;border:0.5px solid var(--bd);border-radius:10px;padding:2px 8px">${_qsExtraRowsHtml()}</div>
@@ -18613,7 +18923,7 @@ function quoteDocHtml(q) {
   const _salesRep = (q.useSalesRep && _salesCl && _salesCl.salesRep) ? _salesCl.salesRep : '';
   const _salesPhone = _salesRep ? salesRepPhoneOf(_salesRep) : '';
   const items = q.items || []; const MIN = Math.max(6, items.length);
-  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(it.name)}${it.stone ? `<div style="font-size:10.5px;color:#8a7350;font-weight:600">석종(자재): ${e(it.stone)}</div>` : ''}</td><td class="c">${e(it.spec)}</td><td class="r">${e(it.qty)}${it.unit ? ' ' + e(it.unit) : ''}</td><td class="r">${fmtWon(it.price)}</td><td class="r">${fmtWon(it.amt)}</td></tr>`).join('');
+  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(custItemName(it))}${it.stone ? `<div style="font-size:10.5px;color:#8a7350;font-weight:600">석종(자재): ${e(it.stone)}</div>` : ''}</td><td class="c">${e(it.spec)}</td><td class="r">${e(it.qty)}${it.unit ? ' ' + e(it.unit) : ''}</td><td class="r">${fmtWon(it.price)}</td><td class="r">${fmtWon(it.amt)}</td></tr>`).join('');
   for (let i = items.length; i < MIN; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
   const co = companyInfo();
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>견적서 ${e(q.client)} ${e(q.docNo)}</title>
@@ -18692,7 +19002,7 @@ function quoteDocHtml(q) {
       <tr class="tot"><td>${e(quoteDueLabel(q))}</td><td style="text-align:right">${fmtWon(b.due)} 원</td></tr>` : ''; })()}
     </table>
   </div>
-  ${hasBasinItems(items) ? `<div class="notice"><div class="nh">⚠ 세면대 주문제작 특이사항 (필독)</div><ul>${basinNoticeList().map(l => { const e0 = basinNoticeEm(l); return `<li${e0.em ? ' class="em"' : ''}>${e(e0.t)}</li>`; }).join('')}</ul></div>` : ''}
+  ${basinNoticeDocHtml(items, e)}
   <div class="foot"><span>※ 본 견적은 유효기간 내에서만 유효하며, 부가세 별도(공급가액 기준)로 산정되었습니다.</span><span>${e(co.name)}</span></div>
   </div></div>
   <script>window.addEventListener('load',function(){var s=document.getElementById('sheet');var a=1047;if(s&&s.scrollHeight>a){s.style.transform='scale('+(a/s.scrollHeight)+')';}});</script>
@@ -18787,7 +19097,7 @@ function openBillEdit(qs) {
     const vatIncl = Math.abs(sumAmt - (+q.supply || 0)) >= 2 && Math.abs(sumAmt - (+q.total || 0)) < 2;
     its.forEach((it, i) => items.push({
       qid: q.id, i: i, on: true, vatIncl: vatIncl, extra: !!it.extra,
-      name: it.name || '', spec: it.spec || '', unit: it.unit || '', stone: it.stone || '',
+      name: it.name || '', spec: it.spec || '', unit: it.unit || '', stone: it.stone || '', made: it.made || '',
       qty: +it.qty || 0, price: +it.price || 0, amt: Math.round(+it.amt || 0), cat: marginCat(it.name)
     }));
   });
@@ -19361,14 +19671,14 @@ function combinedBillDocHtml(qs, picked, extraDc) {
   qs = qs.slice().sort((a, b) => (qDate(a) || '').localeCompare(qDate(b) || ''));
   const co = companyInfo(); const client = qs[0].client || '';
   const _staff = (state.members || []).find(m => _normName(m.name) === _normName(qs[0].by || '')); const _staffPhone = (_staff && _staff.phone) || '';
-  let supply = 0, vat = 0, disc = 0, total = 0, rows = '', hasBasin = false;
+  let supply = 0, vat = 0, disc = 0, total = 0, rows = '', hasBasin = false; const _basinIts = [];
   /* 총액 D/C — 항목 편집 화면에서 합계에서 한 번에 빼기로 한 금액 (없으면 0) */
   const _xdcRaw = Math.max(0, Math.round(+extraDc || 0));
   qs.forEach(q => {
     const all = (q.items || []);
     // 편집 단계에서 고른 품목만 (편집 안 했으면 견적 그대로)
-    const its = picked ? picked.filter(x => x.qid === q.id).map(x => ({ name: x.name, spec: x.spec, unit: x.unit, stone: x.stone, qty: x.qty, price: x.price, amt: x.amt })) : all;
-    if (hasBasinItems(its)) hasBasin = true;
+    const its = picked ? picked.filter(x => x.qid === q.id).map(x => ({ name: x.name, spec: x.spec, unit: x.unit, stone: x.stone, made: x.made, qty: x.qty, price: x.price, amt: x.amt })) : all;
+    if (hasBasinItems(its)) { hasBasin = true; _basinIts.push.apply(_basinIts, its); }
     if (!its.length) return;
     // 품목 금액(amt)은 보통 공급가액인데 단가를 VAT 포함으로 넣은 견적이 간혹 있다 → 그런 건만 역산 (판별은 견적 전체 기준)
     const _sumAmt = all.reduce((x, it) => x + (+it.amt || 0), 0);
@@ -19387,7 +19697,7 @@ function combinedBillDocHtml(qs, picked, extraDc) {
     its.forEach((it, i) => {
       rows += `<tr>
         <td class="c dt">${e(_when.slice(2))}</td>
-        <td class="l">${e(it.name)}${it.stone ? `<div style="font-size:9.5px;color:#8a7350;font-weight:600">석종: ${e(it.stone)}</div>` : ''}</td>
+        <td class="l">${e(custItemName(it))}${it.stone ? `<div style="font-size:9.5px;color:#8a7350;font-weight:600">석종: ${e(it.stone)}</div>` : ''}</td>
         <td class="c sp">${e(it.spec)}</td>
         <td class="c">${e(it.unit)}</td>
         <td class="r">${e(it.qty)}</td>
@@ -19482,7 +19792,7 @@ function combinedBillDocHtml(qs, picked, extraDc) {
       <tr class="tot"><td>청구 합계</td><td style="text-align:right">${(disc + _xdc) > 0 ? `<span class="was">할인 전 <s>${fmtWon(supply + vat)} 원</s></span>` : ''}${fmtWon(total - _xdc)} 원</td></tr>
     </table>
   </div>
-  ${hasBasin ? `<div class="notice"><div class="nh">⚠ 세면대 주문제작 특이사항 (필독)</div><ul>${basinNoticeList().map(l => { const e0 = basinNoticeEm(l); return `<li${e0.em ? ' class="em"' : ''}>${e(e0.t)}</li>`; }).join('')}</ul></div>` : ''}
+  ${hasBasin ? basinNoticeDocHtml(_basinIts, e) : ''}
   <div class="foot"><span>※ 본 청구서는 상기 견적 ${qs.length}건(${e(docNos)})을 합산한 것이며, 부가세 별도(공급가액 기준)로 산정되었습니다.${picked ? ' 견적 중 일부 품목만 청구한 건입니다.' : ''}</span><span>${e(co.name)}</span></div>
   </div></div>
 </body></html>`;
@@ -19603,7 +19913,7 @@ function _quoteSheetXml(q) {
   ['No', '품목', '규격', '수량', '단가', '금액'].forEach((h, c) => put(10, c, 6, h, 's')); rowH[10] = 24;
   items.forEach((it, i) => { const r = 11 + i; const ev = (i % 2 === 1);
     const sC = ev ? 17 : 7, sL = ev ? 18 : 8, sN = ev ? 19 : 9;
-    put(r, 0, sC, i + 1, 'n'); put(r, 1, sL, it.name || '', 's'); put(r, 2, sC, it.spec || '', 's');
+    put(r, 0, sC, i + 1, 'n'); put(r, 1, sL, custItemName(it), 's'); put(r, 2, sC, it.spec || '', 's');
     put(r, 3, sN, (it.qty != null ? it.qty : '') + (it.unit ? (' ' + it.unit) : ''), 's');
     put(r, 4, sN, Math.round(+it.price || 0), 'n'); put(r, 5, sN, Math.round(+it.amt || 0), 'n'); rowH[r] = 21;
   });
@@ -19618,10 +19928,10 @@ function _quoteSheetXml(q) {
   if (quoteKind(q)) { span(rr, 0, 5, quoteKind(q) === 'pre' ? 16 : 15, '【' + QKIND_NAME[quoteKind(q)] + '】', 's'); rowH[rr] = 22; rr++; }   // ★ 가견적 / 확정견적 (2026-11-26)
   if (quoteKind(q) === 'pre') { span(rr, 0, 5, 20, quotePreNote(), 's'); rowH[rr] = 30; rr++; }
   if (q.memo) { span(rr, 0, 5, 14, '비고 : ' + q.memo, 's'); rowH[rr] = 44; rr++; }
-  if (hasBasinItems(items)) { span(rr, 0, 5, 15, '⚠ 세면대 주문제작 특이사항 (필독)', 's'); rowH[rr] = 22; rr++; (typeof basinNoticeList === 'function' ? basinNoticeList() : []).forEach(l => {
-    const e0 = (typeof basinNoticeEm === 'function') ? basinNoticeEm(l) : { em: false, t: l };
+  basinNoticeSets(items).forEach(set => { span(rr, 0, 5, 15, '⚠ 세면대 주문제작 특이사항 (필독)' + (set.title ? ' — ' + set.title : ''), 's'); rowH[rr] = 22; rr++; set.lines.forEach(l => {
+    const e0 = basinNoticeEm(l);
     span(rr, 0, 5, e0.em ? 20 : 16, (e0.em ? '■ ' : '· ') + e0.t, 's'); if (e0.em) rowH[rr] = 20; rr++;
-  }); }
+  }); });
   const maxRow = rr;
   const cell = (ref, sty, v, t) => t === 'n' ? ('<c r="' + ref + '" s="' + sty + '"><v>' + v + '</v></c>') : (t === 's' ? ('<c r="' + ref + '" s="' + sty + '" t="inlineStr"><is><t xml:space="preserve">' + esc(v == null ? '' : String(v)) + '</t></is></c>') : ('<c r="' + ref + '" s="' + sty + '"/>'));
   let sheetData = '';
@@ -21194,6 +21504,7 @@ function _openDrawFor(coll, docId, drawId, itemIdx) {
       <button class="btn btn-sm" onclick="basinDrawPng('cn')"><i class="ti ti-download"></i>중문본 PNG</button>
     </div>
     <div id="bd-prev" style="border:1px solid var(--bd2);border-radius:10px;background:#fff;padding:6px"></div>
+    <div id="bd-natl" style="margin-top:8px"></div>
     <div style="font-size:11px;color:var(--t3);padding:5px 4px 0">미리보기는 창 크기에 맞춰 줄여서 보여줍니다 — 내려받는 PNG는 원래 크기(2340×1640)로 또렷합니다.</div>
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">닫기</button>${_bdDocId ? `<button class="btn btn-pri" style="flex:2" onclick="basinDrawSave()"><i class="ti ti-check"></i>${coll === 'quotes' ? '이 견적서에 저장' : '이 발주 건에 저장'}</button>` : ''}</div>`);
   basinDrawPreview();
@@ -21327,7 +21638,7 @@ function basinDrawPreview() {
     if (A.back < 0 || A.front < 0) bad.push('앞뒤 띄움값이 판을 벗어납니다');
     if (A.m < 0 || A.gap < 0 || A.right < 0) bad.push('좌우·사이 띄움값이 판을 벗어납니다');
   }
-  if (bad.length) { box.innerHTML = `<div style="padding:22px;text-align:center;color:var(--red-t);font-size:13.5px;line-height:1.8"><i class="ti ti-alert-triangle"></i> ${bad.map(esc).join('<br>')}</div>`; return; }
+  if (bad.length) { box.innerHTML = `<div style="padding:22px;text-align:center;color:var(--red-t);font-size:13.5px;line-height:1.8"><i class="ti ti-alert-triangle"></i> ${bad.map(esc).join('<br>')}</div>`; { const nb = el('bd-natl'); if (nb) nb.innerHTML = ''; } return; }
   // 미리보기는 창 너비에 맞춰 줄여서 «한눈에» 보이게 한다 (내려받는 PNG는 원래 크기 그대로)
   /* 수전 타공 안내 — «볼에서 수전 센터까지» 만 쓴다. 판 밖으로 넘칠 때만 경고 */
   /* ★ «줄 방향» 칸은 볼 옆 타공을 2개 이상 뚫을 때만 보인다 (뒤쪽은 늘 좌우) */
@@ -21351,6 +21662,27 @@ function basinDrawPreview() {
   const svg = basinDrawSvg(d, _bdCur._lang === 'cn' ? 'cn' : 'ko')
     .replace(' width="1170" height="820"', ' width="100%" style="display:block;height:auto"');
   box.innerHTML = svg;
+  bdNatlPanel(d, A);
+}
+/* ★★ 2026-12-07 — 도면 화면에서 «국내제작으로 하면?» 을 바로 확인 (직원만 봄 · PNG·인쇄에는 안 나간다)
+   볼은 국내제작 규격(580×340 사각 1구)으로 보고, 원판에서 상판이 나오는지 · 치마가 원판 1장에 들어가는지 · 단가를 보여준다 */
+function bdNatlPanel(d, A) {
+  const box = el('bd-natl'); if (!box) return;
+  if (!d || !(+d.L > 0) || !(+d.W > 0)) { box.innerHTML = ''; return; }
+  const to = bdTopOnly(d);
+  const faces = (d.sf ? 'F' : '') + (d.sl ? 'L' : '') + (d.sr ? 'R' : '') || '0';
+  const oL = String(d.offL == null ? '' : d.offL).trim(), oR = String(d.offR == null ? '' : d.offR).trim();
+  const a = oL !== '' ? oL : (oR !== '' ? String(Math.max(0, (+d.L || 0) - DOM_BOWL.l - (+oR || 0))) : '');
+  const r = domCheck({ L: d.L, W: d.W, H: d.H, join: d.skirtJoin === 'plain' ? 'plain' : 'join', faces: faces, a: to ? '' : a });
+  const notes = [];
+  if (!to && A && A.n === 2) notes.push('<div style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> 국내제작은 볼 1구만 됩니다</div>');
+  if (!to && A && (Math.round(A.bl) !== DOM_BOWL.l || Math.round(A.bw) !== DOM_BOWL.w)) notes.push(`<div style="color:#1b4fb0"><i class="ti ti-info-circle"></i> 국내제작 볼은 ${DOM_BOWL.l}×${DOM_BOWL.w} 사각 고정 — 지금 고른 볼(${Math.round(A.bl)}×${Math.round(A.bw)})이 아니라 ${DOM_BOWL.l}×${DOM_BOWL.w} 로 확인했습니다</div>`);
+  if (d.sf && d.sfRound) notes.push('<div style="color:#a2560f"><i class="ti ti-alert-circle"></i> 전면 라운드는 국내제작 확인에서 직각으로 봤습니다</div>');
+  const price = r.price != null ? `<div style="font-size:13px;margin-top:4px">국내제작 단가 <b style="color:var(--gd);font-size:14.5px">${fmtWon(r.price)}원</b> <span style="color:var(--t3);font-size:11px">(${r.tier === 's' ? '1200' : '1800'} 이하 ${HB_NAME[r.join]} ${fmtWon(r.base)}${r.add ? ' + 치마 원판 초과 ' + fmtWon(r.add) : ''} · VAT 별도)</span></div>` : '';
+  box.innerHTML = `<div style="border:1.5px dashed #7cc3a6;background:#f2fbf7;border-radius:10px;padding:9px 11px">
+    <div style="font-size:12px;font-weight:800;color:#12684a;margin-bottom:4px"><i class="ti ti-building-factory-2"></i> 국내제작으로 하면? <span style="font-weight:500;color:var(--t3)">· 화면에만 보입니다 (도면 PNG·인쇄에는 안 나감)</span></div>
+    ${notes.join('')}${domMsgHtml(r)}${price}${domSvgHtml(r)}
+  </div>`;
 }
 /* SVG → PNG 내려받기 (위챗·카톡으로 바로 보낼 수 있게) */
 /* ★★ 2026-09-28 — 도면을 «열지 않고» 바로 PNG 로 내려받는다
