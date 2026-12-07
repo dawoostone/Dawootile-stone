@@ -12495,6 +12495,17 @@ function cutPcMove(d) {
   _cutTouched = true; cutRenderResult();
   toast('판재 ' + (to + 1) + ' 로 옮겼습니다');
 }
+/* 놓으려는 자리에서 가장 가까운 빈 자리 (25mm 간격으로 훑어 거리가 가장 짧은 곳) */
+function _cutNearSpot(si, l, w, x0, y0) {
+  const c = _cutCtx, step = 25; let best = null, bd = Infinity;
+  for (let y = 0; y + w <= c.Hs + 0.01; y += step)
+    for (let x = 0; x + l <= c.Ws + 0.01; x += step) {
+      const d = (x - x0) * (x - x0) + (y - y0) * (y - y0); if (d >= bd) continue;
+      if (!_cutBad(si, -1, x, y, l, w)) { bd = d; best = { x: Math.round(x), y: Math.round(y) }; }
+    }
+  [[0, c.Hs - w], [c.Ws - l, 0], [c.Ws - l, c.Hs - w]].forEach(([x, y]) => { if (x < 0 || y < 0) return; const d = (x - x0) * (x - x0) + (y - y0) * (y - y0); if (d < bd && !_cutBad(si, -1, x, y, l, w)) { bd = d; best = { x: Math.round(x), y: Math.round(y) }; } });
+  return best;
+}
 /* 빈 자리 찾기 — 왼쪽 위부터 25mm 씩 훑는다 */
 function _cutFindSpot(si, l, w) {
   const c = _cutCtx, step = 25;
@@ -12544,7 +12555,10 @@ function _cutDown(e) {
     const on = sheetAt(ev);
     if (on && on.si !== si) {
       const tb = on.sv.getBoundingClientRect(), tm = _cutCtx.Ws / tb.width;
-      const t = _cutSnap(on.si, -1, (ev.clientX - tb.left) * tm - offX, (ev.clientY - tb.top) * tm - offY, p.l, p.w);
+      const c0 = _cutCtx;
+      let t = _cutSnap(on.si, -1, (ev.clientX - tb.left) * tm - offX, (ev.clientY - tb.top) * tm - offY, p.l, p.w);
+      t = { x: Math.round(Math.max(0, Math.min(c0.Ws - p.l, t.x))), y: Math.round(Math.max(0, Math.min(c0.Hs - p.w, t.y))) };   // 판재 밖으로 삐져나가면 안쪽으로 당긴다
+      if (_cutBad(on.si, -1, t.x, t.y, p.l, p.w)) { const nb = _cutNearSpot(on.si, p.l, p.w, t.x, t.y); if (nb) t = nb; }      // 겹치면 가장 가까운 빈 자리
       tgt = { si: on.si, x: t.x, y: t.y };
       const bad2 = _cutBad(on.si, -1, t.x, t.y, p.l, p.w);
       g.setAttribute('opacity', '0.35');
