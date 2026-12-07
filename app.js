@@ -6432,7 +6432,7 @@ function domTopBigSvg(r, taps) {
   const my = by + DOM_BOWL.w / 2;
   if (r.A > 1) s += _domDim(tx, my, bx, my, '좌 ' + Math.round(r.A), 22, g);
   if (r.B > 1) s += _domDim(bx + DOM_BOWL.l, my, tx + r.L, my, '우 ' + Math.round(r.B), 22, g);
-  const mx = bx + DOM_BOWL.l * 0.25;
+  const mx = bx + 45;                      // 수전 타공(볼 가운데 쪽)과 안 겹치게 볼 왼쪽 가까이
   if (r.C > 1) s += _domDim(mx, ty, mx, by, '뒤 ' + Math.round(r.C), 20, g);
   if (D > 1) s += _domDim(mx, by + DOM_BOWL.w, mx, ty + r.W, '앞 ' + Math.round(D), 20, g);
   // 원판 치수 (밖)
