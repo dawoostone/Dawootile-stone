@@ -12556,6 +12556,43 @@ function cutDragBind() {
   root._cutBound = true;
   root.addEventListener('pointerdown', _cutDown);
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-07 사용자: "같은 판재 안에 있는 조각 위치 바꿀 때 하나를 끌어서 다른 조각 위치로 올리면
+       알아서 원래 있던 조각이 비켜주게끔"
+   끌어 놓은 자리에 다른 조각(B)이 있으면:
+     ① 끈 조각(A)을 놓은 자리(안 되면 B 자리)에 두고
+     ② B 는 A 가 원래 있던 자리로 (자리 바꾸기) — 거기 안 들어가면 B 와 가장 가까운 빈 자리로
+   B 를 둘 데가 없으면 예전처럼 «놓을 수 없습니다».
+   ══════════════════════════════════════════════════════════ */
+function _cutFreeAt(si, excl, extra, x, y, l, w) {      // excl: 빼고 볼 조각 번호들 · extra: 새로 놓일 자리 [{x,y,l,w}]
+  const c = _cutCtx, k = c.kerf;
+  if (x < -0.01 || y < -0.01 || x + l > c.Ws + 0.01 || y + w > c.Hs + 0.01) return false;
+  const hit = o => x < o.x + o.l + k - 0.01 && o.x < x + l + k - 0.01 && y < o.y + o.w + k - 0.01 && o.y < y + w + k - 0.01;
+  if (_cutSheets[si].placed.some((o, j) => excl.indexOf(j) < 0 && hit(o))) return false;
+  return !(extra || []).some(hit);
+}
+function _cutBumpPlan(si, ai, x, y) {
+  const sh = _cutSheets[si], A = sh.placed[ai], k = _cutCtx.kerf; if (!A) return null;
+  const ov = (o) => Math.max(0, Math.min(x + A.l, o.x + o.l) - Math.max(x, o.x)) * Math.max(0, Math.min(y + A.w, o.y + o.w) - Math.max(y, o.y));
+  let bi = -1, best = 0;
+  sh.placed.forEach((o, j) => { if (j === ai) return; const a = ov(o); if (a > best) { best = a; bi = j; } });
+  if (bi < 0) return null;
+  const B = sh.placed[bi];
+  const aCands = [{ x: x, y: y }, { x: B.x, y: B.y }];
+  for (const ap of aCands) {
+    if (!_cutFreeAt(si, [ai, bi], [], ap.x, ap.y, A.l, A.w)) continue;
+    const aRect = [{ x: ap.x, y: ap.y, l: A.l, w: A.w }];
+    if (_cutFreeAt(si, [ai, bi], aRect, A.x, A.y, B.l, B.w)) return { ax: ap.x, ay: ap.y, bi, bx: A.x, by: A.y, swap: true };
+    /* B 와 가장 가까운 빈 자리 (25mm 간격) */
+    const c = _cutCtx; let bb = null, bd = Infinity;
+    for (let yy = 0; yy + B.w <= c.Hs + 0.01; yy += 25) for (let xx = 0; xx + B.l <= c.Ws + 0.01; xx += 25) {
+      const d = (xx - B.x) * (xx - B.x) + (yy - B.y) * (yy - B.y); if (d >= bd) continue;
+      if (_cutFreeAt(si, [ai, bi], aRect, xx, yy, B.l, B.w)) { bd = d; bb = { x: Math.round(xx), y: Math.round(yy) }; }
+    }
+    if (bb) return { ax: ap.x, ay: ap.y, bi, bx: bb.x, by: bb.y, swap: false };
+  }
+  return null;
+}
 function _cutDown(e) {
   const g = e.target.closest && e.target.closest('g[data-pi]'); if (!g) return;
   if (!_cutSheets || !_cutCtx) return;
@@ -12595,8 +12632,12 @@ function _cutDown(e) {
     last = s;
     g.setAttribute('transform', `translate(${((s.x - px) * uu).toFixed(1)},${((s.y - py) * uu).toFixed(1)})`);
     const bad = _cutBad(si, pi, s.x, s.y, p.l, p.w);
-    g.setAttribute('opacity', bad ? '0.45' : '1');
-    if (warn) { warn.textContent = bad ? ('⚠ ' + bad) : (s.x + ' , ' + s.y); warn.style.color = bad ? '#c0341d' : 'var(--t2)'; }
+    const bump = bad ? _cutBumpPlan(si, pi, s.x, s.y) : null;
+    g.setAttribute('opacity', bad && !bump ? '0.45' : '1');
+    if (warn) {
+      if (bump) { const B = _cutSheets[si].placed[bump.bi]; warn.textContent = '놓으면 #' + ((B.subs && B.subs.length) ? '연결블록' : (B.idx || '?')) + (bump.swap ? ' 와 자리를 바꿉니다' : ' 이(가) 옆 빈 자리로 비켜납니다'); warn.style.color = '#185fa5'; }
+      else { warn.textContent = bad ? ('⚠ ' + bad) : (s.x + ' , ' + s.y); warn.style.color = bad ? '#c0341d' : 'var(--t2)'; }
+    }
     ev.preventDefault();
   };
   const up = () => {
@@ -12614,7 +12655,14 @@ function _cutDown(e) {
       cutRenderResult(); toast('판재 ' + (tgt.si + 1) + ' 로 옮겼습니다'); return;
     }
     const bad = _cutBad(si, pi, last.x, last.y, p.l, p.w);
-    if (bad) { toast('놓을 수 없습니다 — ' + bad); cutRenderResult(); return; }
+    if (bad) {
+      const bp = _cutBumpPlan(si, pi, last.x, last.y);
+      if (!bp) { toast('놓을 수 없습니다 — ' + bad + ' (비켜줄 자리도 없습니다)'); cutRenderResult(); return; }
+      const B = sh.placed[bp.bi];
+      p.x = bp.ax; p.y = bp.ay; B.x = bp.bx; B.y = bp.by; _cutTouched = true;
+      _cutSel = { si: si, pi: pi };
+      cutRenderResult(); toast(bp.swap ? '자리를 바꿨습니다' : '#' + (B.idx || '?') + ' 을(를) 옆 빈 자리로 옮겼습니다'); return;
+    }
     p.x = last.x; p.y = last.y; _cutTouched = true;
     _cutSel = { si: si, pi: pi };
     cutRenderResult();
