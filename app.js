@@ -6048,7 +6048,7 @@ function basinCalcRow(row, apply) {
   if (cat === 'natl') {
     /* ★ 2026-12-07 국내제작 — 원판 기준으로 단가·치마를 확인한다 (domCheck) */
     const r = domCheck({ L: L, W: n('bc-w'), H: H, join: (q('bc-nj') || {}).value, faces: (q('bc-nf') || {}).value, a: (q('bc-na') || {}).value });
-    const pv = q('bc-nprev'); if (pv) pv.innerHTML = domMsgHtml(r) + domSvgHtml(r);
+    const pv = q('bc-nprev'); if (pv) pv.innerHTML = domMsgHtml(r) + domViewFor(row, r);
     if (r.empty) note = '기장을 넣어 주세요';
     else if (r.err.length) note = '국내제작 불가 — ' + r.err[0];
     else if (r.price == null) note = '접합 / 비접합을 골라 주세요';
@@ -6204,6 +6204,7 @@ const DOM_KERF = 3;
 const DOM_MAX = { L: 1800, W: 600, Hmin: 50 };
 const DOM_PRICE = { s: { plain: 850000, join: 950000 }, l: { plain: 950000, join: 1050000 } };
 const DOM_SKIRT_ADD = 200000;
+const DOM_CD_MAX = 130;                 // 볼에서 앞·뒤 끝까지 최대 (카탈로그 C·D)
 const DOM_FACES = [['3', '치마 3면 (앞·좌·우)'], ['FL', '치마 앞·좌'], ['FR', '치마 앞·우'], ['F', '치마 앞만'], ['0', '치마 없음 (상판만)']];
 /* 직사각형 조각들을 원판 한 장(BW×BH)에 넣어 본다 — 조각 3개 이하라 전부 시도해도 순식간이다.
    돌려 넣기 허용, 조각 사이 톱날 k. 들어가면 놓인 자리 목록, 안 들어가면 null */
@@ -6251,7 +6252,7 @@ function domSkirtSheets(pieces) {
 /* 치마 면: '3' = 앞·좌·우 / '0' = 없음 / 그 외는 글자로 — F 앞, L 좌, R 우 (예: 'FL', 'LR') */
 function domFacesOf(f) { f = String(f == null || f === '' ? '3' : f); if (f === '3') return { F: true, Lf: true, Rf: true }; return { F: f.indexOf('F') >= 0, Lf: f.indexOf('L') >= 0, Rf: f.indexOf('R') >= 0 }; }
 /* 국내제작 가능 여부·단가 계산
-   o = { L: 기장, W: 폭(앞뒤), H: 전체 높이, join: 'join'|'plain'|'', faces: '3'|'FL'|'FR'|'F'|'0', a: 볼 왼쪽 여백('' = 가운데) } */
+     o = { L: 기장, W: 폭(앞뒤), H: 전체 높이, join: 'join'|'plain'|'', faces: '3'|'FL'|'FR'|'F'|'0', a: 볼 왼쪽 여백('' = 가운데), c: 볼 뒤쪽 여백('' = 가운데) } */
 function domCheck(o) {
   const L = +o.L || 0, W = +o.W || 0, H = +o.H || 0;
   const join = o.join === 'plain' ? 'plain' : (o.join === 'join' ? 'join' : '');
@@ -6265,8 +6266,12 @@ function domCheck(o) {
   if (W < DOM_BOWL.w) r.err.push(`폭이 볼(${DOM_BOWL.w})보다 좁습니다`);
   const aIn = String(o.a == null ? '' : o.a).replace(/[^\d.]/g, '');
   const A = aIn !== '' ? +aIn : (L - DOM_BOWL.l) / 2, B = L - DOM_BOWL.l - A;
-  r.A = A; r.B = B; r.C = (W - DOM_BOWL.w) / 2; r.centered = aIn === '';
+  const cIn = String(o.c == null ? '' : o.c).replace(/[^\d.]/g, '');
+  const C = cIn !== '' ? +cIn : (W - DOM_BOWL.w) / 2, D = W - DOM_BOWL.w - C;
+  r.A = A; r.B = B; r.C = C; r.D = D; r.centered = aIn === '';
   if (aIn !== '' && B < 0) r.err.push('볼 왼쪽 여백이 너무 커서 볼이 판 밖으로 나갑니다');
+  if (cIn !== '' && D < 0) r.err.push('볼 뒤쪽 여백이 너무 커서 볼이 판 밖으로 나갑니다');
+  if (C > DOM_CD_MAX || D > DOM_CD_MAX) r.err.push(`볼에서 앞·뒤 끝까지 ${DOM_CD_MAX} 초과 (뒤 ${Math.round(C)} / 앞 ${Math.round(D)}) — 국내제작 불가`);
   if (A > DOM_LARGE.ab || B > DOM_LARGE.ab) r.err.push(`볼에서 판 끝까지 ${DOM_LARGE.ab} 초과 (좌 ${Math.round(A)} / 우 ${Math.round(B)}) — 국내제작 불가`);
   if (anyS && H > DOM_SKIRT.W) r.err.push(`치마 높이 ${DOM_SKIRT.W} 초과 — 국내제작 불가`);
   if (r.err.length) return r;
@@ -6292,7 +6297,7 @@ function domCheck(o) {
   return r;
 }
 /* 화면용 그림 (직원만 봄 — 견적서·PNG 에는 안 나간다) : 상판 원판 + 치마 원판 */
-function domSvgHtml(r) {
+function domSvgHtml(r, taps) {
   if (!r || !r.tier) return '';
   const S = 0.17, pad = 4;
   const blank = r.tier === 's' ? DOM_SMALL : DOM_LARGE;
@@ -6307,6 +6312,7 @@ function domSvgHtml(r) {
       <rect x="${pad + tx * S}" y="${pad + ty * S}" width="${r.L * S}" height="${r.W * S}" fill="#d8efe3" stroke="#12684a" stroke-width="1.4"/>
       <rect x="${pad + bx * S}" y="${pad + by * S}" width="${DOM_BOWL.l * S}" height="${DOM_BOWL.w * S}" rx="3" fill="#fff" stroke="#12684a" stroke-width="1"/>
       <text x="${pad + (tx + r.L / 2) * S}" y="${pad + (ty + r.W) * S - 3}" font-size="9" text-anchor="middle" fill="#12684a">${r.L}×${r.W}</text>
+      ${(taps || []).map(t => `<circle cx="${pad + (tx + t.x) * S}" cy="${pad + (ty + t.y) * S}" r="${Math.max(2, (+t.dia || 35) / 2 * S)}" fill="#dbe7ff" stroke="#1b4fb0" stroke-width="1"/>`).join('')}
     </svg></div>`;
   (r.sheets || []).forEach((sh, si) => {
     const w2 = DOM_SKIRT.L * S, h2 = DOM_SKIRT.W * S, over = si > 0;
@@ -6319,6 +6325,271 @@ function domSvgHtml(r) {
   });
   return s + `</div>`;
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-07 (2) — 반제품 재단도 «크게 보기» (커팅플랜처럼)
+   사용자: "반제품 도면에서 제작 가능여부 확인할 수 있는지? 커팅플랜처럼"
+           "수전 타공한 거랑 지금 세면대 제작 도면 만들듯이 해야되는데 이게 실현가능한지 안한지를 확인할수있어야됨"
+   · 상판 원판: 잘라낼 상판 · 볼 · 수전 타공 · 남는 부분 치수 · 볼 기준 여백(좌/우/뒤/앞)
+     (볼이 원판에 이미 성형돼 있어서 상판 자리는 볼 위치로 정해진다 → 옮길 수 없다)
+   · 치마 원판: 조각을 끌어서 옮기기(원판끼리도) · 회전 · 원판 번호로 보내기 · 새 원판 · 자동 배치로
+     겹치면(톱날 3mm 포함) 가장 가까운 빈자리로 놓고, 빈자리가 없으면 되돌린다
+   · 단가(+20만)는 «자동 배치» 장수 기준 — 손으로 옮겨 장수가 달라지면 알려만 준다
+   · 직원 화면에만 보인다 (견적서·도면 PNG 에는 안 나간다)
+   ══════════════════════════════════════════════════════════ */
+let _domPlans = {}; let _domPk = 0; let _domDrag = null;
+function domKeyOf(host) { if (!host) return ''; if (!host.dataset.dpk) host.dataset.dpk = 'dp' + (++_domPk); return host.dataset.dpk; }
+/* 확인 결과를 화면 상태에 넣는다 — 조건이 그대로면 손으로 옮긴 치마 배치를 지킨다 */
+function domPlanSet(key, r, extra) {
+  const old = _domPlans[key];
+  const taps = (extra && extra.taps) || [];
+  const sig = (r && r.tier) ? JSON.stringify([r.L, r.W, r.H, r.faces, r.A, r.C, r.tier]) : '';
+  if (old && old.sig === sig && sig) { old.r = r; old.taps = taps; return old; }
+  const p = { sig: sig, r: r, taps: taps, big: old ? old.big : false, sel: null, touched: false,
+    sheets: (r && r.sheets) ? r.sheets.map(sh => sh.map(x => Object.assign({}, x))) : [] };
+  _domPlans[key] = p; return p;
+}
+/* 붙일 곳에서 쓰는 한 줄 — 확인 결과 → 작은 그림 또는 큰 재단도 */
+function domViewFor(host, r, extra) {
+  if (!host || !r || !r.tier) return domSvgHtml(r);
+  const key = domKeyOf(host); domPlanSet(key, r, extra);
+  return `<div class="dom-view" data-dpk="${key}">${domViewInner(key)}</div>`;
+}
+function domRerender(key) {
+  const box = document.querySelector(`.dom-view[data-dpk="${key}"]`);
+  if (box) box.innerHTML = domViewInner(key);
+}
+function domBig(key, on) { const p = _domPlans[key]; if (!p) return; p.big = !!on; p.sel = null; domRerender(key); }
+function domAuto(key) { const p = _domPlans[key]; if (!p) return; p.sheets = (p.r.sheets || []).map(sh => sh.map(x => Object.assign({}, x))); p.touched = false; p.sel = null; domRerender(key); toast('자동 배치로 되돌렸습니다'); }
+function domViewInner(key) {
+  const p = _domPlans[key]; if (!p || !p.r || !p.r.tier) return '';
+  const btn = 'font-size:12px;padding:5px 10px;border-radius:8px;border:1.5px solid #7cc3a6;background:#fff;color:#12684a;font-weight:700;cursor:pointer';
+  if (!p.big) return domSvgHtml(p.r, p.taps)
+    + `<button type="button" onclick="domBig('${key}',true)" style="${btn};margin-top:6px"><i class="ti ti-arrows-maximize"></i> 재단도 크게 보기 · 치마 조각 옮기기</button>`;
+  return domBigHtml(key, p);
+}
+/* 빈 곳을 겹치지 않는 직사각형으로 나눈다 (위에서부터 띠로 잘라 같은 폭끼리 이어 붙임) — «남는 부분» 표시용 */
+function domFreeRects(occ, BW, BH) {
+  const ys = [...new Set([0, BH].concat(...occ.map(o => [o.y0, o.y1])))].filter(y => y >= 0 && y <= BH).sort((a, b) => a - b);
+  const open = [], done = [];
+  for (let i = 0; i < ys.length - 1; i++) {
+    const ya = ys[i], yb = ys[i + 1]; if (yb - ya <= 0) continue;
+    const busy = occ.filter(o => o.y0 < yb && o.y1 > ya).map(o => [Math.max(0, o.x0), Math.min(BW, o.x1)]).sort((a, b) => a[0] - b[0]);
+    const free = []; let x = 0;
+    busy.forEach(b => { if (b[0] > x) free.push([x, b[0]]); x = Math.max(x, b[1]); });
+    if (x < BW) free.push([x, BW]);
+    const still = [];
+    free.forEach(f => {
+      const k = open.findIndex(o => o.x0 === f[0] && o.x1 === f[1] && o.y1 === ya);
+      if (k >= 0) { open[k].y1 = yb; still.push(open[k]); open.splice(k, 1); }
+      else still.push({ x0: f[0], x1: f[1], y0: ya, y1: yb });
+    });
+    done.push(...open); open.length = 0; open.push(...still);
+  }
+  done.push(...open);
+  return done.map(o => ({ x: o.x0, y: o.y0, w: o.x1 - o.x0, h: o.y1 - o.y0 })).filter(o => o.w >= 20 && o.h >= 20);
+}
+/* 조각 자리 → 톱날 3mm 만큼 넓힌 «쓴 자리» */
+function _domOcc(list, BW, BH) { const k = DOM_KERF; return list.map(o => ({ x0: Math.max(0, o.x - k), y0: Math.max(0, o.y - k), x1: Math.min(BW, o.x + o.w + k), y1: Math.min(BH, o.y + o.hh + k) })); }
+function _domFreeSvg(frees, fs) {
+  return frees.map(f => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="url(#domHatch)" stroke="#b8c2bd" stroke-width="1.5" stroke-dasharray="8 6"/>`
+    + ((f.w >= 110 && f.h >= 45) ? `<text x="${f.x + f.w / 2}" y="${f.y + f.h / 2 + fs * 0.35}" font-size="${fs}" text-anchor="middle" fill="#7a8580">남음 ${Math.round(f.w)}×${Math.round(f.h)}</text>` : '')).join('');
+}
+const _DOM_HATCH = `<defs><pattern id="domHatch" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="22" height="22" fill="#f6f7f6"/><line x1="0" y1="0" x2="0" y2="22" stroke="#e3e7e5" stroke-width="5"/></pattern></defs>`;
+/* 가로/세로 치수선 (원판 밖) */
+function _domDim(x1, y1, x2, y2, label, fs, col) {
+  col = col || '#55605b';
+  const hz = Math.abs(y1 - y2) < 0.5, t = 10;
+  const ticks = hz ? `<line x1="${x1}" y1="${y1 - t}" x2="${x1}" y2="${y1 + t}" stroke="${col}" stroke-width="2"/><line x1="${x2}" y1="${y2 - t}" x2="${x2}" y2="${y2 + t}" stroke="${col}" stroke-width="2"/>`
+    : `<line x1="${x1 - t}" y1="${y1}" x2="${x1 + t}" y2="${y1}" stroke="${col}" stroke-width="2"/><line x1="${x2 - t}" y1="${y2}" x2="${x2 + t}" y2="${y2}" stroke="${col}" stroke-width="2"/>`;
+  const tx = (x1 + x2) / 2, ty = (y1 + y2) / 2;
+  const txt = hz ? `<text x="${tx}" y="${ty - 8}" font-size="${fs}" text-anchor="middle" fill="${col}" font-weight="700">${label}</text>`
+    : `<text x="${tx - 8}" y="${ty}" font-size="${fs}" text-anchor="middle" fill="${col}" font-weight="700" transform="rotate(-90 ${tx - 8} ${ty})">${label}</text>`;
+  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="2"/>${ticks}${txt}`;
+}
+/* 상판 원판 큰 그림 */
+function domTopBigSvg(r, taps) {
+  const bl = r.tier === 's' ? DOM_SMALL : DOM_LARGE, BW = bl.L, BH = bl.W, fs = 26;
+  const bx = (BW - DOM_BOWL.l) / 2, by = (BH - DOM_BOWL.w) / 2;
+  const tx = bx - r.A, ty = by - r.C;
+  const frees = domFreeRects(_domOcc([{ x: tx, y: ty, w: r.L, hh: r.W }], BW, BH), BW, BH);
+  const g = '#12684a', D = r.W - DOM_BOWL.w - r.C;
+  let s = `<svg viewBox="-70 -80 ${BW + 140} ${BH + 150}" style="display:block;width:100%;max-width:${Math.round((BW + 140) * 0.42)}px;height:auto;background:#fff;border-radius:6px">${_DOM_HATCH}`;
+  s += `<rect x="0" y="0" width="${BW}" height="${BH}" fill="#eef1ef" stroke="#9aa39f" stroke-width="2"/>`;
+  s += _domFreeSvg(frees, 22);
+  s += `<rect x="${tx}" y="${ty}" width="${r.L}" height="${r.W}" fill="#d8efe3" stroke="${g}" stroke-width="4"/>`;
+  s += `<rect x="${bx}" y="${by}" width="${DOM_BOWL.l}" height="${DOM_BOWL.w}" rx="14" fill="#fff" stroke="${g}" stroke-width="3"/>`;
+  s += `<circle cx="${bx + DOM_BOWL.l / 2}" cy="${by + DOM_BOWL.w / 2}" r="31" fill="none" stroke="${g}" stroke-width="2"/>`;
+  s += `<text x="${bx + DOM_BOWL.l / 2}" y="${by + DOM_BOWL.w / 2 + 70}" font-size="${fs}" text-anchor="middle" fill="${g}">볼 ${DOM_BOWL.l}×${DOM_BOWL.w}</text>`;
+  /* 수전 타공 — 상판 기준 좌표(왼쪽 끝·뒤쪽 끝에서) → 원판 좌표 */
+  (taps || []).forEach(t => {
+    const cx = tx + t.x, cy = ty + t.y, rr = (+t.dia || 35) / 2;
+    const out = cx - rr < tx || cx + rr > tx + r.L || cy - rr < ty || cy + rr > ty + r.W;
+    s += `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="${out ? '#fde3df' : '#dbe7ff'}" stroke="${out ? '#c0341d' : '#1b4fb0'}" stroke-width="3"/>`
+      + `<text x="${cx}" y="${cy - rr - 8}" font-size="20" text-anchor="middle" fill="#1b4fb0">Ø${Math.round(+t.dia || 35)}</text>`;
+  });
+  // 상판 치수 · 볼 기준 여백
+  s += `<text x="${tx + r.L / 2}" y="${ty + r.W - 14}" font-size="${fs}" text-anchor="middle" fill="${g}" font-weight="800">상판 ${r.L}×${r.W}</text>`;
+  const my = by + DOM_BOWL.w / 2;
+  if (r.A > 1) s += _domDim(tx, my, bx, my, '좌 ' + Math.round(r.A), 22, g);
+  if (r.B > 1) s += _domDim(bx + DOM_BOWL.l, my, tx + r.L, my, '우 ' + Math.round(r.B), 22, g);
+  const mx = bx + DOM_BOWL.l * 0.25;
+  if (r.C > 1) s += _domDim(mx, ty, mx, by, '뒤 ' + Math.round(r.C), 20, g);
+  if (D > 1) s += _domDim(mx, by + DOM_BOWL.w, mx, ty + r.W, '앞 ' + Math.round(D), 20, g);
+  // 원판 치수 (밖)
+  s += _domDim(0, -35, BW, -35, '원판 ' + BW, 24);
+  s += _domDim(-35, 0, -35, BH, String(BH), 24);
+  s += `<text x="${BW / 2}" y="${BH + 50}" font-size="20" text-anchor="middle" fill="#7a8580">↑ 뒤(벽 쪽) · ↓ 앞 — 볼이 원판에 이미 있어 상판 자리는 볼 위치로 정해집니다</text>`;
+  return s + `</svg>`;
+}
+/* 치마 원판 한 장 큰 그림 (조각을 끌 수 있다) */
+function domSkirtBigSvg(key, p, si) {
+  const BW = DOM_SKIRT.L, BH = DOM_SKIRT.W, sh = p.sheets[si] || [];
+  const frees = domFreeRects(_domOcc(sh, BW, BH), BW, BH);
+  let s = `<svg data-dsheet="${si}" data-dpk="${key}" viewBox="-30 -30 ${BW + 60} ${BH + 60}" style="display:block;width:100%;max-width:760px;height:auto;background:#fff;border-radius:6px;overflow:visible;touch-action:none">${_DOM_HATCH}`;
+  s += `<rect x="0" y="0" width="${BW}" height="${BH}" fill="#eef1ef" stroke="${si > 0 ? '#c0341d' : '#9aa39f'}" stroke-width="3"/>`;
+  s += _domFreeSvg(frees, 24);
+  sh.forEach((c, pi) => {
+    const on = p.sel && p.sel.si === si && p.sel.pi === pi;
+    s += `<g data-pi="${pi}" transform="translate(${c.x},${c.y})" style="cursor:grab">
+      <rect x="0" y="0" width="${c.w}" height="${c.hh}" fill="${on ? '#ffe3a3' : '#fff3d6'}" stroke="${on ? '#1b4fb0' : '#a86a00'}" stroke-width="${on ? 7 : 3}"/>
+      <text x="${c.w / 2}" y="${c.hh / 2 + 10}" font-size="${Math.min(30, Math.max(16, c.hh / 4))}" text-anchor="middle" fill="#7a4d00" font-weight="800" ${c.w < c.hh ? `transform="rotate(-90 ${c.w / 2} ${c.hh / 2})"` : ''}>${esc(c.n)} ${c.l}×${c.h}</text></g>`;
+  });
+  return s + `</svg>`;
+}
+function domBigHtml(key, p) {
+  const r = p.r;
+  const btn = 'font-size:12px;padding:5px 10px;border-radius:8px;border:1.5px solid var(--bd2);background:#fff;color:var(--t1);font-weight:700;cursor:pointer';
+  const used = p.sheets.filter(sh => sh.length).length, auto = (r.sheets || []).length;
+  let s = `<div style="border:1.5px solid #7cc3a6;border-radius:12px;background:#fbfefc;padding:10px 11px;margin-top:8px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+      <b style="font-size:13px;color:#12684a"><i class="ti ti-layout-grid"></i> 재단도 <span style="font-weight:500;color:var(--t3);font-size:11px">· 직원 화면에만 보입니다</span></b>
+      <span style="display:flex;gap:6px">${p.touched ? `<button type="button" onclick="domAuto('${key}')" style="${btn}"><i class="ti ti-wand"></i> 자동 배치로</button>` : ''}<button type="button" onclick="domBig('${key}',false)" style="${btn}"><i class="ti ti-arrows-minimize"></i> 작게 보기</button></span>
+    </div>
+    <div style="font-size:11.5px;color:var(--t2);font-weight:700;margin:4px 0 3px">상판 원판 ${(r.tier === 's' ? DOM_SMALL : DOM_LARGE).L}×${(r.tier === 's' ? DOM_SMALL : DOM_LARGE).W}</div>
+    ${domTopBigSvg(r, p.taps)}`;
+  if (p.sheets.length) {
+    s += `<div style="font-size:11.5px;color:var(--t2);margin:10px 0 4px;line-height:1.6"><b>치마 원판 ${DOM_SKIRT.L}×${DOM_SKIRT.W}</b> · 조각을 <b>끌어서</b> 옮기세요 (다른 원판으로도) · 눌러서 고르면 회전·원판 번호로 보내기
+      ${used !== auto ? `<div style="color:#a2560f;font-weight:700"><i class="ti ti-alert-circle"></i> 지금 배치는 원판 ${used}장 — 단가는 자동 배치(${auto}장) 기준으로 계산돼 있습니다</div>` : ''}</div>`;
+    if (p.sel) {
+      const c = (p.sheets[p.sel.si] || [])[p.sel.pi];
+      if (c) s += `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:#eaf1ff;border:1px solid #c9daf8;border-radius:9px;padding:6px 9px;margin-bottom:6px;font-size:12px">
+        <b style="color:#1b4fb0">${esc(c.n)} ${c.l}×${c.h}</b>
+        <button type="button" onclick="domRot('${key}')" style="${btn}"><i class="ti ti-rotate-clockwise"></i> 회전</button>
+        ${p.sheets.map((_, i) => i === p.sel.si ? '' : `<button type="button" onclick="domMoveTo('${key}',${i})" style="${btn}">원판 ${i + 1}로</button>`).join('')}
+        <button type="button" onclick="domMoveTo('${key}','new')" style="${btn}">+ 새 원판</button>
+        <button type="button" onclick="domSel('${key}',null)" style="${btn};border:none;background:none;color:var(--t3)">선택 해제</button></div>`;
+    }
+    p.sheets.forEach((sh, si) => {
+      s += `<div style="font-size:11.5px;margin:8px 0 2px;color:${si > 0 ? '#c0341d' : 'var(--t2)'};font-weight:700">원판 ${si + 1}${si > 0 ? ' · 원판 추가 (+' + fmtWon(DOM_SKIRT_ADD) + ')' : ''}${!sh.length ? ' · 비어 있음' : ''}</div>` + domSkirtBigSvg(key, p, si);
+    });
+  }
+  return s + `</div>`;
+}
+function domSel(key, sel) { const p = _domPlans[key]; if (!p) return; p.sel = sel; domRerender(key); }
+/* 겹침 — 톱날 3mm 를 사이에 둔다 */
+function _domHit(a, b) { const k = DOM_KERF; return a.x < b.x + b.w + k && b.x < a.x + a.w + k && a.y < b.y + b.hh + k && b.y < a.y + a.hh + k; }
+/* 원판 sh 안에서 w×h 조각을 놓을 수 있는 자리 중 near 에 가장 가까운 곳 (없으면 null) */
+function domSpotIn(sh, w, h, near) {
+  const BW = DOM_SKIRT.L, BH = DOM_SKIRT.W, k = DOM_KERF;
+  if (w > BW || h > BH) return null;
+  const xs = new Set([0, BW - w]), ys = new Set([0, BH - h]);
+  if (near) { xs.add(Math.round(near.x)); ys.add(Math.round(near.y)); }
+  sh.forEach(o => { xs.add(o.x + o.w + k); xs.add(o.x - k - w); ys.add(o.y + o.hh + k); ys.add(o.y - k - h); });
+  let best = null, bd = Infinity;
+  xs.forEach(x => ys.forEach(y => {
+    if (x < 0 || y < 0 || x + w > BW || y + h > BH) return;
+    const c = { x: x, y: y, w: w, hh: h };
+    if (sh.some(o => _domHit(c, o))) return;
+    const d = near ? Math.hypot(x - near.x, y - near.y) : (y * 10000 + x);
+    if (d < bd) { bd = d; best = { x: x, y: y }; }
+  }));
+  return best;
+}
+function _domTidy(p, pc) {
+  p.sheets = p.sheets.filter(sh => sh.length);
+  if (!p.sheets.length) p.sheets = [[]];
+  if (pc) { for (let si = 0; si < p.sheets.length; si++) { const pi = p.sheets[si].indexOf(pc); if (pi >= 0) { p.sel = { si: si, pi: pi }; return; } } }
+  p.sel = null;
+}
+function domRot(key) {
+  const p = _domPlans[key]; if (!p || !p.sel) return;
+  const sh = p.sheets[p.sel.si], c = sh[p.sel.pi]; if (!c) return;
+  const rest = sh.filter(o => o !== c);
+  const nw = c.hh, nh = c.w;
+  const t = { x: c.x, y: c.y, w: nw, hh: nh };
+  let spot = (t.x + nw <= DOM_SKIRT.L && t.y + nh <= DOM_SKIRT.W && !rest.some(o => _domHit(t, o))) ? { x: c.x, y: c.y } : domSpotIn(rest, nw, nh, { x: c.x, y: c.y });
+  if (!spot) { toast('돌리면 이 원판에 자리가 없습니다'); return; }
+  c.w = nw; c.hh = nh; c.x = spot.x; c.y = spot.y; p.touched = true; domRerender(key);
+}
+function domMoveTo(key, to) {
+  const p = _domPlans[key]; if (!p || !p.sel) return;
+  const src = p.sheets[p.sel.si], c = src[p.sel.pi]; if (!c) return;
+  if (to === 'new') { src.splice(p.sel.pi, 1); c.x = 0; c.y = 0; p.sheets.push([c]); }
+  else {
+    const dst = p.sheets[to]; if (!dst) return;
+    let spot = domSpotIn(dst, c.w, c.hh, null), rot = false;
+    if (!spot && c.w !== c.hh) { spot = domSpotIn(dst, c.hh, c.w, null); rot = !!spot; }
+    if (!spot) { toast('원판 ' + (to + 1) + '에 자리가 없습니다'); return; }
+    src.splice(p.sel.pi, 1);
+    if (rot) { const t = c.w; c.w = c.hh; c.hh = t; }
+    c.x = spot.x; c.y = spot.y; dst.push(c);
+  }
+  p.touched = true; _domTidy(p, c); domRerender(key);
+}
+function _domSvgPt(svg, cx, cy) {
+  const m = svg.getScreenCTM(); if (!m) return { x: 0, y: 0 };
+  const pt = svg.createSVGPoint(); pt.x = cx; pt.y = cy;
+  const q = pt.matrixTransform(m.inverse()); return { x: q.x, y: q.y };
+}
+function _domDown(e) {
+  const g = e.target && e.target.closest && e.target.closest('.dom-view svg[data-dsheet] g[data-pi]'); if (!g) return;
+  const svg = g.closest('svg[data-dsheet]'), key = svg.getAttribute('data-dpk');
+  const p = _domPlans[key]; if (!p) return;
+  const si = +svg.getAttribute('data-dsheet'), pi = +g.getAttribute('data-pi');
+  const c = (p.sheets[si] || [])[pi]; if (!c) return;
+  const pt = _domSvgPt(svg, e.clientX, e.clientY);
+  _domDrag = { key: key, si: si, pi: pi, c: c, g: g, svg: svg, offX: pt.x - c.x, offY: pt.y - c.y, sx: e.clientX, sy: e.clientY, moved: false };
+  e.preventDefault();
+}
+function _domMove(e) {
+  const d = _domDrag; if (!d) return;
+  if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
+  d.moved = true; e.preventDefault();
+  const pt = _domSvgPt(d.svg, e.clientX, e.clientY);
+  d.g.setAttribute('transform', `translate(${pt.x - d.offX},${pt.y - d.offY})`);
+  d.g.style.opacity = '.75';
+}
+function _domUp(e) {
+  const d = _domDrag; if (!d) return; _domDrag = null;
+  const p = _domPlans[d.key]; if (!p) return;
+  if (!d.moved) { p.sel = (p.sel && p.sel.si === d.si && p.sel.pi === d.pi) ? null : { si: d.si, pi: d.pi }; domRerender(d.key); return; }
+  d.g.style.pointerEvents = 'none';
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const tsvg = under && under.closest && under.closest(`svg[data-dsheet][data-dpk="${d.key}"]`);
+  if (!tsvg) { toast('원판 밖에 놓아서 제자리로 돌렸습니다'); domRerender(d.key); return; }
+  const ts = +tsvg.getAttribute('data-dsheet');
+  const pt = _domSvgPt(tsvg, e.clientX, e.clientY), c = d.c, BW = DOM_SKIRT.L, BH = DOM_SKIRT.W, k = DOM_KERF;
+  let nx = Math.round(Math.max(0, Math.min(BW - c.w, pt.x - d.offX))), ny = Math.round(Math.max(0, Math.min(BH - c.hh, pt.y - d.offY)));
+  const others = (p.sheets[ts] || []).filter(o => o !== c);
+  // 가까운 모서리·다른 조각에 붙인다 (25mm 이내)
+  const sx = [0, BW - c.w], sy = [0, BH - c.hh];
+  others.forEach(o => { sx.push(o.x + o.w + k, o.x - k - c.w, o.x); sy.push(o.y + o.hh + k, o.y - k - c.hh, o.y); });
+  sx.forEach(v => { if (Math.abs(v - nx) <= 25) nx = v; }); sy.forEach(v => { if (Math.abs(v - ny) <= 25) ny = v; });
+  let spot = { x: nx, y: ny };
+  const t = { x: nx, y: ny, w: c.w, hh: c.hh };
+  if (nx < 0 || ny < 0 || nx + c.w > BW || ny + c.hh > BH || others.some(o => _domHit(t, o))) spot = domSpotIn(others, c.w, c.hh, { x: nx, y: ny });
+  if (!spot) { toast('그 원판에 들어갈 자리가 없습니다 (톱날 3mm 포함)'); domRerender(d.key); return; }
+  const src = p.sheets[d.si]; src.splice(src.indexOf(c), 1);
+  c.x = spot.x; c.y = spot.y; p.sheets[ts].push(c);
+  p.touched = true; _domTidy(p, c); domRerender(d.key);
+}
+if (typeof document !== 'undefined' && !window._domDragBound) {
+  window._domDragBound = true;
+  document.addEventListener('pointerdown', _domDown);
+  document.addEventListener('pointermove', _domMove, { passive: false });
+  document.addEventListener('pointerup', _domUp);
+  document.addEventListener('pointercancel', () => { if (_domDrag) { const k = _domDrag.key; _domDrag = null; domRerender(k); } });
+}
 /* 확인 결과 → 안내 글 (직원용) */
 function domMsgHtml(r) {
   if (!r || r.empty) return '';
@@ -6326,7 +6597,7 @@ function domMsgHtml(r) {
   r.err.forEach(t => li.push(`<div style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> ${esc(t)}</div>`));
   if (!r.err.length && r.tier) {
     const tierTxt = r.tier === 's' ? '1200 이하 (1210 원판)' : '1800 이하 (1800 원판)';
-    li.push(`<div style="color:#12684a"><i class="ti ti-check"></i> 국내제작 가능 · <b>${tierTxt}</b> · 볼 좌 ${Math.round(r.A)} / 우 ${Math.round(r.B)} · 앞뒤 ${Math.round(r.C)}</div>`);
+    li.push(`<div style="color:#12684a"><i class="ti ti-check"></i> 국내제작 가능 · <b>${tierTxt}</b> · 볼 좌 ${Math.round(r.A)} / 우 ${Math.round(r.B)} · 뒤 ${Math.round(r.C)} / 앞 ${Math.round(r.D)}</div>`);
     if (r.sheets) li.push(r.sheets.length > 1
       ? `<div style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> 치마 높이 ${r.H} — 치마 조각이 원판 1장에 다 안 들어갑니다 (원판 ${r.sheets.length}장) → <b>+${fmtWon(r.add)}원</b></div>`
       : `<div style="color:#12684a"><i class="ti ti-check"></i> 치마 조각이 원판 1장에 들어갑니다 (높이 ${r.H})</div>`);
@@ -6443,7 +6714,7 @@ function hbCalc(node, picked) {
   };
   if (_top) {
     const r = domCheck({ L: L, W: W, H: H, join: kind, faces: (box.querySelector('.hb-nf') || {}).value, a: (box.querySelector('.hb-na') || {}).value });
-    if (pv) pv.innerHTML = (L && W && kind) ? domMsgHtml(r) + domSvgHtml(r) : '';
+    if (pv) pv.innerHTML = (L && W && kind) ? domMsgHtml(r) + domViewFor(row, r) : '';
     if (kind) setPrice(r.price);
     if (r.tier && bm && Math.max(+bm[1], +bm[2]) < 1800 && r.tier === 'l') msgs.push(`<span style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> 이 크기는 1800 원판에서 나옵니다 — 자재를 1800 원판 품목으로 바꿔 주세요 (지금 ${esc(bm[1])}×${esc(bm[2])})</span>`);
     if (kind && L && W && r.price != null) msgs.push(`<span style="color:#12684a;font-weight:700"><i class="ti ti-check"></i> ${esc(L)}×${esc(W)}${H ? '×' + esc(H) : ''} ${HB_NAME[kind]} · ${fmtWon(r.price)}원 (VAT 별도)${r.add ? ' · 치마 원판 초과 +' + fmtWon(r.add) + ' 포함' : ''}</span>`);
@@ -20607,8 +20878,10 @@ const BASIN_MOLDS = [
   { g: 'drop', ko: '물방울형', cn: '水滴盆', l: 800, w: 350 },
   { g: 'drop', ko: '물방울형', cn: '水滴盆', l: 650, w: 350 },
   { g: 'round', ko: '원형', cn: '圆盆', l: 645, w: 355 },
-  { g: 'round', ko: '원형', cn: '圆盆', l: 360, w: 360 }
+  { g: 'round', ko: '원형', cn: '圆盆', l: 360, w: 360 },
+  { g: 'square', ko: '사각형', cn: '方盆', l: 580, w: 340, natl: true }   // ★ 2026-12-07 국내제작 전용 (볼 580×340 고정)
 ];
+const BD_NATL_MOLD = 'square-580x340';
 const BASIN_MOLD_GROUPS = [
   { g: 'oval', ko: '타원형', cn: '椭圆盆' }, { g: 'square', ko: '사각형', cn: '方盆' },
   { g: 'drop', ko: '물방울형', cn: '水滴盆' }, { g: 'round', ko: '원형', cn: '圆盆' }
@@ -20622,6 +20895,7 @@ function basinStoneCn(k) { const s = basinStoneMeta(k); return (s && s.c) ? s.c 
 function basinDrawNew() {
   return {
     id: 'BD' + Date.now(), title: '', stone: '',
+    made: '',                                 // ★ 2026-12-07 '' 해외제작(중국 공장) / 'natl' 국내제작 (볼 580×340 사각 1구 고정)
     L: 1200, W: 550, H: 170,
     sl: false, sr: false, sf: true,          // 치마 — 좌 / 우 / 전
     sfRound: false, sfR: 50,                 // ★ 전면 라운드 (R꺾임) · 반지름
@@ -21382,11 +21656,20 @@ function _openDrawFor(coll, docId, drawId, itemIdx) {
     const st = basinStones().find(s => String(bi.stone || bi.name || '').includes(s.k));
     if (st) _bdCur.stone = st.k; else if (bi.stone) _bdCur.stone = bi.stone;
     const sp = _bdParseSpec(bi.spec) || _bdParseSpec(bi.name); if (sp) { _bdCur.L = sp.L; _bdCur.W = sp.W; if (sp.H) _bdCur.H = sp.H; }
+    /* ★ 국내제작 품목이면 국내제작 도면으로 — 견적에서 고른 치마 면·접합·볼 위치도 가져온다 */
+    if (basinMadeOf(bi) === 'natl') {
+      _bdCur.made = 'natl'; _bdCur.mold = BD_NATL_MOLD; _bdCur.bowls = 1;
+      const no = bi.natl || {}, kd = (no.j || hbParseSpec(bi.spec).kind || '');
+      if (kd) _bdCur.skirtJoin = kd === 'plain' ? 'plain' : 'join';
+      if (no.f) { const fz = domFacesOf(no.f); _bdCur.sf = fz.F; _bdCur.sl = fz.Lf; _bdCur.sr = fz.Rf; }
+      if (no.a) _bdCur.offL = String(no.a);
+    }
   }
   const inp = 'width:100%;font-size:15px;padding:8px 10px;border:1.5px solid var(--bd2);border-radius:9px';
   const moldOpts = BASIN_MOLD_GROUPS.map(g => `<optgroup label="${g.ko} ${g.cn}">`
-    + BASIN_MOLDS.filter(m => m.g === g.g).map(m => `<option value="${basinMoldKey(m)}" ${_bdCur.mold === basinMoldKey(m) ? 'selected' : ''}>${m.l}×${m.w}</option>`).join('')
-    + '</optgroup>').join('');
+    + BASIN_MOLDS.filter(m => m.g === g.g && !m.natl).map(m => `<option value="${basinMoldKey(m)}" ${_bdCur.mold === basinMoldKey(m) ? 'selected' : ''}>${m.l}×${m.w}</option>`).join('')
+    + '</optgroup>').join('')
+    + `<optgroup label="국내제작 전용"><option value="${BD_NATL_MOLD}" ${_bdCur.mold === BD_NATL_MOLD ? 'selected' : ''}>사각 580×340 (국내제작)</option></optgroup>`;
   const stoneOpts = '<option value="">— 선택 —</option>' + basinStonesPick(_bdCur.stone).map(st =>
     `<option value="${esc(st.k)}" ${_bdCur.stone === st.k ? 'selected' : ''}>${esc(st.k)}${basinStoneOffTag(st)}${st.c ? ' · ' + esc(st.c) : ''}</option>`).join('');
   const ck = (id, on, label) => `<label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:14px;font-weight:600"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} oninput="basinDrawPreview()" style="width:18px;height:18px">${label}</label>`;
@@ -21397,6 +21680,14 @@ function _openDrawFor(coll, docId, drawId, itemIdx) {
       <span style="color:var(--t3)">앞뒤좌우 띄움값을 <b>비워 두면 가운데</b>로 놓입니다.</span>
     </div>
     <div class="frm">
+      <div class="fld full" style="background:#eef8f3;border:1.5px solid #9fd3bb;border-radius:11px;padding:10px 12px">
+        <label style="color:#12684a">제작</label>
+        <select id="bd-made" onchange="bdMadeChanged()" style="${inp};margin-top:6px">
+          <option value="" ${_bdCur.made === 'natl' ? '' : 'selected'}>해외제작 (중국 공장) — 금형 자유</option>
+          <option value="natl" ${_bdCur.made === 'natl' ? 'selected' : ''}>국내제작 — 볼 580×340 사각 1구 고정</option>
+        </select>
+        <div id="bd-mademsg" style="font-size:11.5px;margin-top:6px;line-height:1.6"></div>
+      </div>
       <div class="fld full" style="background:#f2f7f2;border:1.5px solid #cfe3cf;border-radius:11px;padding:10px 12px">
         <label style="color:#2f6b3a">무엇을 그릴까요</label>
         <select id="bd-toponly" onchange="basinDrawPreview()" style="${inp};margin-top:6px">
@@ -21533,6 +21824,8 @@ function basinDrawRead() {
   d.L = _numv(g('bd-L')) || 0; d.W = _numv(g('bd-W')) || 0; d.H = _numv(g('bd-H')) || 0;
   d.stone = g('bd-stone'); d.mold = g('bd-mold') || d.mold;
   d.bowls = +g('bd-bowls') === 2 ? 2 : 1; d.moldD = _numv(g('bd-moldD')) || 150;
+  d.made = g('bd-made') === 'natl' ? 'natl' : '';                   // ★ 국내제작이면 볼 580×340 사각 1구로 고정
+  if (d.made === 'natl') { d.mold = BD_NATL_MOLD; d.bowls = 1; }
   d.moldFlip = String(g('bd-moldFlip') || '');   // ★ 물방울형 좌우 반전
   if (d.bowls !== 2 && (d.moldFlip === 'out' || d.moldFlip === 'in')) d.moldFlip = '';
   d.sl = !!(el('bd-sl') && el('bd-sl').checked); d.sr = !!(el('bd-sr') && el('bd-sr').checked); d.sf = !!(el('bd-sf') && el('bd-sf').checked);
@@ -21563,6 +21856,15 @@ function basinDrawPreview() {
   const d = basinDrawRead(); const box = el('bd-prev'); if (!box) return;
   /* ★ 물방울형 방향 칸 — 물방울형을 골랐을 때만 보인다 */
   const _to = bdTopOnly(d);          // ★ 상판만 — 볼·타공이 없는 판 한 장
+  /* ★ 국내제작 — 금형·볼 개수 칸을 580×340 / 1개로 잠근다 */
+  {
+    const _nt = d.made === 'natl', _ms = el('bd-mold'), _bs = el('bd-bowls'), _mm = el('bd-mademsg');
+    if (_ms) { if (_nt) _ms.value = BD_NATL_MOLD; _ms.disabled = _nt; _ms.style.background = _nt ? '#f1f3f5' : ''; }
+    if (_bs) { if (_nt) _bs.value = '1'; _bs.disabled = _nt; _bs.style.background = _nt ? '#f1f3f5' : ''; }
+    if (_mm) _mm.innerHTML = _nt
+      ? '<span style="color:#12684a">볼 <b>580×340 사각 1구</b>로 고정됩니다. 아래 <b>재단도</b>에서 원판으로 제작이 되는지(상판·수전 타공·치마) 바로 확인됩니다.</span>'
+      : '<span style="color:var(--t3)">중국 공장 도면입니다. 아래에서 «국내제작으로 하면?» 도 참고로 볼 수 있습니다.</span>';
+  }
   const _fw = el('bd-flipwrap'), _fs = el('bd-moldFlip');
   if (_fw) {
     const _isDrop = !_to && basinMoldOf(d.mold).g === 'drop', _two = (+d.bowls === 2);
@@ -21666,22 +21968,54 @@ function basinDrawPreview() {
 }
 /* ★★ 2026-12-07 — 도면 화면에서 «국내제작으로 하면?» 을 바로 확인 (직원만 봄 · PNG·인쇄에는 안 나간다)
    볼은 국내제작 규격(580×340 사각 1구)으로 보고, 원판에서 상판이 나오는지 · 치마가 원판 1장에 들어가는지 · 단가를 보여준다 */
+function bdMadeChanged() {
+  const nt = el('bd-made') && el('bd-made').value === 'natl';
+  const ms = el('bd-mold');
+  if (ms && !nt && ms.value === BD_NATL_MOLD) ms.value = 'square-550x350';   // 해외로 되돌리면 기본 금형으로
+  basinDrawPreview();
+}
+/* 도면 → 국내제작 확인 (재단도에 쓸 결과 · 수전 타공 자리) */
+function bdNatlCheck(d, A) {
+  if (!d || !(+d.L > 0) || !(+d.W > 0) || bdTopOnly(d)) return null;
+  const natl = d.made === 'natl';
+  const faces = (d.sf ? 'F' : '') + (d.sl ? 'L' : '') + (d.sr ? 'R' : '') || '0';
+  const join = d.skirtJoin === 'plain' ? 'plain' : 'join';
+  let r, taps = [];
+  if (natl) {
+    /* 도면에 그린 그대로 — 볼 580×340 · 지금 띄움값 · 수전 타공 */
+    r = domCheck({ L: d.L, W: d.W, H: d.H, join: join, faces: faces, a: String(Math.round(A.m)), c: String(Math.round(A.back)) });
+    if (d.tap) {
+      taps = bdTapSpots(d, A, A.xs[0]).map(t => ({ x: t.x, y: t.y, dia: t.dia }));
+      const F = bdTapFits(d, A); if (!F.ok) r.err.push('수전 타공 — ' + F.why);
+    }
+    if (d.sf && d.sfRound) r.warn.push('전면 라운드는 치마 원판 확인에서 직각으로 봤습니다');
+  } else {
+    const oL = String(d.offL == null ? '' : d.offL).trim(), oR = String(d.offR == null ? '' : d.offR).trim();
+    const a = oL !== '' ? oL : (oR !== '' ? String(Math.max(0, (+d.L || 0) - DOM_BOWL.l - (+oR || 0))) : '');
+    r = domCheck({ L: d.L, W: d.W, H: d.H, join: join, faces: faces, a: a });
+    if (A && A.n === 2) r.err.push('국내제작은 볼 1구만 됩니다');
+  }
+  if (r.err.length) r.price = null;
+  return { r: r, taps: taps, natl: natl };
+}
+/* ★★ 2026-12-07 — 도면 화면 아래 «국내제작 확인» 칸 (직원만 봄 · PNG·인쇄에는 안 나간다)
+   · 국내제작 도면: 그린 그대로(볼 위치·수전 타공·치마) 원판에서 나오는지 + 재단도 크게 보기
+   · 해외제작 도면: «국내제작으로 하면?» 참고용 (볼은 580×340 으로 바꿔서 본다) */
 function bdNatlPanel(d, A) {
   const box = el('bd-natl'); if (!box) return;
   if (!d || !(+d.L > 0) || !(+d.W > 0)) { box.innerHTML = ''; return; }
-  const to = bdTopOnly(d);
-  const faces = (d.sf ? 'F' : '') + (d.sl ? 'L' : '') + (d.sr ? 'R' : '') || '0';
-  const oL = String(d.offL == null ? '' : d.offL).trim(), oR = String(d.offR == null ? '' : d.offR).trim();
-  const a = oL !== '' ? oL : (oR !== '' ? String(Math.max(0, (+d.L || 0) - DOM_BOWL.l - (+oR || 0))) : '');
-  const r = domCheck({ L: d.L, W: d.W, H: d.H, join: d.skirtJoin === 'plain' ? 'plain' : 'join', faces: faces, a: to ? '' : a });
+  const natl = d.made === 'natl';
+  if (bdTopOnly(d)) { box.innerHTML = natl ? '<div style="font-size:11.5px;color:var(--t3);padding:4px 2px">상판만(볼 없음) 도면은 국내제작 원판 확인을 하지 않습니다.</div>' : ''; return; }
+  const k = bdNatlCheck(d, A), r = k.r;
   const notes = [];
-  if (!to && A && A.n === 2) notes.push('<div style="color:#c0341d;font-weight:700"><i class="ti ti-alert-triangle"></i> 국내제작은 볼 1구만 됩니다</div>');
-  if (!to && A && (Math.round(A.bl) !== DOM_BOWL.l || Math.round(A.bw) !== DOM_BOWL.w)) notes.push(`<div style="color:#1b4fb0"><i class="ti ti-info-circle"></i> 국내제작 볼은 ${DOM_BOWL.l}×${DOM_BOWL.w} 사각 고정 — 지금 고른 볼(${Math.round(A.bl)}×${Math.round(A.bw)})이 아니라 ${DOM_BOWL.l}×${DOM_BOWL.w} 로 확인했습니다</div>`);
-  if (d.sf && d.sfRound) notes.push('<div style="color:#a2560f"><i class="ti ti-alert-circle"></i> 전면 라운드는 국내제작 확인에서 직각으로 봤습니다</div>');
+  if (!natl && A && (Math.round(A.bl) !== DOM_BOWL.l || Math.round(A.bw) !== DOM_BOWL.w)) notes.push(`<div style="color:#1b4fb0;font-size:11.5px"><i class="ti ti-info-circle"></i> 국내제작 볼은 ${DOM_BOWL.l}×${DOM_BOWL.w} 사각 고정 — 지금 고른 볼(${Math.round(A.bl)}×${Math.round(A.bw)})이 아니라 ${DOM_BOWL.l}×${DOM_BOWL.w} 로 확인했습니다</div>`);
+  const ok = !r.err.length && r.tier;
+  const head = natl
+    ? `<div style="font-size:13px;font-weight:800;margin-bottom:4px;color:${ok ? '#12684a' : '#c0341d'}"><i class="ti ti-${ok ? 'circle-check' : 'alert-triangle'}"></i> 국내제작 ${ok ? '가능' : '불가'} <span style="font-weight:500;color:var(--t3);font-size:11px">· 화면에만 보입니다 (도면 PNG·인쇄에는 안 나감)</span></div>`
+    : `<div style="font-size:12px;font-weight:800;color:#12684a;margin-bottom:4px"><i class="ti ti-building-factory-2"></i> 국내제작으로 하면? <span style="font-weight:500;color:var(--t3)">· 화면에만 보입니다 (도면 PNG·인쇄에는 안 나감)</span></div>`;
   const price = r.price != null ? `<div style="font-size:13px;margin-top:4px">국내제작 단가 <b style="color:var(--gd);font-size:14.5px">${fmtWon(r.price)}원</b> <span style="color:var(--t3);font-size:11px">(${r.tier === 's' ? '1200' : '1800'} 이하 ${HB_NAME[r.join]} ${fmtWon(r.base)}${r.add ? ' + 치마 원판 초과 ' + fmtWon(r.add) : ''} · VAT 별도)</span></div>` : '';
-  box.innerHTML = `<div style="border:1.5px dashed #7cc3a6;background:#f2fbf7;border-radius:10px;padding:9px 11px">
-    <div style="font-size:12px;font-weight:800;color:#12684a;margin-bottom:4px"><i class="ti ti-building-factory-2"></i> 국내제작으로 하면? <span style="font-weight:500;color:var(--t3)">· 화면에만 보입니다 (도면 PNG·인쇄에는 안 나감)</span></div>
-    ${notes.join('')}${domMsgHtml(r)}${price}${domSvgHtml(r)}
+  box.innerHTML = `<div style="border:1.5px ${natl ? 'solid' : 'dashed'} ${ok || !natl ? '#7cc3a6' : '#e8a99f'};background:${ok || !natl ? '#f2fbf7' : '#fff7f5'};border-radius:10px;padding:9px 11px">
+    ${head}${notes.join('')}${domMsgHtml(r)}${price}${domViewFor(box, r, { taps: k.taps })}
   </div>`;
 }
 /* SVG → PNG 내려받기 (위챗·카톡으로 바로 보낼 수 있게) */
@@ -21749,6 +22083,10 @@ async function basinDrawSave() {
   const d = basinDrawRead();
   const _rb = bdRoundBad(d);
   if (_rb) { toast('전면 라운드는 치마 ' + BD_ROUND_MAX_H + ' 이하 · 기장 ' + BD_ROUND_MAX_L + ' 이하만 제작됩니다 — ' + _rb); return; }
+  if (d.made === 'natl') {   // ★ 국내제작인데 원판으로 안 나오면 한 번 묻는다 (막지는 않는다)
+    let _nk = null; try { _nk = bdNatlCheck(d, basinDrawLayout(d)); } catch (e) { }
+    if (_nk && _nk.r.err.length && !confirm('국내제작이 안 되는 조건입니다:\n· ' + _nk.r.err.join('\n· ') + '\n\n그래도 저장할까요?')) return;
+  }
   const row = Object.assign({}, d, { at: Date.now(), by: (me && me.name) || '' });
   const list = basinDrawsOf(doc).slice();
   const i = list.findIndex(x => x.id === row.id);
