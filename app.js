@@ -23242,6 +23242,7 @@ function openShipForm(pre) {
         <select id="o-dest" onchange="onShipDest()">
           <option value="">선택…</option>
           <option value="업체 배차">🚚 업체 배차 (업체가 직접 수령·배차 — 출고지 입력 불필요)</option>
+          <option value="택배 발송">📦 택배 발송</option>   <!-- ★ 2026-12-08 사용자: "출고지에 택배 발송도 넣어줘" -->
           ${state.factories.slice().sort((a, b) => (a.value || '').localeCompare(b.value || '')).map(f => `<option value="${esc(f.value)}">${esc(f.value)} (공장)</option>`).join('')}
           <option value="__manual">직접 입력 (현장·기타)</option>
         </select>
