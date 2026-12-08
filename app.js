@@ -1920,7 +1920,7 @@ async function submitHoldReq() {
   const note = '현장 ' + site + ' · 담당 ' + manager;
   if (_busy) return; _busy = true;
   try {
-    const it = state.inventory.find(i => _normName(i.name) === _normName(mat));
+    const it = invFind(mat, true);
     const hebe = it ? +(jang * (+it.hebePerJang || 0)).toFixed(2) : 0;
     await Store.add('holdRequests', { vendor: me.name, items: [{ materialName: mat, jang: jang, hebe: hebe }], useDate: useDate, site: site, manager: manager, note: note, status: '대기', createdAt: Date.now(), by: me.name });
     notifyHoldReq(mat + ' ' + jang + '장 · ' + site);
@@ -2166,6 +2166,86 @@ function siteItems(s) {
   if (s && s.items && s.items.length) return s.items.map(x => ({ name: x.name || x.materialName || '', qty: x.qty != null ? x.qty : (x.jang || ''), lot: x.lot || '' }));
   return (s && s.materialName) ? [{ name: s.materialName, qty: s.qty || '', lot: s.lot || '' }] : [];
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-08 — 이름이 같아도 «규격이 다르면 다른 품목»
+   사용자: "세면대 반제품 1200이랑 1800은 별개제품인데 왜 1800짜리 하나 이동한다고 1200이 같이 창고 이동되는거지?"
+           "다 개별항목으로 따로따로 항목을 잡아놨는데 왜 임의로 같은 제품으로 묶는건지?"
+           "아니 규격이 다른데 왜 같은 제품으로 묶냐고"
+   앱은 롯트·패턴·창고·파손·홀딩 재고와 출고할 품목을 «이름»으로 찾았다.
+   「상판 (볼) 반제품 (팬텀 화이트)」 1210*610*15 와 1800*600*15 처럼 이름이 같은 품목은
+   계산이 한 덩어리로 합쳐지고, 출고하면 이름이 같은 것 중 «앞에 있는 품목»에서 빠질 수 있었다.
+   (기록 자체는 품목 번호 itemId 로 따로 저장돼 있었다 — 화면 계산과 품목 찾기만 틀렸다)
+   이제
+   · 이름이 겹치는 품목은 «품목 번호»로 따로 계산한다 (이름이 안 겹치면 예전과 똑같이 이름으로)
+   · 자재 고르는 칸에는 겹치는 품목을 「이름 [규격]」 으로 따로 보여 주고, 고른 그대로 그 품목을 쓴다
+   · 기록에 저장되는 자재명은 원래 이름 그대로 (규격은 spec 칸, 품목 번호는 itemId)
+   ══════════════════════════════════════════════════════════ */
+let _dupNmSet = null, _dupNmSrc = null, _dupNmAt = 0;
+function _dupNames() {
+  const inv = state.inventory || [];
+  if (_dupNmSet && _dupNmSrc === inv && Date.now() - _dupNmAt < 2000) return _dupNmSet;
+  const c = new Map();
+  inv.forEach(i => { const k = _normName(i.name); if (k) c.set(k, (c.get(k) || 0) + 1); });
+  const s = new Set(); c.forEach((n, k) => { if (n > 1) s.add(k); });
+  _dupNmSet = s; _dupNmSrc = inv; _dupNmAt = Date.now(); return s;
+}
+function invNameShared(name) { return _dupNames().has(_normName(name)); }
+/* 고르는 칸에 보일 이름 — 이름이 겹치면 「이름 [규격]」 */
+function invLabel(it) {
+  if (!it) return '';
+  return invNameShared(it.name) && String(it.spec || '').trim() ? `${it.name} [${String(it.spec).trim()}]` : (it.name || '');
+}
+function _specDims(s) { const m = String(s || '').match(/(\d{2,5})\s*[*xX×]\s*(\d{2,5})/); return m ? [Math.max(+m[1], +m[2]), Math.min(+m[1], +m[2])] : null; }
+/* 글자(이름 또는 「이름 [규격]」) → 품목
+   loose: 띄어쓰기 무시하고 찾기 / spec: 이름이 겹칠 때 고르는 데 쓸 규격 (같은 규격 → 그 크기가 들어가는 가장 작은 품목) */
+function invFind(x, loose, spec) {
+  if (!x) return null;
+  if (typeof x === 'object') return x;
+  const inv = state.inventory || [], s = String(x).trim(); if (!s) return null;
+  const lb = s.match(/^(.*\S)\s*\[([^\]]+)\]$/);
+  if (lb) {
+    const nk = _normName(lb[1]), sp = lb[2].replace(/\s+/g, '');
+    const hit = inv.find(i => _normName(i.name) === nk && String(i.spec || '').replace(/\s+/g, '') === sp);
+    if (hit) return hit;
+  }
+  const k = _normName(s);
+  const same = inv.filter(i => loose ? _normName(i.name) === k : i.name === s);
+  if (same.length > 1 && spec) {
+    const sp = String(spec).replace(/\s+/g, '');
+    const ex = same.find(i => String(i.spec || '').replace(/\s+/g, '') === sp); if (ex) return ex;
+    const need = _specDims(spec);
+    if (need) {
+      const fit = same.map(i => ({ i, d: _specDims(i.spec) })).filter(o => o.d && o.d[0] >= need[0] && o.d[1] >= need[1]).sort((a, b) => (a.d[0] * a.d[1]) - (b.d[0] * b.d[1]));
+      if (fit.length) return fit[0].i;
+    }
+  }
+  if (same.length) return same[0];
+  if (!loose && lb) return inv.find(i => _normName(i.name) === _normName(lb[1])) || null;
+  return null;
+}
+/* 기록 → 품목 (품목 번호가 있으면 번호로, 없으면 이름·규격으로) */
+function invOfTx(t) {
+  if (!t) return null;
+  if (t.itemId) { const it = (state.inventory || []).find(i => i.id === t.itemId); if (it) return it; }
+  return invFind(t.itemName, true, t.spec);
+}
+/* 재고 계산용 열쇠 — 이름이 안 겹치면 이름, 겹치면 품목 번호 */
+function stockKeyTx(t) {
+  const k = _normName(t && t.itemName); if (!k) return '';
+  if (!_dupNames().has(k)) return k;
+  const it = invOfTx(t);
+  return it ? 'id:' + it.id : k;
+}
+function stockKeyOf(x) {
+  if (!x) return '';
+  if (typeof x === 'object') { const k = _normName(x.name); return (_dupNames().has(k) && x.id) ? 'id:' + x.id : k; }
+  const s = String(x).trim();
+  const lb = s.match(/^(.*\S)\s*\[([^\]]+)\]$/);
+  const base = lb ? lb[1] : s, k = _normName(base);
+  if (!_dupNames().has(k)) return lb && !(state.inventory || []).some(i => _normName(i.name) === _normName(s)) ? k : _normName(s);
+  const it = invFind(s, true);
+  return it ? 'id:' + it.id : k;
+}
 /* 활성 홀딩(예약 중 '홀딩')으로 잡힌 장수 합계 — 자재명 기준(다자재 합산) */
 function stockIxBust() { _heldIx = null; _dmgIx = null; _patIx = null; depotBust(); }
 /* ★ 2026-09-07 속도 — 자재 하나의 «홀딩 잡힌 수량»을 물어볼 때마다 홀딩 301건을
@@ -2179,21 +2259,21 @@ function _heldIndex() {
     if ((h.status || '홀딩') !== '홀딩') return;
     holdItems(h).forEach(it => {
       if (it.planned) return;
-      const k = _normName(it.materialName); if (!k) return;
+      const k = stockKeyOf(it.materialName); if (!k) return;   // ★ 이름이 겹치는 품목은 품목별로
       m.set(k, (m.get(k) || 0) + (+it.jang || 0));
     });
   });
   _heldAt = Date.now(); _heldIx = m; return m;
 }
-function heldJangFor(name) { if (!name) return 0; return _heldIndex().get(_normName(name)) || 0; }
+function heldJangFor(name) { if (!name) return 0; return _heldIndex().get(stockKeyOf(name)) || 0; }   // 이름 · 「이름 [규격]」 · 품목 모두 받음
 /* 가용재고 = 실재고 − 활성홀딩 */
-function availJang(it) { return (+it.jang || 0) - heldJangFor(it.name) - Math.max(0, damagedStock(it.name)); }
+function availJang(it) { return (+it.jang || 0) - heldJangFor(it) - Math.max(0, damagedStock(it)); }
 /* 롯트별 재고: 입고(+) − 출고(−). 자재명 기준(띄어쓰기 무시). 롯트 미입력은 '(미지정)' */
 function lotStock(name) {
   if (!name) return [];
-  const key = _normName(name); const m = {}; let floatOut = 0;
+  const key = stockKeyOf(name); const m = {}; let floatOut = 0;   // ★ 이름이 겹치면 품목별 (name 자리에 품목·「이름 [규격]」도 받음)
   state.transactions.forEach(t => {
-    if (_normName(t.itemName) !== key) return;
+    if (stockKeyTx(t) !== key) return;
     const lotName = (t.lot || '').trim();
     if (t.type === 'out' && !lotName) { floatOut += (+t.jang || 0); return; }   // 롯트 미지정 출고 → 나중에 롯트별로 배분
     /* ★ 2026-11-10 사용자: "총량 재고 조정하면 왜 출고에 수량이 잡히는지"
@@ -2215,7 +2295,7 @@ function lotStock(name) {
     if (floatOut > 0 && order.length) { const last = order[order.length - 1]; last.remain -= floatOut; last.outQty += floatOut; floatOut = 0; }
   }
   // 실재고(jang) 수동 보정과 롯트 합계를 일치시킴 — 조정 트랜잭션 없이 실재고만 바꿔도 롯트별 잔여가 따라오게. 실롯트 기준으로 맞추고 (미지정) 임시버킷은 제거.
-  const invIt = (state.inventory || []).find(i => _normName(i.name) === key);
+  const invIt = invFind(name, true);
   if (invIt) {
     const target = +invIt.jang || 0;
     let real = arr.filter(x => x.lot !== '(미지정)');
@@ -2256,9 +2336,9 @@ function lotBreakdownText(name) {
 }
 /* 자재별 패턴 목록: 입고 기록의 patterns 에서 수집 */
 function patternList(name) {
-  if (!name) return []; const key = _normName(name); const m = {};
+  if (!name) return []; const key = stockKeyOf(name); const m = {};
   state.transactions.forEach(t => {
-    if (t.type !== 'in' || _normName(t.itemName) !== key) return;
+    if (t.type !== 'in' || stockKeyTx(t) !== key) return;
     (t.patterns || []).forEach(p => { const nm = (p.pattern || '').trim(); if (!nm || nm === '-') return; m[nm] = (m[nm] || 0) + (+p.jang || 0); });
   });
   return Object.keys(m).map(k => ({ pattern: k, qty: m[k] })).sort((a, b) => b.qty - a.qty);
@@ -2270,24 +2350,24 @@ function patternList(name) {
    이제 «품목 → 패턴별 잔량» 표를 한 번만 만들어 두고 꺼내 쓴다. 계산 규칙은 예전과 똑같다.
    ★ 입출고 목록이 바뀌면(서버에서 새 목록이 오면 배열 자체가 바뀐다) 알아서 다시 만든다.
      앱 안에서 입출고 목록을 직접 고치는 곳은 없다 (확인함) — 그래서 낡은 값이 남지 않는다. */
-let _patIx = null, _patIxSrc = null;
+let _patIx = null, _patIxSrc = null, _patIxInv = null;
 function _patternIndex() {
   const tx = state.transactions || [];
-  if (_patIx && _patIxSrc === tx) return _patIx;
+  if (_patIx && _patIxSrc === tx && _patIxInv === state.inventory) return _patIx;
   const ix = new Map();
   tx.forEach(t => {
-    const key = _normName(t.itemName);
+    const key = stockKeyTx(t);
     let m = ix.get(key); if (!m) { m = {}; ix.set(key, m); }
     if (t.type === 'in') { (t.patterns || []).forEach(p => { const nm = (p.pattern || '').trim(); if (!nm || nm === '-') return; m[nm] = (m[nm] || 0) + (+p.jang || 0); }); }
     else if (t.type === 'out') { const nm = (t.pattern || '').trim(); if (!nm || nm === '-') return; m[nm] = (m[nm] || 0) - (+t.jang || 0); }
     else if (t.type === 'adjust') { const nm = (t.pattern || '').trim(); if (!nm || nm === '-') return; m[nm] = (m[nm] || 0) + (+t.jang || 0); }   // 재고 조정(±)
   });
-  _patIx = ix; _patIxSrc = tx;
+  _patIx = ix; _patIxSrc = tx; _patIxInv = state.inventory;
   return ix;
 }
 function patternStock(name) {
   if (!name) return [];
-  const m = _patternIndex().get(_normName(name)) || {};
+  const m = _patternIndex().get(stockKeyOf(name)) || {};
   return Object.keys(m).map(k => ({ pattern: k, remain: m[k] })).filter(x => x.remain !== 0).sort((a, b) => b.remain - a.remain);
 }
 /* 재고 표 셀용: 패턴별 잔여 요약 */
@@ -2342,7 +2422,7 @@ function _depotIndex() {
   if (_depIx && Date.now() - _depAt < 2000) return _depIx;
   const m = new Map();
   (state.transactions || []).forEach(t => {
-    const k = _normName(t.itemName); if (!k) return;
+    const k = stockKeyTx(t); if (!k) return;
     let g = m.get(k); if (!g) { g = new Map(); m.set(k, g); }
     const dep = normDepot(t.depot);   // 빈칸·다우세라믹 → 본사로 통합
     let x = g.get(dep); if (!x) { x = { depot: dep, inQty: 0, outQty: 0, adjQty: 0 }; g.set(dep, x); }
@@ -2353,8 +2433,8 @@ function _depotIndex() {
   _depIx = m; _depAt = Date.now(); return m;
 }
 function depotStock(name) {
-  const key = _normName(name);
-  const it = state.inventory.find(i => _normName(i.name) === key);
+  const key = stockKeyOf(name);
+  const it = invFind(name, true);
   const g = _depotIndex().get(key);
   const arr = g ? [...g.values()].map(x => ({ depot: x.depot, inQty: x.inQty, outQty: x.outQty, remain: x.inQty - x.outQty + x.adjQty })) : [];
   // 창고별 합계를 실재고(jang)에 맞춤 — 차이는 기본창고(본사)에 반영. 롯트별 재고와 같은 방식.
@@ -2509,7 +2589,7 @@ function _dmgIndex() {
   if (_dmgIx && Date.now() - _dmgAt < 2000) return _dmgIx;
   const m = new Map();
   (state.transactions || []).forEach(t => {
-    const k = _normName(t.itemName); if (!k) return;
+    const k = stockKeyTx(t); if (!k) return;
     let d = 0;
     if (t.type === 'damage') d = (+t.jang || 0);                       // 파손 처리(+)/복구(−)
     else {
@@ -2524,7 +2604,7 @@ function _dmgIndex() {
   });
   _dmgAt = Date.now(); _dmgIx = m; return m;
 }
-function damagedStock(name) { if (!name) return 0; return _dmgIndex().get(_normName(name)) || 0; }
+function damagedStock(name) { if (!name) return 0; return _dmgIndex().get(stockKeyOf(name)) || 0; }
 function patternSelectHtml(name, current) {
   // 품목에 정의된 패턴 + 입고 이력 패턴을 모두 표시 (입고에 패턴이 없어도 지정 가능)
   const qtyMap = {}; patternStock(name).forEach(p => { qtyMap[p.pattern] = p.remain; });
@@ -2550,7 +2630,7 @@ function restockDateForItem(name) { const r = restocksForItem(name)[0]; return r
 function plannedJangFor(name) { return restocksForItem(name).reduce((a, r) => a + (+r.jang || 0), 0); }
 /* 예정입고 변경 후: inventory.restockDate 를 최신 예정일로 동기화(고객 화면 노출용) */
 async function syncItemRestock(name) {
-  const it = state.inventory.find(i => _normName(i.name) === _normName(name));
+  const it = invFind(name, true);
   if (!it) return;
   const d = restockDateForItem(name);
   if ((it.restockDate || '') !== d) { try { await Store.update('inventory', it.id, { restockDate: d }); } catch (e) { } }
@@ -2577,7 +2657,7 @@ async function activatePlannedHolds(name, physJang) {
   const extra = {};
   function physOf(mat) {
     if (name && _normName(mat) === _normName(name) && physJang != null) return physJang;
-    const it = state.inventory.find(i => _normName(i.name) === _normName(mat)); return it ? +it.jang || 0 : 0;
+    const it = invFind(mat, true); return it ? +it.jang || 0 : 0;
   }
   function availOf(mat) { return physOf(mat) - heldJangFor(mat) - (extra[_normName(mat)] || 0) - Math.max(0, damagedStock(mat)); }
   let count = 0;
@@ -2659,7 +2739,7 @@ async function preemptForUrgent() {
   if (!changed.size) return 0;
   for (const w of changed) {
     const items = w.items.filter(x => x.jang > 0).map(x => {
-      const inv = state.inventory.find(i => _normName(i.name) === _normName(x.materialName));
+      const inv = invFind(x.materialName, true);
       return { materialName: x.materialName, jang: x.jang, hebe: inv ? +((x.jang) * (+inv.hebePerJang || 0)).toFixed(2) : 0, lot: x.lot || '', pattern: x.pattern || '', planned: !!x.planned };
     });
     if (!items.length) continue;
@@ -2704,7 +2784,7 @@ async function pullStockForHold(id) {
   if (!total) { toast('당겨올 다른 홀딩 재고가 없습니다 (전부 부족·예정 상태)'); return; }
   if (!confirm(`다른 홀딩에서 ${total}장을 이 홀딩으로 당겨올까요?\n· 먼 일정 홀딩이 그만큼 '예정'으로 내려갑니다\n· 실물 재고 총량은 그대로입니다`)) return;
   const writeHold = (h, items) => {
-    const clean = items.filter(x => x.jang > 0).map(x => { const inv = state.inventory.find(i => _normName(i.name) === _normName(x.materialName)); return { materialName: x.materialName, jang: x.jang, hebe: inv ? +((x.jang) * (+inv.hebePerJang || 0)).toFixed(2) : 0, lot: x.lot || '', pattern: x.pattern || '', planned: !!x.planned }; });
+    const clean = items.filter(x => x.jang > 0).map(x => { const inv = invFind(x.materialName, true); return { materialName: x.materialName, jang: x.jang, hebe: inv ? +((x.jang) * (+inv.hebePerJang || 0)).toFixed(2) : 0, lot: x.lot || '', pattern: x.pattern || '', planned: !!x.planned }; });
     if (!clean.length) return null;
     const status = clean.every(x => x.planned) ? '예정' : '홀딩'; const first = clean[0];
     return { items: clean, status, materialName: first.materialName, jang: first.jang, hebe: first.hebe, lot: first.lot || '' };
@@ -2754,7 +2834,7 @@ function mrowLotRefresh() {
     if (depSel) { const cur = depSel.value; const h = depotSelectHtml(mat, cur); depSel.innerHTML = h; depSel.style.display = h ? '' : 'none'; }
     const info = row.querySelector('.m-info');
     if (info) {
-      const it = state.inventory.find(x => x.name === mat); const q = parseFloat(row.querySelector('.m-qty').value) || 0;
+      const it = invFind(mat); const q = parseFloat(row.querySelector('.m-qty').value) || 0;
       info.innerHTML = it ? ('가용 <b style="color:' + (availJang(it) <= 0 ? 'var(--red-t)' : 'var(--gd)') + '">' + availJang(it) + itemUnit(itemCat(it)) + '</b> / 실재고 ' + (+it.jang || 0) + itemUnit(itemCat(it)) + (q > 0 ? ' · 헤베 ' + (q * (+it.hebePerJang || 0)).toFixed(2) + '㎡' : '')) : (mat ? '<span style="color:var(--amber-t)">재고에 없는 자재 (입고 시 자동 전환)</span>' : '');
     }
   });
@@ -3047,14 +3127,14 @@ function itemDatalist(id) {
 /* 자재명 추천: 재고 + 홀딩 자재명 합쳐서 (없는 자재도 자유 입력 가능) */
 function matDatalistCombined(id) {
   const names = new Set();
-  state.inventory.forEach(i => i.name && names.add(i.name));
+  state.inventory.forEach(i => i.name && names.add(invLabel(i)));
   state.holdings.forEach(h => h.materialName && names.add(h.materialName));
   return `<datalist id="${id}">${[...names].map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
 }
 /* ===== 검색형 자동완성 (부분검색) ===== */
 function matNames() {
   const s = new Set();
-  state.inventory.forEach(i => i.name && s.add(i.name));
+  state.inventory.forEach(i => i.name && s.add(invLabel(i)));   // ★ 이름이 겹치면 「이름 [규격]」
   state.holdings.forEach(h => h.materialName && s.add(h.materialName));
   state.sites.forEach(x => x.materialName && s.add(x.materialName));
   return [...s].sort((a, b) => a.localeCompare(b));
@@ -3077,11 +3157,11 @@ async function ensureClient(name, ctype) {
 }
 /* 입고 자재 검색 후보: 재고에 등록된 품목명만 */
 function invNames() {
-  return [...new Set(state.inventory.map(i => i.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(state.inventory.filter(i => i.name).map(i => invLabel(i)))].sort((a, b) => a.localeCompare(b));
 }
 /* 자재별 '고정 패턴' 정의 — 품목에 저장된 patterns 우선, 없으면 기존 입고 이력에서 자동 도출 */
 function matPatternDefs(name) {
-  const it = state.inventory.find(i => _normName(i.name) === _normName(name));
+  const it = invFind(name, true);
   if (it && Array.isArray(it.patterns) && it.patterns.length) return it.patterns.slice();
   return patternList(name).map(p => p.pattern);
 }
@@ -4136,7 +4216,7 @@ function stockBaseList() {
   else if (f === 'short') list = list.filter(i => ['부족', '임박'].includes(stockState(i).k));
   else if (f === 'low') list = list.filter(i => ['부족', '없음'].includes(stockState(i).k));
   else if (f === 'ok') list = list.filter(i => stockState(i).k === '정상');
-  else if (f === 'dmg') list = list.filter(i => damagedStock(i.name) > 0);
+  else if (f === 'dmg') list = list.filter(i => damagedStock(i) > 0);
   const cat = filters.stockCat || 'all';
   if (cat !== 'all') list = list.filter(i => itemCat(i) === cat);
   const th = stockThickCur();
@@ -4152,7 +4232,7 @@ function stockBaseList() {
     nm: i => i.name || '',
     sp: i => i.spec || '',
     jg: i => +i.jang || 0,
-    av: i => (+i.jang || 0) - heldJangFor(i.name),
+    av: i => (+i.jang || 0) - heldJangFor(i),
     hb: i => itemHebe(i),
     st: i => { let k = ''; try { k = stockState(i).k; } catch (e) { } return Math.max(0, ORD.indexOf(k)); }
   });
@@ -4167,7 +4247,7 @@ function depotSummaryHtml() {
   const tot = {}; cols.forEach(d => { tot[d] = { jang: 0, hebe: 0, items: 0 }; });
   (state.inventory || []).forEach(i => {
     const per = +i.hebePerJang || 0;
-    depotStock(i.name).forEach(d => {
+    depotStock(i).forEach(d => {
       if (!tot[d.depot] || d.remain === 0) return;
       tot[d.depot].jang += d.remain; tot[d.depot].hebe += d.remain * per; tot[d.depot].items++;
     });
@@ -4194,7 +4274,7 @@ function stockHeadHtml() {
 function stockColCount() { const c = stockDepotCols(); return 7 + (c ? c.length : 1); }
 function stockDepotCells(name) {
   const cols = stockDepotCols();
-  if (!cols) { const it = state.inventory.find(i => _normName(i.name) === _normName(name)); return `<td>${esc(depotLabel(it && it.depot))}</td>`; }
+  if (!cols) { const it = invFind(name, true); return `<td>${esc(depotLabel(it && it.depot))}</td>`; }
   const ds = depotStock(name); const m = {}; ds.forEach(d => { m[d.depot] = d.remain; });
   return cols.map(d => {
     const v = m[d];
@@ -4206,20 +4286,20 @@ function stockRowsHtml(list) {
   if (!list.length) return `<tr><td colspan="${stockColCount()}"><div class="empty"><i class="ti ti-package-off"></i>해당하는 자재가 없습니다</div></td></tr>`;
   return list.map(i => {
     const s = stockState(i);
-    const held = heldJangFor(i.name), avail = (+i.jang || 0) - held;
-    const dmg = damagedStock(i.name);
+    const held = heldJangFor(i), avail = (+i.jang || 0) - held;
+    const dmg = damagedStock(i);
     const plan = plannedJangFor(i.name), planD = restockDateForItem(i.name);
     const cat = itemCat(i), u = itemUnit(cat), ceramic = catIsCeramicLike(cat);
     const planTxt = plan > 0 ? `<div style="font-size:10px;color:#2f6fed;font-weight:700">입고 예정 ${plan}${u}${planD ? ` <span style="font-weight:500;color:#5a86e0">(${(() => { const p = String(planD).split('-'); return p.length === 3 ? +p[1] + '/' + +p[2] : planD; })()})</span>` : ''}</div>` : '';
     return `<tr onclick="openItemForm('${i.id}')">
       <td><b>${esc(i.name)}</b>${catBadge(cat)}${opsTagsHtml(i)}${dmg > 0 ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손 ${dmg}</span>` : ''}<div style="font-size:11px;color:var(--t3)">${esc(i.vendor || '')}${i.stone ? ` · 석종 ${esc(i.stone)}` : ''}</div></td>
       <td>${esc(i.spec || '-')}</td>
-      <td style="font-size:11px">${ceramic ? patternStockCell(i.name) : '-'}</td>
+      <td style="font-size:11px">${ceramic ? patternStockCell(i) : '-'}</td>
       <td><b${(+i.jang || 0) < 0 ? ' style="color:var(--red-t)"' : ''}>${(+i.jang || 0)}</b>${u}${(+i.jang || 0) < 0 ? `<div style="font-size:10px;color:var(--red-t);font-weight:700">과다출고 ${-(+i.jang || 0)}${u}</div>` : ''}${i.safeJang ? `<div style="font-size:10px;color:var(--t3)">안전 ${i.safeJang}</div>` : ''}${planTxt}</td>
       <td><b style="color:${avail <= 0 ? 'var(--red-t)' : 'var(--gd)'}">${avail}</b>${u}${held > 0 ? `<div style="font-size:10px;color:var(--t3)">홀딩 ${held}</div>` : ''}</td>
       <td>${ceramic ? itemHebe(i).toFixed(1) + '㎡' : '-'}</td>
       <td><span class="pill ${s.cls}">${s.k}</span></td>
-      ${stockDepotCells(i.name)}
+      ${stockDepotCells(i)}
     </tr>`;
   }).join('');
 }
@@ -4324,7 +4404,7 @@ async function downloadInXls() {
   /* 패턴이 여러 개면 줄을 나눈다 (예전과 같다) */
   const rows = [];
   list.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (a.createdAt || 0) - (b.createdAt || 0)).forEach(t => {
-    const it = state.inventory.find(i => _normName(i.name) === _normName(t.itemName));
+    const it = invOfTx(t);
     const per = it ? (+it.hebePerJang || 0) : 0;
     const pats = (t.patterns && t.patterns.length) ? t.patterns : [{ pattern: '', jang: +t.jang || 0 }];
     pats.forEach(p => {
@@ -4438,22 +4518,22 @@ function stockExportExcel() {
     if (jang === 0) return;   // 재고 0 제외
     const per = +it.hebePerJang || 0;
     // 롯트별·패턴별 잔여(참고). 출고에 미기입분은 '(미지정)'으로 집계됨
-    const lotText = lotStock(it.name).filter(l => l.remain !== 0)
+    const lotText = lotStock(it).filter(l => l.remain !== 0)
       .map(l => `${l.lot} ${l.remain}장`).join(' · ');
-    const patText = patternStock(it.name).map(p => `${p.pattern} ${p.remain}장`).join(' · ');
+    const patText = patternStock(it).map(p => `${p.pattern} ${p.remain}장`).join(' · ');
     const row = {
       '자재명': it.name || '',
       '규격': it.spec || '',
       '실재고(장)': jang,
       '가용(장)': availJang(it),
-      '파손(장)': (function () { const d = damagedStock(it.name); return d > 0 ? d : ''; })(),
+      '파손(장)': (function () { const d = damagedStock(it); return d > 0 ? d : ''; })(),
       '헤베(㎡)': +(jang * per).toFixed(2),
       '패턴별(참고)': patText,
       '롯트별(참고)': lotText
     };
     // 창고가 두 곳 이상이면 창고마다 열을 만든다
     const _dc = stockDepotCols();
-    if (_dc) { const m = {}; depotStock(it.name).forEach(d => { m[d.depot] = d.remain; }); _dc.forEach(d => { row['[창고] ' + depotLabel(d)] = m[d] || 0; }); }
+    if (_dc) { const m = {}; depotStock(it).forEach(d => { m[d.depot] = d.remain; }); _dc.forEach(d => { row['[창고] ' + depotLabel(d)] = m[d] || 0; }); }
     else row['창고'] = depotLabel(it.depot);
     row['공급처'] = it.vendor || '';
     rows.push(row);
@@ -4479,7 +4559,8 @@ function txnRowsWithMore(arr, moreId, rowFn, emptyMsg) {
 function openItemForm(id) {
   const it = id ? state.inventory.find(x => x.id === id) : null;
   const v = it || {};
-  const txns = it ? state.transactions.filter(t => (t.itemId && t.itemId === id) || t.itemName === it.name) : [];
+  const _ik = it ? stockKeyOf(it) : '';   // ★ 이름이 겹치는 품목은 자기 기록만
+  const txns = it ? state.transactions.filter(t => (t.itemId && t.itemId === id) || (!t.itemId && stockKeyTx(t) === _ik) || (!invNameShared(it.name) && t.itemName === it.name)) : [];
   const outs = txns.filter(t => t.type === 'out').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const ins = txns.filter(t => t.type === 'in').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const totalOut = outs.reduce((a, b) => a + (+b.jang || 0), 0);
@@ -4516,9 +4597,9 @@ function openItemForm(id) {
     </div>
     ${it ? `
     <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center"><span><i class="ti ti-list-details"></i>롯트별 재고</span>${canAdjust() ? `<button class="btn btn-ghost btn-sm" type="button" onclick="openAdjustForm('${it.id}')"><i class="ti ti-adjustments"></i>재고 조정</button>` : ''}</div>
-    ${(() => { const ls = lotStock(it.name); return ls.length ? `<div class="tbl-wrap" style="margin-bottom:6px"><table class="tbl"><thead><tr><th>롯트</th><th>입고</th><th>출고</th><th>잔여</th></tr></thead><tbody>${ls.map(l => `<tr><td><b>${esc(l.lot)}</b></td><td>${l.inQty}장</td><td>${l.outQty}장</td><td><b style="color:${l.remain <= 0 ? 'var(--t3)' : 'var(--gd)'}">${l.remain}장</b></td></tr>`).join('')}</tbody></table></div>` : `<div style="font-size:12.5px;color:var(--t3);padding:2px 0 8px">롯트 정보가 없습니다 (입고 시 롯트를 입력하면 표시됩니다)</div>`; })()}
-    ${(() => { const ds = depotStock(it.name); return ds.length > 1 ? `<div class="sec-label"><i class="ti ti-building-warehouse"></i>창고별 재고</div><div class="tbl-wrap" style="margin-bottom:6px"><table class="tbl"><thead><tr><th>창고</th><th>입고</th><th>출고</th><th>잔여</th></tr></thead><tbody>${ds.map(d => `<tr><td><b>${esc(depotLabel(d.depot))}</b></td><td>${d.inQty}장</td><td>${d.outQty}장</td><td><b style="color:${d.remain <= 0 ? 'var(--t3)' : 'var(--gd)'}">${d.remain}장</b></td></tr>`).join('')}</tbody></table></div>` : ''; })()}
-    <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center"><span><i class="ti ti-alert-square-rounded" style="color:#d64545"></i> 파손 재고 <b style="color:#b42318">${damagedStock(it.name)}장</b></span><button class="btn btn-ghost btn-sm" type="button" onclick="openDamageForm('${it.id}')"><i class="ti ti-arrow-right-bar"></i>파손 처리</button></div>
+    ${(() => { const ls = lotStock(it); return ls.length ? `<div class="tbl-wrap" style="margin-bottom:6px"><table class="tbl"><thead><tr><th>롯트</th><th>입고</th><th>출고</th><th>잔여</th></tr></thead><tbody>${ls.map(l => `<tr><td><b>${esc(l.lot)}</b></td><td>${l.inQty}장</td><td>${l.outQty}장</td><td><b style="color:${l.remain <= 0 ? 'var(--t3)' : 'var(--gd)'}">${l.remain}장</b></td></tr>`).join('')}</tbody></table></div>` : `<div style="font-size:12.5px;color:var(--t3);padding:2px 0 8px">롯트 정보가 없습니다 (입고 시 롯트를 입력하면 표시됩니다)</div>`; })()}
+    ${(() => { const ds = depotStock(it); return ds.length > 1 ? `<div class="sec-label"><i class="ti ti-building-warehouse"></i>창고별 재고</div><div class="tbl-wrap" style="margin-bottom:6px"><table class="tbl"><thead><tr><th>창고</th><th>입고</th><th>출고</th><th>잔여</th></tr></thead><tbody>${ds.map(d => `<tr><td><b>${esc(depotLabel(d.depot))}</b></td><td>${d.inQty}장</td><td>${d.outQty}장</td><td><b style="color:${d.remain <= 0 ? 'var(--t3)' : 'var(--gd)'}">${d.remain}장</b></td></tr>`).join('')}</tbody></table></div>` : ''; })()}
+    <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center"><span><i class="ti ti-alert-square-rounded" style="color:#d64545"></i> 파손 재고 <b style="color:#b42318">${damagedStock(it)}장</b></span><button class="btn btn-ghost btn-sm" type="button" onclick="openDamageForm('${it.id}')"><i class="ti ti-arrow-right-bar"></i>파손 처리</button></div>
     ${canAdjust() ? `<div class="sec-label"><i class="ti ti-history"></i>재고 조정 내역 <span style="font-weight:500;color:var(--t3)">(관리자·차장)</span></div>
     ${(() => { const adjs = txns.filter(t => t.type === 'adjust').sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)); return adjs.length ? adjs.map(t => { const d = +t.jang || 0; return `<div class="alert-i b" style="margin-bottom:6px"><div class="ai" style="color:${d >= 0 ? 'var(--gd)' : 'var(--red-t)'}"><i class="ti ti-adjustments"></i></div><div class="at"><b style="color:${d >= 0 ? 'var(--gd)' : 'var(--red-t)'}">${d > 0 ? '+' : ''}${d}장</b><span>${esc(t.date || '')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ''}${t.pattern ? ' · 패턴 ' + esc(t.pattern) : ''} · ${esc(t.note || '')} · ${esc(t.by || '')}</span></div><button class="btn btn-ghost btn-sm" type="button" onclick="event.stopPropagation();delAdjust('${t.id}')" title="되돌리기"><i class="ti ti-arrow-back-up"></i></button></div>`; }).join('') : `<div style="font-size:12.5px;color:var(--t3);padding:2px 0 8px">조정 내역이 없습니다</div>`; })()}` : ''}
     <div class="sec-label"><i class="ti ti-logout"></i>출고 내역 <span style="font-weight:500;color:var(--t3)">· 누적 ${totalOut}${it ? itemUnit(itemCat(it)) : '장'}</span></div>
@@ -4554,15 +4635,15 @@ function onItemCatChange() {
 /* 현재고 → 파손 처리(정상↔파손). 실재고는 그대로, '파손' 수량만 변동 */
 function openDamageForm(id) {
   const it = state.inventory.find(x => x.id === id); if (!it) return;
-  const cur = damagedStock(it.name);
+  const cur = damagedStock(it);
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-alert-square-rounded" style="color:#d64545"></i>파손 처리</h3><button class="x" onclick="closeModal()">×</button></div>
     <div style="font-size:13px;color:var(--t2);margin-bottom:12px"><b style="color:var(--t1)">${esc(it.name)}</b> · 실재고 ${+it.jang || 0}${itemUnit(itemCat(it))} · 현재 파손 <b style="color:#b42318">${cur}${itemUnit(itemCat(it))}</b></div>
     <div class="frm">
       <div class="fld"><label>구분</label><select id="dm-dir"><option value="1">파손 처리 (정상 → 파손)</option><option value="-1">파손 복구 (파손 → 정상)</option></select></div>
       <div class="fld"><label>장수</label><input id="dm-jang" inputmode="numeric" value="1"></div>
-      <div class="fld full"><label>롯트 <span style="color:var(--t3);font-weight:500">(선택)</span></label><select id="dm-lot">${lotSelectHtml(it.name, '')}</select></div>
-      <div class="fld full"><label>패턴 <span style="color:var(--t3);font-weight:500">(선택)</span></label><select id="dm-pat">${patternSelectHtml(it.name, '')}</select></div>
+      <div class="fld full"><label>롯트 <span style="color:var(--t3);font-weight:500">(선택)</span></label><select id="dm-lot">${lotSelectHtml(it, '')}</select></div>
+      <div class="fld full"><label>패턴 <span style="color:var(--t3);font-weight:500">(선택)</span></label><select id="dm-pat">${patternSelectHtml(it, '')}</select></div>
       <div class="fld full"><label>사유</label><input id="dm-note" lang="ko" value="모서리 파손" placeholder="파손 사유"></div>
       <div class="fld full" style="font-size:11.5px;color:var(--t3);background:var(--soft);border-radius:9px;padding:9px 11px;line-height:1.5"><i class="ti ti-info-circle"></i> 파손 처리해도 실재고(장수)는 그대로이고 '파손' 수량으로만 표시됩니다. 폐기·반품으로 실재고에서 빼려면 출고로 처리하세요.</div>
     </div>
@@ -4573,7 +4654,7 @@ async function submitDamage(id) {
   const dir = parseInt(el('dm-dir').value, 10) || 1;
   const n = Math.abs(parseFloat(el('dm-jang').value) || 0);
   if (n <= 0) { toast('장수를 입력하세요'); return; }
-  if (dir < 0 && n > damagedStock(it.name)) { toast('복구 수량이 현재 파손 수량보다 많습니다'); return; }
+  if (dir < 0 && n > damagedStock(it)) { toast('복구 수량이 현재 파손 수량보다 많습니다'); return; }
   await Store.add('transactions', {
     type: 'damage', itemId: it.id, itemName: it.name, spec: it.spec || '',
     jang: dir * n, lot: (el('dm-lot').value || '').trim(), pattern: (el('dm-pat').value || '').trim(),
@@ -4627,7 +4708,7 @@ async function submitInEdit(id) {
     if (q > 0) { patterns.push({ pattern: nm || '-', jang: q }); newJang += q; }
   });
   if (newJang <= 0) { toast('장수를 입력하세요'); return; }
-  const it = state.inventory.find(i => i.id === t.itemId || i.name === t.itemName);
+  const it = invOfTx(t);
   const per = it ? (+it.hebePerJang || 0) : 0;
   const oldJang = +t.jang || 0;
   await Store.update('transactions', id, {
@@ -4645,7 +4726,7 @@ async function delInTxn(id) {
   if (!isAdmin()) { toast('관리자만 삭제할 수 있습니다'); return; }
   const t = state.transactions.find(x => x.id === id && x.type === 'in'); if (!t) return;
   if (!guardDelete(`이 입고를 삭제할까요?\n${t.itemName} +${+t.jang || 0}${txUnit(t)} · ${t.date || ''}\n실재고에서 차감됩니다.`)) return;
-  const it = state.inventory.find(i => i.id === t.itemId || i.name === t.itemName);
+  const it = invOfTx(t);
   if (it) await Store.update('inventory', it.id, { jang: (+it.jang || 0) - (+t.jang || 0) });
   await Store.remove('transactions', id);
   closeModal(); toast('입고 삭제됨 (재고 차감)');
@@ -4654,9 +4735,9 @@ async function delInTxn(id) {
 function openAdjustForm(id) {
   if (!canAdjust()) { toast('재고 조정은 관리자·차장만 가능합니다'); return; }
   const it = state.inventory.find(x => x.id === id); if (!it) return;
-  const lots = lotStock(it.name).map(l => l.lot).filter(l => l && l !== '(미지정)');
-  const pats = patternStock(it.name).map(p => p.pattern).filter(Boolean);
-  const depots = depotStock(it.name).map(d => d.depot);
+  const lots = lotStock(it).map(l => l.lot).filter(l => l && l !== '(미지정)');
+  const pats = patternStock(it).map(p => p.pattern).filter(Boolean);
+  const depots = depotStock(it).map(d => d.depot);
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-adjustments"></i>재고 조정 (실사 보정)</h3><button class="x" onclick="closeModal()">×</button></div>
     <div style="font-size:13px;color:var(--t2);margin-bottom:12px"><b style="color:var(--t1)">${esc(it.name)}</b> · 실재고 ${+it.jang || 0}${itemUnit(itemCat(it))}</div>
@@ -4716,7 +4797,7 @@ async function submitAdjust(id) {
 async function delAdjust(id) {
   if (!canAdjust()) { toast('관리자·차장만 가능합니다'); return; }
   const t = state.transactions.find(x => x.id === id && x.type === 'adjust'); if (!t) return;
-  const it = state.inventory.find(i => i.id === t.itemId || i.name === t.itemName);
+  const it = invOfTx(t);
   if (t.moveId) {
     if (!confirm('이 창고 이동을 되돌릴까요? (총재고는 그대로)')) return;
     for (const g of state.transactions.filter(x => x.moveId === t.moveId)) { try { await Store.remove('transactions', g.id); } catch (e) { } }
@@ -4790,8 +4871,10 @@ async function itemRenameCarry(oldName, newName, selfId) {
   const ok = _normName(oldName), nk = _normName(newName);
   if (!ok || !nk || ok === nk) return;
   if ((state.inventory || []).some(x => x.id !== selfId && _normName(x.name) === nk)) return;
-  const tx = (state.transactions || []).filter(t => _normName(t.itemName || '') === ok);
-  const hs = (state.holdings || []).filter(h => ['홀딩', '예정'].includes(h.status || '홀딩') && holdItems(h).some(x => _normName(x.materialName || '') === ok));
+  /* ★ 2026-12-08 옛 이름을 다른 품목도 쓰고 있으면(규격만 다른 같은 이름) 이 품목 번호로 남은 기록만 바꾼다 */
+  const _shared = (state.inventory || []).some(x => x.id !== selfId && _normName(x.name) === ok);
+  const tx = (state.transactions || []).filter(t => _normName(t.itemName || '') === ok && (!_shared || t.itemId === selfId));
+  const hs = _shared ? [] : (state.holdings || []).filter(h => ['홀딩', '예정'].includes(h.status || '홀딩') && holdItems(h).some(x => _normName(x.materialName || '') === ok));
   if (!tx.length && !hs.length) return;
   if (!confirm('품목 이름이 바뀌었습니다.\n「' + oldName + '」 → 「' + newName + '」\n\n옛 이름으로 남은 입출고·조정 기록 ' + tx.length + '건' + (hs.length ? ', 진행 중 홀딩 ' + hs.length + '건' : '') + '의 자재명도 같이 바꿀까요?\n(바꾸지 않으면 롯트별 재고·홀딩에서 지난 기록이 빠져 보입니다)')) return;
   bulkBegin();
@@ -4851,9 +4934,9 @@ function openStockForm() {
   onInItemChange();
 }
 let _inLastMat = '';   // 입고 폼에서 마지막으로 선택된 자재 (패턴 재채움 판단용)
-function inSelItem() {   // 입고 폼에서 검색창에 입력된 자재명 → 재고 품목
+function inSelItem() {   // 입고 폼에서 검색창에 입력된 자재명 → 재고 품목 (이름이 겹치면 「이름 [규격]」으로 고른 그 품목)
   const nm = (el('in-item') && el('in-item').value || '').trim();
-  return state.inventory.find(i => _normName(i.name) === _normName(nm));
+  return invFind(nm, true);
 }
 function onInItemChange() {
   const it = inSelItem();
@@ -4994,15 +5077,15 @@ async function submitRestock(id) {
   if (!rows.length) { toast('자재명을 입력하세요'); return; }
   if (id) {   // 수정: 단일 건
     const row = rows[0];
-    const it = state.inventory.find(i => _normName(i.name) === _normName(row.name));
-    await Store.update('restocks', id, { itemName: row.name, spec: it ? it.spec : '', jang: row.qty || 0, expectedDate: date, note: note, done: false });
+    const it = invFind(row.name, true);
+    await Store.update('restocks', id, { itemName: it ? it.name : row.name, spec: it ? it.spec : '', jang: row.qty || 0, expectedDate: date, note: note, done: false });
     await syncItemRestock(row.name);
     toast('예정 입고 수정됨'); closeModal(); return;
   }
   const names = new Set();
   for (const row of rows) {
-    const it = state.inventory.find(i => _normName(i.name) === _normName(row.name));
-    await Store.add('restocks', { itemName: row.name, spec: it ? it.spec : '', jang: row.qty || 0, expectedDate: date, note: note, done: false, createdAt: Date.now(), by: me.name });
+    const it = invFind(row.name, true);
+    await Store.add('restocks', { itemName: it ? it.name : row.name, spec: it ? it.spec : '', jang: row.qty || 0, expectedDate: date, note: note, done: false, createdAt: Date.now(), by: me.name });
     names.add(row.name);
   }
   for (const n of names) await syncItemRestock(n);
@@ -5073,7 +5156,7 @@ function bulkInTemplateStock() {
   // 각 품목의 과거 패턴(좌상/우상 등)을 미리 채워 고정 — 패턴이 여러 개면 행을 나눠 넣음
   const rows = [];
   items.forEach(i => {
-    const pats = patternList(i.name);
+    const pats = patternList(i);
     if (pats.length) pats.forEach(p => rows.push([i.name || '', i.spec || '', p.pattern, '', '', todayStr(), i.vendor || '다우세라믹앤석재', '']));
     else rows.push([i.name || '', i.spec || '', '', '', '', todayStr(), i.vendor || '다우세라믹앤석재', '']);
   });
@@ -5139,7 +5222,7 @@ async function bulkInSubmit() {
   try {
     const existById = {}, newByName = {};
     ok.forEach(r => {
-      const it = state.inventory.find(i => _normName(i.name) === _normName(r.name));
+      const it = invFind(r.name, true, r.spec);   // ★ 이름이 겹치면 규격으로 고른다
       if (it) {
         // 기존 품목: 장수>0 일 때만 재고 추가. 장수 없으면 '이미 등록됨'이라 변경 없음.
         if (r.jang > 0) { (existById[it.id] = existById[it.id] || { it, add: 0, date: r.date }).add += r.jang; existById[it.id].date = r.date; }
@@ -5156,7 +5239,7 @@ async function bulkInSubmit() {
     // 입고 기록은 장수>0 행만
     for (const r of ok) {
       if (!(r.jang > 0)) continue;
-      const it = state.inventory.find(i => _normName(i.name) === _normName(r.name));
+      const it = invFind(r.name, true, r.spec);
       const per = it ? (+it.hebePerJang || 0) : (newByName[_normName(r.name)] ? parseSpec(newByName[_normName(r.name)].spec).hebePerJang : 0);
       const hebe = +(r.jang * per).toFixed(2);
       await Store.add('transactions', { type: 'in', itemName: r.name, itemId: it ? it.id : '', spec: r.spec || (it && it.spec) || '', lot: r.lot, patterns: r.pattern ? [{ pattern: r.pattern, jang: r.jang }] : [], jang: r.jang, hebe, vendor: r.vendor, date: r.date, note: r.note, by: me.name });
@@ -6696,7 +6779,7 @@ function hbCalc(node, picked) {
     spec.value = s;
   }
   const nm = ((row.querySelector('.q-mat') || {}).value || '').trim();
-  const it = (state.inventory || []).find(x => _normName(x.name) === _normName(nm));
+  const it = invFind(nm, true, (L && W) ? L + '*' + W : '');   // ★ 이름이 겹치면(1210/1800 원판) 제작 크기가 들어가는 쪽
   const st = box.querySelector('.hb-stock');
   if (st) st.innerHTML = it
     ? `반제품 원판 <b>${esc(it.spec || '-')}</b>${it.stone ? ' · ' + esc(it.stone) : ''} · 가용 <b>${availJang(it)}</b>장`
@@ -20253,7 +20336,7 @@ function shipMonthlyStats(yr) {
     if (t.type !== 'out') return; const d = t.date || ''; if (!d.startsWith(yr + '-')) return;
     const mi = parseInt(d.slice(5, 7), 10) - 1; if (mi < 0 || mi > 11) return; const j = +t.jang || 0;
     mHebe[mi] += (+t.hebe || 0); mJang[mi] += j;
-    const it = (state.inventory || []).find(i => _normName(i.name) === _normName(t.itemName));
+    const it = invOfTx(t);
     let spec = t.spec || (it ? it.spec : '');
     const isB = /세면대/.test(t.itemName || '') || (it && catType(itemCat(it)) === '세면대');
     const key = isB ? '세면대' : (parseThick(t.itemName, spec) || '기타');
@@ -20502,7 +20585,8 @@ function outTripHtml(t) {
 /* 출고 내역 수정 — 롯트·패턴 재배정(재고 자동 재계산) + 장수 보정 */
 function openOutEdit(id) {
   const t = state.transactions.find(x => x.id === id && x.type === 'out'); if (!t) return;
-  const mine = state.transactions.filter(x => _normName(x.itemName) === _normName(t.itemName));
+  const _tk = stockKeyTx(t);   // ★ 이름이 겹치는 품목은 그 품목 기록에서만 롯트·패턴 후보
+  const mine = state.transactions.filter(x => stockKeyTx(x) === _tk);
   const lotOpts = [...new Set(mine.map(x => (x.lot || '').trim()).filter(l => l && l !== '(미지정)'))].sort();
   const patOpts = [...new Set(mine.flatMap(x => x.type === 'in' ? (x.patterns || []).map(p => (p.pattern || '').trim()) : [(x.pattern || '').trim()]).filter(p => p && p !== '-'))].sort();
   openModal(`
@@ -20526,7 +20610,7 @@ async function submitOutEdit(id) {
   const t = state.transactions.find(x => x.id === id && x.type === 'out'); if (!t) return;
   const oldJang = +t.jang || 0;
   const newJang = Math.max(0, parseFloat(el('oe-jang').value) || 0);
-  const it = state.inventory.find(i => i.id === t.itemId || i.name === t.itemName);
+  const it = invOfTx(t);
   const per = it ? (+it.hebePerJang || 0) : 0;
   const patch = {
     jang: newJang,
@@ -23198,7 +23282,7 @@ function shipDestValue() {
   if (sel.value === '__manual') return (el('o-dest-text') && el('o-dest-text').value || '').trim();
   return sel.value;
 }
-function shipMatchedItem() { const nm = (el('o-material') && el('o-material').value || '').trim(); return nm ? state.inventory.find(i => i.name === nm) : null; }
+function shipMatchedItem() { const nm = (el('o-material') && el('o-material').value || '').trim(); return nm ? invFind(nm) : null; }
 function computeOutHebe() {
   const info = el('o-hebe-info');
   const nm = (el('o-material') && el('o-material').value || '').trim();
@@ -23245,7 +23329,7 @@ async function submitShip() {
     let totalJang = 0; const zeroed = [];
     for (const r of rows) {
       const material = r.name, jang = r.qty;
-      const it = state.inventory.find(i => i.name === material);
+      const it = invFind(material);   // ★ 「이름 [규격]」으로 고른 품목 그대로
       const oldJang = it ? (+it.jang || 0) : 0;
       const newJang = oldJang - jang;   // 재고보다 많이 출고하면 마이너스로 남김 → 다음 입고 때 자동 상쇄
       const hebe = it ? +(jang * (+it.hebePerJang || 0)).toFixed(2) : 0;
@@ -23253,7 +23337,7 @@ async function submitShip() {
       const _fdep = (el('o-depot') && el('o-depot').value || '').trim();
       const oDepot = normDepot((r.depot && r.depot.trim()) ? r.depot.trim() : (_fdep === '__add' ? '' : _fdep));   // 행별 창고 우선, 없으면 폼 상단 창고, 그것도 없으면 기본창고(본사)
       if (it) await Store.update('inventory', it.id, { jang: newJang });
-      await Store.add('transactions', { type: 'out', shipId, itemId: it ? it.id : '', itemName: material, spec: it ? it.spec : '', hebe, jang, lot, pattern: r.pattern, depot: oDepot, dest, factory: dest, target: '', targetName, date, note, siteAddr, noSlip, quoteId: _fromQuote, damaged, createdAt: Date.now(), by: me.name });
+      await Store.add('transactions', { type: 'out', shipId, itemId: it ? it.id : '', itemName: it ? it.name : material, spec: it ? it.spec : '', hebe, jang, lot, pattern: r.pattern, depot: oDepot, dest, factory: dest, target: '', targetName, date, note, siteAddr, noSlip, quoteId: _fromQuote, damaged, createdAt: Date.now(), by: me.name });
       totalJang += jang;
       if (it && oldJang > 0 && newJang <= 0) zeroed.push(material);
     }
@@ -23281,7 +23365,7 @@ async function submitShip() {
       /* ★ 2026-09-28 — 예전에는 규격 칸에 «롯트 / 패턴»을 넣어서 지시서 규격란에 «1», «2» 같은
          롯트 번호가 찍혔다. 이제 규격은 자재의 «진짜 규격», 롯트·패턴은 따로 싣는다. */
       const qItems = rows.map(r => {
-        const inv = (state.inventory || []).find(i => _normName(i.name) === _normName(r.name));
+        const inv = invFind(r.name, true);
         return { name: r.name, qty: r.qty, spec: (inv && inv.spec) ? String(inv.spec) : '', unit: inv ? itemUnit(itemCat(inv)) : '장', lot: (r.lot || '').trim(), pattern: (r.pattern || '').trim() };
       });
       await Store.add('chulgoReqs', { docNo: chulgoNextDocNo('출고'), reqType: '출고', client: targetName, items: qItems, status: '대기열', stockApplied: true, sourceShipId: shipId, dispatchDest: dest, destOrig: dest, siteAddr: siteAddr, noSlip: noSlip, schedDate: date, memo: note || '', sender: (me && me.name) || '', createdAt: Date.now() });
@@ -23726,7 +23810,7 @@ function openHoldForm(id, pre) {
 function onHoldMaterial() {
   const nm = (el('h-material') && el('h-material').value || '').trim();
   const box = el('h-stock');
-  const it = state.inventory.find(i => i.name === nm);
+  const it = invFind(nm);
   if (box) {
     if (it) { const av = availJang(it); box.innerHTML = `· 가용 <b style="color:${av <= 0 ? 'var(--red-t)' : 'var(--gd)'}">${av}장</b> / 실재고 ${+it.jang || 0}장`; }
     else if (nm) box.innerHTML = `· <span style="color:var(--amber-t)">재고에 없는 자재 (입고 시 자동 전환)</span>`;
@@ -23747,7 +23831,7 @@ function onHoldMaterial() {
 /* 홀딩 장수 → 헤베 자동환산 (자재가 재고에 있을 때, 장당 헤베 사용) */
 function onHoldQty() {
   const nm = (el('h-material') && el('h-material').value || '').trim();
-  const it = state.inventory.find(i => i.name === nm);
+  const it = invFind(nm);
   const jang = parseFloat(el('h-jang') && el('h-jang').value) || 0;
   if (it && el('h-hebe')) el('h-hebe').value = (jang * (+it.hebePerJang || 0)).toFixed(2);
 }
@@ -23766,10 +23850,10 @@ async function submitHold(id) {
   const siteName = siteId ? ((state.sites.find(s => s.id === siteId) || {}).name || '') : '';
   const rows = collectMaterialRows();
   if (!rows.length) { toast('자재명과 장수를 입력하세요'); return; }
-  const items = rows.map(r => { const it = state.inventory.find(i => i.name === r.name); return { materialName: r.name, jang: r.qty, hebe: it ? +(r.qty * (+it.hebePerJang || 0)).toFixed(2) : 0, lot: r.lot, pattern: r.pattern || '' }; });
+  const items = rows.map(r => { const it = invFind(r.name); return { materialName: r.name, jang: r.qty, hebe: it ? +(r.qty * (+it.hebePerJang || 0)).toFixed(2) : 0, lot: r.lot, pattern: r.pattern || '' }; });
   // 모든 자재가 가용 범위(편집 중인 자신 제외)에 들면 '홀딩', 하나라도 부족하면 '예정'
   function availExcl(mat) {
-    const it = state.inventory.find(i => _normName(i.name) === _normName(mat)); const phys = it ? +it.jang || 0 : 0;
+    const it = invFind(mat, true); const phys = it ? +it.jang || 0 : 0;
     let held = 0; state.holdings.forEach(h => { if (h.id === id) return; if ((h.status || '홀딩') !== '홀딩') return; holdItems(h).forEach(x => { if (_normName(x.materialName) === _normName(mat) && !x.planned) held += (+x.jang || 0); }); });
     return phys - held;
   }
@@ -23801,7 +23885,7 @@ async function submitHold(id) {
 async function releaseHold(id) { if (!confirm('홀딩을 해제할까요? (기록은 남고 목록에서만 빠집니다 — 지난·해제 내역 보기에서 다시 볼 수 있음)')) return; await Store.update('holdings', id, { status: '해제' }); toast('홀딩 해제됨'); }
 /* 특정 자재의 가용 장수(이 홀딩 제외, 활성 '홀딩'만 차감) */
 function holdAvailExcl(mat, excludeId) {
-  const it = state.inventory.find(i => _normName(i.name) === _normName(mat)); const phys = it ? +it.jang || 0 : 0;
+  const it = invFind(mat, true); const phys = it ? +it.jang || 0 : 0;
   let held = 0;
   state.holdings.forEach(h => { if (h.id === excludeId) return; if ((h.status || '홀딩') !== '홀딩') return; holdItems(h).forEach(x => { if (_normName(x.materialName) === _normName(mat) && !x.planned) held += (+x.jang || 0); }); });
   return phys - held;
@@ -24042,7 +24126,7 @@ function _isSpecText(v) { return /\d{2,}\s*[*xX×]\s*\d{2,}/.test(String(v == nu
 function cgSpecOf(it) {
   const s = String((it && it.spec) || '').trim();
   if (_isSpecText(s)) return s;
-  const inv = (state.inventory || []).find(i => _normName(i.name) === _normName((it && it.name) || ''));
+  const inv = invFind((it && it.name) || '', true);
   if (inv && inv.spec) return String(inv.spec);
   return _isSpecText(s) ? s : '';        // 규격이 아닌 글자는 규격칸에 안 넣는다
 }
@@ -24879,13 +24963,13 @@ async function chulgoDone(id) {
     const shipId = 'C' + Date.now();
     for (const it of (r.items || [])) {
       const q = +it.qty || 0; if (q <= 0) continue;
-      const inv = state.inventory.find(i => _normName(i.name) === _normName(it.name));
+      const inv = (it.itemId && state.inventory.find(i => i.id === it.itemId)) || invFind(it.name, true, it.spec);   // ★ 이름이 겹치면 규격으로
       if (r.reqType === '입고') {
         if (inv) await Store.update('inventory', inv.id, { jang: (+inv.jang || 0) + q, lastInDate: todayStr() });
-        await Store.add('transactions', { type: 'in', itemId: inv ? inv.id : '', itemName: it.name, spec: it.spec || '', jang: q, hebe: inv ? +(q * (+inv.hebePerJang || 0)).toFixed(2) : 0, vendor: r.client || '', date: todayStr(), note: '출고관리 입고 ' + (r.docNo || ''), by: (me && me.name) || '' });
+        await Store.add('transactions', { type: 'in', itemId: inv ? inv.id : '', itemName: inv ? inv.name : it.name, spec: it.spec || '', jang: q, hebe: inv ? +(q * (+inv.hebePerJang || 0)).toFixed(2) : 0, vendor: r.client || '', date: todayStr(), note: '출고관리 입고 ' + (r.docNo || ''), by: (me && me.name) || '' });
       } else {
         if (inv) await Store.update('inventory', inv.id, { jang: (+inv.jang || 0) - q });
-        await Store.add('transactions', { type: 'out', shipId, itemId: inv ? inv.id : '', itemName: it.name, spec: it.spec || '', jang: q, hebe: inv ? +(q * (+inv.hebePerJang || 0)).toFixed(2) : 0, lot: '', targetName: r.client || '', dest: '출고관리', factory: '출고관리', date: todayStr(), note: '출고관리 ' + (r.docNo || ''), by: (me && me.name) || '' });
+        await Store.add('transactions', { type: 'out', shipId, itemId: inv ? inv.id : '', itemName: inv ? inv.name : it.name, spec: it.spec || '', jang: q, hebe: inv ? +(q * (+inv.hebePerJang || 0)).toFixed(2) : 0, lot: '', targetName: r.client || '', dest: '출고관리', factory: '출고관리', date: todayStr(), note: '출고관리 ' + (r.docNo || ''), by: (me && me.name) || '' });
       }
     }
     patch.stockApplied = true; patch.stockShipId = shipId;
