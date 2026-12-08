@@ -5337,7 +5337,9 @@ function shipSlipListHtml() {
       </div>
       <div style="margin-top:7px;font-size:13px">${g.items.map(t => `<div style="color:var(--t2)">· ${esc(t.itemName)} <b style="color:var(--t1)">${+t.jang || 0}${txUnit(t)}</b>${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${t.lot ? ` · 롯트 ${esc(t.lot)}` : ''}${t.pattern ? ` · 패턴 ${esc(t.pattern)}` : ''}</div>`).join('')}</div>
       ${g.items.length > 1 ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px;text-align:right">합계 ${qtyUnitSum(g.items)}${totHebe ? ' · ' + totHebe.toFixed(1) + '㎡' : ''}</div>` : ''}
-      <div style="margin-top:9px;text-align:right"><button class="btn btn-sm" onclick="printShipSlip('${g.key}')"><i class="ti ti-printer"></i>출고증 인쇄</button></div>
+      <div style="margin-top:9px;text-align:right">${isParcelDest(g.dest)
+        ? `<span style="font-size:12px;color:#8a5a00;font-weight:700;margin-right:8px">📦 택배 발송 — 출고증 없음</span><button class="btn btn-ghost btn-sm" onclick="printShipSlip('${g.key}',true)" style="font-size:11.5px">그래도 인쇄</button>`
+        : `<button class="btn btn-sm" onclick="printShipSlip('${g.key}')"><i class="ti ti-printer"></i>출고증 인쇄</button>`}</div>
     </div>`;
   }).join('') + reqHtml;
 }
@@ -20702,11 +20704,16 @@ function shipLoadAt(items) {
      (창고 고르는 목록에는 그대로 「다우세라믹(본사)」로 남는다) */
   return set.map(d => d === HOME_DEPOT ? '다우세라믹' : d).join(' · ');
 }
-function printShipSlip(key) {
+/* ★ 2026-12-08 사용자: "택배 선택하면 출고증 안뽑히게 해줘" — 출고지가 «택배 발송»이면 출고증을 뽑지 않는다
+   (출고 등록 후 자동 인쇄 안 함 · 출고증 목록엔 «택배 발송 — 출고증 없음» · 꼭 필요하면 «그래도 인쇄») */
+const SHIP_PARCEL = '택배 발송';
+function isParcelDest(d) { return String(d || '').trim() === SHIP_PARCEL; }
+function printShipSlip(key, force) {
   const items = state.transactions.filter(t => t.type === 'out' && (t.shipId || t.id) === key)
     .sort((a, b) => (a.itemName || '').localeCompare(b.itemName || ''));
   if (!items.length) { toast('출고 내역을 찾을 수 없습니다'); return; }
   const g = items[0];
+  if (isParcelDest(g.dest) && !force) { toast('택배 발송 건은 출고증을 뽑지 않습니다'); return; }
   const e = s => esc(s == null ? '' : String(s));
   const totJang = items.reduce((a, b) => a + (+b.jang || 0), 0);
   const totHebe = items.reduce((a, b) => a + (+b.hebe || 0), 0);
@@ -23242,7 +23249,7 @@ function openShipForm(pre) {
         <select id="o-dest" onchange="onShipDest()">
           <option value="">선택…</option>
           <option value="업체 배차">🚚 업체 배차 (업체가 직접 수령·배차 — 출고지 입력 불필요)</option>
-          <option value="택배 발송">📦 택배 발송</option>   <!-- ★ 2026-12-08 사용자: "출고지에 택배 발송도 넣어줘" -->
+          <option value="택배 발송">📦 택배 발송 (출고증 안 뽑음)</option>   <!-- ★ 2026-12-08 사용자: "출고지에 택배 발송도 넣어줘" -->
           ${state.factories.slice().sort((a, b) => (a.value || '').localeCompare(b.value || '')).map(f => `<option value="${esc(f.value)}">${esc(f.value)} (공장)</option>`).join('')}
           <option value="__manual">직접 입력 (현장·기타)</option>
         </select>
@@ -23405,6 +23412,7 @@ async function submitShip() {
     if (_shipFromQuote) { try { await Store.update('quotes', _shipFromQuote, { shipped: true, shippedAt: Date.now(), shipDate: date }); } catch (e) { } _shipFromQuote = ''; }
     _shipDateMap = null;   // 캐시 비우기 — 방금 출고분이 바로 보이게
     closeModal();
+    if (isParcelDest(dest)) { toast('출고 등록 · 대기열 등록 (택배 발송 — 출고증 없음)'); go('ship'); return; }   // ★ 택배는 출고증 안 뽑음
     toast(`출고 등록 · 대기열 등록 · 출고증 인쇄`);
     filters.shipTab = 'slip'; go('ship');   // 출고증 인쇄 페이지로 이동
     setTimeout(() => { try { printShipSlip(shipId); } catch (e) { } }, 800);   // 바로 인쇄
