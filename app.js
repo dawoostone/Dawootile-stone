@@ -703,7 +703,7 @@ function onData(coll) {
   if (coll === 'leaves' && me && !isRestrictedRole()) { try { leaveNavEnsure(); } catch (e) { } }   // 결재 대기 숫자
   if (['quotes', 'banktx', 'appmeta', 'clients'].includes(coll)) moneyBust();   // 돈 계산을 다시 하게 만든다
   if (['priceList', 'inventory', 'appmeta'].includes(coll)) catalogBust();     // 단가표·재고·설정이 바뀌면 분류 표를 다시 만든다
-  if (['holdings', 'transactions'].includes(coll)) stockIxBust();             // 홀딩·입출고가 바뀌면 재고 계산표를 다시 만든다
+  if (['holdings', 'transactions', 'basins'].includes(coll)) stockIxBust();   // ★ 세면대 발주 폽업·트랩 예약도 가용재고에 들어간다             // 홀딩·입출고가 바뀌면 재고 계산표를 다시 만든다
   if (['transactions', 'inventory', 'appmeta'].includes(coll)) depotBust();   // 창고 목록·창고별 재고를 다시 만든다
   if (coll === 'members' && !_membersLoaded) {
     _membersLoaded = true;
@@ -2263,6 +2263,10 @@ function _heldIndex() {
       m.set(k, (m.get(k) || 0) + (+it.jang || 0));
     });
   });
+  /* ★★ 2026-12-08 사용자: "세면대 발주에 폽업 추가 해두는 것만으로도 재고 빠지는 거 맞음?" → "ㅇㅇ 홀딩하는 것처럼 해줘"
+     세면대 발주에 넣은 폽업·트랩은 «출고 처리» 전까지 홀딩처럼 가용재고에서 미리 뺀다 (실재고는 그대로).
+     출고 처리되면(partsShipId) 실재고에서 빠지므로 여기서는 빠진다. «완료» 단계도 뺀다. */
+  basinPartsHeldList().forEach(x => { const k = x.key; if (k) m.set(k, (m.get(k) || 0) + x.qty); });
   _heldAt = Date.now(); _heldIx = m; return m;
 }
 function heldJangFor(name) { if (!name) return 0; return _heldIndex().get(stockKeyOf(name)) || 0; }   // 이름 · 「이름 [규격]」 · 품목 모두 받음
@@ -4602,6 +4606,7 @@ function openItemForm(id) {
     <div class="sec-label" style="display:flex;justify-content:space-between;align-items:center"><span><i class="ti ti-alert-square-rounded" style="color:#d64545"></i> 파손 재고 <b style="color:#b42318">${damagedStock(it)}장</b></span><button class="btn btn-ghost btn-sm" type="button" onclick="openDamageForm('${it.id}')"><i class="ti ti-arrow-right-bar"></i>파손 처리</button></div>
     ${canAdjust() ? `<div class="sec-label"><i class="ti ti-history"></i>재고 조정 내역 <span style="font-weight:500;color:var(--t3)">(관리자·차장)</span></div>
     ${(() => { const adjs = txns.filter(t => t.type === 'adjust').sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)); return adjs.length ? adjs.map(t => { const d = +t.jang || 0; return `<div class="alert-i b" style="margin-bottom:6px"><div class="ai" style="color:${d >= 0 ? 'var(--gd)' : 'var(--red-t)'}"><i class="ti ti-adjustments"></i></div><div class="at"><b style="color:${d >= 0 ? 'var(--gd)' : 'var(--red-t)'}">${d > 0 ? '+' : ''}${d}장</b><span>${esc(t.date || '')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ''}${t.pattern ? ' · 패턴 ' + esc(t.pattern) : ''} · ${esc(t.note || '')} · ${esc(t.by || '')}</span></div><button class="btn btn-ghost btn-sm" type="button" onclick="event.stopPropagation();delAdjust('${t.id}')" title="되돌리기"><i class="ti ti-arrow-back-up"></i></button></div>`; }).join('') : `<div style="font-size:12.5px;color:var(--t3);padding:2px 0 8px">조정 내역이 없습니다</div>`; })()}` : ''}
+    ${basinPartsHeldHtml(it)}
     <div class="sec-label"><i class="ti ti-logout"></i>출고 내역 <span style="font-weight:500;color:var(--t3)">· 누적 ${totalOut}${it ? itemUnit(itemCat(it)) : '장'}</span></div>
     <div style="font-size:11.5px;color:var(--t3);margin-bottom:6px"><i class="ti ti-info-circle"></i> 출고를 탭하면 롯트·패턴을 지정해 미지정을 해소할 수 있습니다</div>
     ${txnRowsWithMore(outs, 'out-more', t => { const dmg = (t.damaged === true) || (t.damaged === undefined && /파손/.test(t.note || '')); return `<div class="alert-i b" style="margin-bottom:6px;cursor:pointer" onclick="openOutEdit('${t.id}')" title="탭하면 롯트·패턴 지정"><div class="ai"><i class="ti ti-logout"></i></div><div class="at"><b>${+t.jang || 0}${txUnit(t)}${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${dmg ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손</span>` : ''}</b><span>${esc(t.date || '')} · ${esc(t.targetName || '-')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ' · <span style="color:var(--red-t)">롯트 미지정</span>'}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`; }, '출고 내역 없음')}
@@ -22523,6 +22528,29 @@ function addBasinItemRow() { const c = el('basin-items'); if (c) c.insertAdjacen
      출고관리 요청서·세면대 출고증에도 같이 실린다.
    · 출고관리에서 그 세면대 출고를 취소하면 빠졌던 재고가 돌아온다.
    · 이미 재고에서 빠진 뒤에는 칸을 잠근다 (고치려면 출고 취소 후) — 두 번 빠지는 것 방지 */
+/* 출고 전 세면대 발주의 폽업·트랩 예약 목록 — [{ b, pt, it, key, qty }] */
+function basinPartsHeldList() {
+  const out = [];
+  (state.basins || []).forEach(b => {
+    if (!b || b.partsShipId || (b.stage || '견적') === '완료') return;
+    basinPartsOf(b).forEach(pt => {
+      const it = (pt.itemId && (state.inventory || []).find(i => i.id === pt.itemId)) || invFind(pt.name, true);
+      out.push({ b: b, pt: pt, it: it, key: it ? stockKeyOf(it) : stockKeyOf(pt.name), qty: +pt.qty || 0 });
+    });
+  });
+  return out;
+}
+/* 품목 상세용 — 이 품목을 예약해 둔 세면대 발주 */
+function basinPartsHeldHtml(it) {
+  if (!it) return '';
+  const k = stockKeyOf(it);
+  const rows = basinPartsHeldList().filter(x => x.key === k);
+  if (!rows.length) return '';
+  const u = itemUnit(itemCat(it)), tot = rows.reduce((a, x) => a + x.qty, 0);
+  return `<div class="sec-label"><i class="ti ti-bath"></i>세면대 발주 예약 <b style="color:#8a5a00">${tot}${u}</b> <span style="font-weight:500;color:var(--t3)">— 출고 처리 전이라 가용재고에서만 빠져 있음</span></div>
+    ${rows.map(x => `<div class="alert-i b" style="margin-bottom:6px;cursor:pointer" onclick="closeModal();go('basin');setTimeout(()=>{try{openBasinForm('${x.b.id}')}catch(e){}},120)"><div class="ai" style="color:#8a5a00"><i class="ti ti-bath"></i></div><div class="at"><b>${esc(x.b.vendor || '-')}</b><span>${esc(x.b.stage || '견적')}${x.b.orderDate ? ' · 발주 ' + esc(x.b.orderDate) : ''} · ${x.qty}${u}</span></div></div>`).join('')}`;
+}
+let _bpOwn = {};   // 지금 연 발주가 이미 예약해 둔 수량 (가용 표시에서 자기 몫은 빼지 않게)
 function basinPartsOf(b) { return (b && Array.isArray(b.parts)) ? b.parts.filter(x => x && x.name && (+x.qty || 0) > 0) : []; }
 function basinPartsQty(b) { return basinPartsOf(b).reduce((a, x) => a + (+x.qty || 0), 0); }
 function basinPartsText(b) { return basinPartsOf(b).map(x => x.name + ' ' + (+x.qty || 0) + '개').join(', '); }
@@ -22537,7 +22565,7 @@ function basinPartRowHtml(pt, locked) {
   const has = pt.itemId && list.some(i => i.id === pt.itemId);
   const opts = '<option value="">— 폽업·트랩 선택 —</option>'
     + (pt.name && !has ? `<option value="${esc(pt.itemId || '')}" data-nm="${esc(pt.name)}" selected>${esc(pt.name)}</option>` : '')
-    + list.map(i => `<option value="${esc(i.id)}" data-nm="${esc(i.name)}" ${has && pt.itemId === i.id ? 'selected' : ''}>${esc(i.name)} (재고 ${+i.jang || 0}${itemUnit(itemCat(i))})</option>`).join('');
+    + list.map(i => `<option value="${esc(i.id)}" data-nm="${esc(i.name)}" ${has && pt.itemId === i.id ? 'selected' : ''}>${esc(i.name)} (재고 ${+i.jang || 0} · 가용 ${availJang(i) + (_bpOwn[i.id] || 0)}${itemUnit(itemCat(i))})</option>`).join('');
   return `<div class="bp-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
     <select class="bp-item" ${locked ? 'disabled' : ''} style="flex:3;min-width:0;${inp};background:#fff">${opts}</select>
     <input class="bp-qty" inputmode="numeric" placeholder="수량" value="${esc(pt.qty || '')}" ${locked ? 'disabled' : ''} style="flex:1;min-width:56px;${inp}">
@@ -22558,9 +22586,11 @@ function collectBasinParts() {
 }
 function basinPartsFieldHtml(b, v) {
   const locked = !!(b && b.partsShipId);
+  _bpOwn = {};
+  if (b && !b.partsShipId && (b.stage || '견적') !== '완료') basinPartsOf(b).forEach(x => { if (x.itemId) _bpOwn[x.itemId] = (_bpOwn[x.itemId] || 0) + (+x.qty || 0); });
   const parts = basinPartsOf(v);
   const rows = parts.map(x => basinPartRowHtml(x, locked)).join('');
-  return `<div class="fld full"><label>폽업 · 트랩 <span style="color:var(--t3);font-weight:500">(재고에서 골라 넣으면 «출고 처리» 때 재고에서 빠집니다)</span></label>
+  return `<div class="fld full"><label>폽업 · 트랩 <span style="color:var(--t3);font-weight:500">(넣어 두면 홀딩처럼 가용재고에서 미리 빠지고, «출고 처리» 때 실재고에서 빠집니다)</span></label>
     <div id="basin-parts">${rows}</div>
     ${locked ? `<div style="font-size:11.5px;color:#8a5a00;background:#fff7e6;border-radius:8px;padding:7px 10px;line-height:1.5"><i class="ti ti-lock"></i> 출고 처리되어 재고에서 이미 빠졌습니다. 고치려면 출고관리에서 이 세면대 출고를 취소한 뒤 수정하세요.</div>`
       : `<button type="button" class="btn btn-ghost btn-sm btn-block" onclick="addBasinPartRow()"><i class="ti ti-plus"></i>폽업·트랩 추가</button>`}
