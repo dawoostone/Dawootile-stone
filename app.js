@@ -12352,6 +12352,51 @@ function taxPrevSum() {
   d.totalAmount = d.supplyCostTotal + d.taxTotal;
 }
 function taxPrevRefresh() { taxPrevSum(); const b = el('taxprev-body'); if (b) b.innerHTML = taxPreviewInner(); }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-09 세부항목 «세라믹 가공» 한 줄로 합치기
+   사용자: "신성그룹 거 월 계산서 발행하려는데 세부항목이 99개 넘어서 안된다고
+            세부항목 그냥 세라믹 가공 하나로 통합해서 발행할 수 있는 옵션을 넣어줘
+            모든 업체를 하나로 통합하진 않을거임"
+   · 발행 내용 확인 창에 버튼 하나 — 누르면 품목 줄을 전부 «세라믹 가공» 한 줄로 (금액·세액은 그대로 합계)
+     할인·기발행 계약금 같은 마이너스 줄은 따로 남긴다. 다시 누르면 원래대로.
+   · 국세청(팝빌) 한도 99줄 — 넘으면 빨갛게 알리고, 그대로는 발행 버튼이 막힌다
+   · 거래처별로 «다음에도 자동으로 한 줄» 을 켤 수 있다 (거래처 문서 taxOneLine) — 다른 업체는 그대로 */
+const TAX_LINE_MAX = 99;
+function _taxClientDoc(name) { const k = _normName(name || ''); return k ? (state.clients || []).find(c => _normName(c.value) === k) || null : null; }
+function taxMergeLines(d) {
+  if (!d || d._origDetail) return;
+  const keep = [], merge = [];
+  d.detailList.forEach(r => { ((+r.supplyCost || 0) < 0 || r.itemName === TAX_DC_NAME) ? keep.push(r) : merge.push(r); });
+  if (merge.length < 2) return;
+  d._origDetail = d.detailList.map(r => Object.assign({}, r));
+  const sc = merge.reduce((a, r) => a + Math.round(+r.supplyCost || 0), 0), tx = merge.reduce((a, r) => a + Math.round(+r.tax || 0), 0);
+  const spec = d._bundle ? ('견적 ' + (d._quoteIds || []).length + '건') : '';
+  d.detailList = [{ itemName: TAX_GAGONG_NAME, spec: spec, qty: 1, unitCost: sc, supplyCost: sc, tax: tx, remark: '' }].concat(keep);
+}
+function taxMergeToggle() {
+  const d = _taxDraft; if (!d) return;
+  if (d._origDetail) { d.detailList = d._origDetail; d._origDetail = null; toast('세부항목을 원래대로 나눴습니다'); }
+  else { const n = d.detailList.length; taxMergeLines(d); if (d._origDetail) toast(n + '줄 → «' + TAX_GAGONG_NAME + '» 한 줄로 합쳤습니다 (합계 그대로)'); else toast('합칠 줄이 없습니다'); }
+  taxPrevRefresh();
+}
+async function taxOneLineSave(on) {
+  const d = _taxDraft; const c = d && _taxClientDoc(d._client); if (!c) { toast('거래처를 찾을 수 없습니다'); return; }
+  try { await Store.update('clients', c.id, { taxOneLine: !!on }); toast(on ? (c.value + ' — 다음 묶음 발행 때도 자동으로 한 줄로 합칩니다') : (c.value + ' — 자동 합치기 끔')); }
+  catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); }
+}
+function taxMergeBoxHtml(d) {
+  const n = d.detailList.length, over = n > TAX_LINE_MAX, merged = !!d._origDetail;
+  if (!merged && n < 2) return '';
+  const c = d._bundle ? _taxClientDoc(d._client) : null;
+  return `<div style="margin-bottom:11px;border-radius:10px;padding:9px 12px;font-size:12.5px;line-height:1.6;${over ? 'background:#fdf1ef;border:1.5px solid #e8a99f;color:#8a2b1a' : 'background:var(--soft);border:1px solid var(--bd2);color:var(--t2)'}">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <span style="flex:1;min-width:180px">${over ? `<b><i class="ti ti-alert-triangle"></i> 세부항목 ${n}줄 — 국세청 한도(${TAX_LINE_MAX}줄)를 넘어 이대로는 발행되지 않습니다.</b> 한 줄로 합쳐 주세요.`
+        : (merged ? `<b><i class="ti ti-check"></i> 세부항목을 «${TAX_GAGONG_NAME}» 한 줄로 합쳤습니다</b> (원래 ${d._origDetail.length}줄 · 합계 금액 그대로)` : `세부항목 <b>${n}줄</b>`)}</span>
+      <button type="button" class="btn btn-sm ${merged ? '' : 'btn-pri'}" onclick="taxMergeToggle()"><i class="ti ti-${merged ? 'arrows-split' : 'arrows-join'}"></i>${merged ? '원래대로 나누기' : '«' + TAX_GAGONG_NAME + '» 한 줄로 합치기'}</button>
+    </div>
+    ${c ? `<label style="display:flex;align-items:center;gap:7px;margin-top:6px;font-size:12px;cursor:pointer;color:var(--t2)"><input type="checkbox" ${c.taxOneLine ? 'checked' : ''} onchange="taxOneLineSave(this.checked)" style="width:16px;height:16px"> <b>${esc(c.value)}</b> 은 다음 묶음 발행 때도 자동으로 한 줄로 합치기 <span style="color:var(--t3)">(이 거래처만)</span></label>` : ''}
+  </div>`;
+}
 function taxPrevSet(i, field, v) {
   const d = _taxDraft; if (!d || !d.detailList[i]) return; const r = d.detailList[i];
   if (field === 'itemName' || field === 'spec' || field === 'remark') { r[field] = v; return; }   // 글자는 재렌더 불필요
@@ -12408,6 +12453,7 @@ function taxPreviewInner() {
     <div class="banner info" style="margin-bottom:11px;font-size:12.5px"><i class="ti ti-info-circle"></i> 아래 내용 그대로 국세청에 전송됩니다. <b>품명·수량·단가·금액을 여기서 고칠 수 있습니다.</b> 확인 후 맨 아래 발행 버튼을 누르세요.</div>
     ${bundleBox}
     ${warn}
+    ${taxMergeBoxHtml(d)}
     <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:11px">
       ${side('공급자', { name: d.invoicerCorpName, corpNum: d.invoicerCorpNum, ceo: d.invoicerCEOName, bizType: d.invoicerBizType, bizClass: d.invoicerBizClass, addr: d.invoicerAddr, email: d.invoicerEmail })}
       ${side('공급받는자', { name: d.invoiceeCorpName, corpNum: d.invoiceeCorpNum, ceo: d.invoiceeCEOName, bizType: d.invoiceeBizType, bizClass: d.invoiceeBizClass, addr: d.invoiceeAddr, email: d.invoiceeEmail })}
@@ -12442,6 +12488,7 @@ async function submitTaxInvoice(id) {
   if (!payload) return;
   taxPrevSum();
   if (!payload.detailList.length) { toast('품목이 없습니다'); return; }
+  if (payload.detailList.length > TAX_LINE_MAX) { toast('세부항목이 ' + payload.detailList.length + '줄 — ' + TAX_LINE_MAX + '줄까지만 발행됩니다. «' + TAX_GAGONG_NAME + '» 한 줄로 합쳐 주세요'); return; }
   if (!(payload.totalAmount > 0)) { toast('합계금액이 0원입니다 — 금액을 확인하세요'); return; }
   const buyer = payload._buyer; const _reN = payload._reN || 0;
   if (_busy) return; _busy = true;
@@ -19759,6 +19806,7 @@ function buildBillTaxPayload() {
 function openBillTaxPreview() {
   if (!canTax()) { toast('세금계산서 발행 권한이 없습니다 — 관리자에게 문의하세요'); return; }
   const p = buildBillTaxPayload(); if (!p) return;
+  { const c = _taxClientDoc(p._client); if (c && c.taxOneLine) taxMergeLines(p); }   // ★ 거래처에 «자동 한 줄» 이 켜져 있으면
   _taxDraft = p; taxPrevSum();
   openModal(`<div class="sheet-h"><h3><i class="ti ti-file-invoice"></i>묶음 계산서 · 발행 내용 확인</h3><button class="x" onclick="closeModal()">×</button></div><div id="taxprev-body">${taxPreviewInner()}</div>`);
 }
@@ -19769,6 +19817,7 @@ async function submitBillTaxInvoice() {
   const d = _taxDraft; if (!d || !d._bundle) { toast('발행할 내용이 없습니다'); return; }
   taxPrevSum();
   if (!d.detailList.length) { toast('품목이 없습니다'); return; }
+  if (d.detailList.length > TAX_LINE_MAX) { toast('세부항목이 ' + d.detailList.length + '줄 — ' + TAX_LINE_MAX + '줄까지만 발행됩니다. «' + TAX_GAGONG_NAME + '» 한 줄로 합쳐 주세요'); return; }
   if (!(d.totalAmount > 0)) { toast('합계금액이 0원입니다 — 금액을 확인하세요'); return; }
   const ids = (d._quoteIds || []).slice(); if (!ids.length) { toast('대상 견적이 없습니다'); return; }
   if (_busy) return; _busy = true;
