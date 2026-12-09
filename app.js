@@ -15614,6 +15614,7 @@ function _clFillCached(XS, ws, fx) {
     N: x => (typeof x === 'number' && isFinite(x)) ? x : 0,
     ROUND: (x, d) => { const m = Math.pow(10, d || 0); return Math.round((+x || 0) * m) / m; },
     OR: (...a) => a.some(Boolean), AND: (...a) => a.every(Boolean),
+    MAX: (...a) => Math.max(...a.map(x => (typeof x === 'number' && isFinite(x)) ? x : 0)),
     SUM: arr => arr.reduce((s, x) => s + ((typeof x === 'number' && isFinite(x)) ? x : 0), 0),
     SUMIF: (r, crit, sr) => r.reduce((s, x, i) => s + ((x === crit && typeof sr[i] === 'number') ? sr[i] : 0), 0)
   };
@@ -15626,7 +15627,7 @@ function _clFillCached(XS, ws, fx) {
       js = js.replace(/\$?\b([A-Z]{1,2})\$?(\d+)\b/g, (m, c, r) => 'VAL("' + c + r + '")');
       js = js.replace(/<>/g, '!=').replace(/([^<>!=])=(?!=)/g, '$1==');
       js = js.replace(/\u0001(\d+)\u0001/g, (m, i) => keep[+i]);
-      const v = new Function('VAL', 'RNG', 'IF', 'N', 'ROUND', 'OR', 'AND', 'SUM', 'SUMIF', 'return (' + js + ');')(val, rng, LIB.IF, LIB.N, LIB.ROUND, LIB.OR, LIB.AND, LIB.SUM, LIB.SUMIF);
+      const v = new Function('VAL', 'RNG', 'IF', 'N', 'ROUND', 'OR', 'AND', 'SUM', 'SUMIF', 'MAX', 'return (' + js + ');')(val, rng, LIB.IF, LIB.N, LIB.ROUND, LIB.OR, LIB.AND, LIB.SUM, LIB.SUMIF, LIB.MAX);
       if (typeof v === 'number' && isFinite(v)) ws[a] = { t: 'n', f: f.f, v: v };
       else if (v === '' || v == null || v === false) ws[a] = { t: 's', f: f.f, v: '' };
     } catch (e) { /* 모르는 수식 — 값 없이 수식만 둔다 (PC 엑셀은 그대로 계산) */ }
@@ -16302,6 +16303,10 @@ function _ldSheet(XS, aoa, meta, opt) {
   opt = opt || {};
   const ws = XS.utils.aoa_to_sheet(aoa);
   (opt.fx || []).forEach(f => { ws[XS.utils.encode_cell({ r: f.r, c: f.c })] = { t: 'n', f: f.f }; });
+  /* ★ 2026-12-10 — 수식 칸에 «계산된 값»도 같이 넣는다.
+     예전엔 수식만 넣어서, 다시 계산하지 않는 프로그램(미리보기·일부 엑셀 설정)에서는
+     잔액이 엉뚱하게 보였다 (이레석재산업: 위 미수 3,953,180 / 잔액 칸 170,060). */
+  _clFillCached(XS, ws, opt.fx || []);
   /* ★ 칸 구성은 opt 로 받는다 — 거래처 원장과 입고 내역이 같은 모양을 쓴다 */
   const HEAD = opt.head || LD_HEAD, WCH = opt.wch || LD_WCH;
   const N = HEAD.length;
