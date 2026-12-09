@@ -1141,7 +1141,14 @@ function clientStats(name) {
 /* 견적 한 건의 현장 주소 · 수신 담당자 */
 function quoteSiteText(q) { return String((q && (q.siteAddr || q.siteName)) || '').trim(); }
 function quoteAttnText(q) { return String((q && q.attn) || '').trim(); }
-function downloadClientLedger(id) {
+/* ★ 2026-12-10 — 거래처 화면의 엑셀도 원장 엑셀 하나로 통일 (예전 양식은 아래에 남겨 두되 쓰지 않는다) */
+async function downloadClientLedger(id) {
+  const c = (state.clients || []).find(x => x.id === id); if (!c) return;
+  const _prev = filters.ledgerClient;
+  filters.ledgerClient = String(c.value || '').trim();
+  try { await ledgerXlsx(); } finally { filters.ledgerClient = _prev; }
+}
+function downloadClientLedgerOld(id) {
   const c = (state.clients || []).find(x => x.id === id); if (!c) return;
   if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
   const all = (state.quotes || []).filter(x => _normName(x.client) === _normName(c.value));
@@ -1466,7 +1473,7 @@ function renderClientDetail() {
     <div class="ph"><div><h2><i class="ti ti-user"></i>${esc(c.value)}</h2><p>거래처 상세</p></div>
       <button class="btn btn-sm" onclick="clientsBack()"><i class="ti ti-arrow-left"></i> 목록</button></div>
     <div class="stat-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
-      <div class="stat"><div class="v" style="font-size:18px">${fmtWon(st.total)}</div><div class="l">총 매출</div></div>
+      <div class="stat"><div class="v" style="font-size:18px">${fmtWon(st.sale)}</div><div class="l">확정 매출</div></div>
       <div class="stat"><div class="v" style="font-size:18px;color:var(--gd)">${fmtWon(st.paidSum)}</div><div class="l">입금액</div></div>
       <div class="stat"><div class="v" style="font-size:18px;color:${st.unpaid > 0 ? 'var(--red-t)' : ''}">${fmtWon(st.unpaid)}</div><div class="l">미수금${(+clientMoneyOf((c.value || '').trim()).opening || 0) ? ' <span style="color:#8a5a00">(이월 포함)</span>' : ''}</div></div>
       <div class="stat"><div class="v">${st.noTax}</div><div class="l">계산서 미발행</div></div>
@@ -1508,9 +1515,13 @@ function renderClientDetail() {
       </div>
     </div>
     ${clientPriceCard(c)}
-    <div class="card" style="padding:14px 16px">
-      <div class="card-h"><h3><i class="ti ti-book"></i>거래 장부</h3><div style="display:flex;align-items:center;gap:8px"><button class="btn btn-sm" onclick="downloadClientLedger('${c.id}')"><i class="ti ti-file-spreadsheet"></i>엑셀</button><span style="font-size:11px;color:var(--t3)">미수 ${fmtWon(st.unpaid)}원</span></div></div>
-      <div style="max-height:52vh;overflow:auto">${ledger}</div>
+    <!-- ★ 2026-12-10 — 사용자: *"견적서에서 보는 거래처원장 / 거래처에서 보는 거래처원장이 다 다른데 … 하나로 통일"*
+         예전 «거래 장부»(견적 목록 + 따로 만든 엑셀)를 없애고, 원장 화면 하나로 보낸다. -->
+    <div class="card" style="padding:14px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="flex:1;min-width:200px"><h3 style="margin:0;font-size:14px"><i class="ti ti-book"></i> 거래처 원장</h3>
+        <div style="font-size:12px;color:var(--t3);margin-top:3px">견적(매출) · 입금 · 계산서 발행을 한 표에서 봅니다 · 확정 견적 ${qs.filter(q => q.ordered && !q.supersededBy).length}건${qs.some(q => !q.ordered) ? ` (미확정 ${qs.filter(q => !q.ordered).length}건은 원장에 안 들어감)` : ''}</div></div>
+      ${canLedger() ? `<button class="btn btn-pri" onclick="openLedgerFor(${JSON.stringify(c.value || '').replace(/"/g, '&quot;')})"><i class="ti ti-book"></i>원장 열기</button>
+      <button class="btn" onclick="downloadClientLedger('${c.id}')"><i class="ti ti-file-spreadsheet"></i>엑셀</button>` : '<span style="font-size:12px;color:var(--t3)">원장 권한이 없습니다</span>'}
     </div>`;
 }
 /* 화면을 갈아끼울 때 보던 위치를 기억했다가 되돌린다 (이 앱은 body 가 스크롤된다) */
@@ -9253,6 +9264,8 @@ function taxLedgerHtml(client, curId) {
   const paid = list.reduce((a, q) => a + quotePaid(q), 0);
   const unp = list.reduce((a, q) => a + rem(q), 0);
   const noTax = list.filter(q => !taxSettled(q)).length;   // ★ 현금영수증 건 제외
+  /* ★ 2026-12-10 — 위 요약 숫자는 거래처 원장과 같은 값 (예전엔 미확정 견적까지 매출에 넣어 원장과 달랐다) */
+  const _txM = clientMoneyOf(String(client || '').trim());
   const cell = (v, col) => `<td style="text-align:right;white-space:nowrap${col ? ';color:' + col + ';font-weight:700' : ''}">${v ? fmtWon(v) : '<span style="color:var(--bd2)">-</span>'}</td>`;
   /* 입금 칸이 0원일 때 «왜 0원인지»를 손가락 올리면 알려준다 */
   const paidCell = q => {
@@ -9296,7 +9309,7 @@ function taxLedgerHtml(client, curId) {
   return `<div class="card" style="padding:12px 14px;margin-bottom:12px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
       <div style="font-weight:800;font-size:13px;color:var(--gd)"><i class="ti ti-book"></i> ${esc(client)} 거래 원장</div>
-      <div style="font-size:11.5px;color:var(--t3)">매출 <b style="color:var(--t1)">${fmtWon(tot)}</b> · 견적에 붙은 입금 <b style="color:var(--gd)">${fmtWon(paid)}</b> · 미수 <b style="color:var(--red-t)">${fmtWon(unp)}</b>${noTax ? ` · 계산서 미발행 <b style="color:var(--red-t)">${noTax}</b>건` : ''}</div>
+      <div style="font-size:11.5px;color:var(--t3)">확정 매출 <b style="color:var(--t1)">${fmtWon(_txM.sale)}</b> · 받은 돈 <b style="color:var(--gd)">${fmtWon(_txM.paid)}</b> · 미수 <b style="color:var(--red-t)">${fmtWon(_txM.rem)}</b>${noTax ? ` · 계산서 미발행 <b style="color:var(--red-t)">${noTax}</b>건` : ''}</div>
     </div>
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
       <button type="button" id="txled-tq" style="${_txTabStyle(true)}" onclick="taxLedTab('q')">견적 ${list.length}건</button>
@@ -11567,15 +11580,21 @@ function quoteIsPaid(q) { if (q && q.supersededBy) return false; const t = quote
 function openLedgerFor(c) {
   if (!canLedger()) { toast('거래처 원장 권한이 없습니다 — 관리자에게 문의하세요'); return; }
   closeModal(); qListSave();
+  /* ★ 2026-12-10 — 원장은 하나로: 어디서 열든 «거래처 › 거래처 원장» 한 화면으로 간다.
+     (예전엔 go('quote') 가 원장 필터를 지워서 견적 화면으로만 돌아갔다) */
+  go('clients');
   filters.ledger = true; filters.ledgerClient = (c || '').trim(); filters.ledgerRange = 'all'; filters.ledgerFix = false; filters.bankList = false; filters.ledgerCat = 'all';
-  go('quote');
+  filters.ledgerOnly = ''; filters.ledgerShowSkip = false;
+  renderLedger();
 }
 function openLedger() { if (!canLedger()) { toast('거래처 원장 권한이 없습니다 — 관리자에게 문의하세요'); return; } filters.ledger = true; filters.ledgerClient = ''; filters.bankList = false; go('clients'); }
 function ledgerClose() { filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; renderClients(); }
 function ledgerSetRange(v) { filters.ledgerRange = v; renderLedger(); }
 function ledgerSetSort(v) { filters.ledgerSort = v; renderLedger(); }
 function ledgerSetCat(v) { filters.ledgerCat = v; renderLedger(); }
-function ledgerOpen(c) { filters.ledgerClient = c; filters.ledgerCat = 'all'; filters.bankList = false; renderLedger(); }
+function ledgerSetOnly(v) { filters.ledgerOnly = (filters.ledgerOnly === v) ? '' : v; renderLedger(); }
+function ledgerToggleSkip() { filters.ledgerShowSkip = !filters.ledgerShowSkip; renderLedger(); }
+function ledgerOpen(c) { filters.ledgerClient = c; filters.ledgerCat = 'all'; filters.ledgerOnly = ''; filters.ledgerShowSkip = false; filters.bankList = false; renderLedger(); }
 function ledgerBack() { filters.ledgerClient = ''; filters.ledgerFix = false; filters.ledgerCat = 'all'; renderLedger(); }
 function ledgerFix() { filters.ledgerFix = true; filters.ledgerClient = ''; renderLedger(); }
 function renderLedger() {
@@ -11829,7 +11848,23 @@ function ledgerDetailHtml(client) {
   const taxAmt = full.filter(r => r.k === 'tax').reduce((s, r) => s + r.amt, 0);
   const noTaxAmt = (state.quotes || []).filter(q => !!q.ordered && (q.client || '').trim() === client && !taxSettled(q) && !quoteVoided(q)).reduce((s, q) => s + (+q.total || 0), 0);
   const inR = d => (d || '') >= R.sd && (d || '') <= R.ed;
-  const shown = all.filter(r => inR(r.d));
+  /* ★ 2026-12-10 — 사용자: *"계산서 발행한 거를 한 줄로 하지 말고 … 매출(해당 견적서) 옆에 상태 / 계산서 발행 여부 (발행했으면 날짜와 국세청 넘버)"*
+     계산서 줄은 표에서 빼고, 매출 줄의 «계산서» 칸에 발행일·승인번호로 붙인다 (분류별 보기는 예전 그대로).
+     무시한 입금은 기본으로 숨기고 «무시한 입금 보기»를 눌렀을 때만 보인다. */
+  const _txBy = {}; full.filter(r => r.k === 'tax').forEach(r => { (_txBy[r.id] || (_txBy[r.id] = [])).push(r); });
+  const _only = catOn ? '' : (filters.ledgerOnly || '');
+  const _qOf = id => (state.quotes || []).find(x => x.id === id);
+  const _skipN = full.filter(r => r.skip && r.k === 'pay').length;
+  const _remN = full.filter(r => r.k === 'sale' && !r.old && r.got != null && r.left > 0).length;
+  const _noTaxL = full.filter(r => r.k === 'sale' && !r.old && !taxSettled(_qOf(r.id) || {}));
+  const shown = all.filter(r => inR(r.d)).filter(r => {
+    if (catOn) return true;
+    if (r.k === 'tax') return false;
+    if (r.skip && r.k === 'pay' && !filters.ledgerShowSkip) return false;
+    if (_only === 'rem') return r.k === 'sale' && r.got != null && r.left > 0;
+    if (_only === 'notax') return r.k === 'sale' && !taxSettled(_qOf(r.id) || {});
+    return true;
+  });
   const before = all.filter(r => !inR(r.d) && (r.d || '') < R.sd);
   /* ★ 정산 완료 줄은 잔액이 비어 있으므로(null) 건너뛰고 «마지막으로 값이 있는 줄»을 쓴다 */
   const _lastOf = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].bal != null) return arr[i].bal; return 0; };
@@ -11861,6 +11896,16 @@ function ledgerDetailHtml(client) {
       입금은 은행 기록에 «무슨 품목 대금인지»가 안 적혀 있어 분류로 나눌 수 없으므로, <b>입금·잔액(미수)은 «전체»에서만 보입니다.</b></span></div>` : '';
   const rc = (v, l) => `<button class="chip ${(filters.ledgerRange || 'all') === v ? 'active' : ''}" onclick="ledgerSetRange('${v}')">${l}</button>`;
   const money = (v, col) => `<td style="text-align:right;white-space:nowrap${col ? ';color:' + col : ''}">${v ? fmtWon(v) : '<span style="color:var(--bd2)">·</span>'}</td>`;
+  const E2 = '<td></td><td></td>';                     // 결제 상태 · 계산서 칸 (매출 줄이 아닐 때)
+  const taxCell = r => {
+    const q = _qOf(r.id) || {};
+    if (isDeductPay(q)) return '<span class="pill" style="background:#f3e8ff;color:#6d28d9;font-size:10.5px">시공비 차감</span>';
+    if (isCashRcpt(q)) return '<span class="pill p-done" style="font-size:10.5px">현금영수증</span>';
+    const T = _txBy[r.id] || [];
+    if (!T.length) return '<span class="pill" style="background:#fdecea;color:#c0341d;border:1px solid #f3c6c0;font-size:10.5px">미발행</span>';
+    return T.map(t => `<div style="font-size:11.5px;line-height:1.35;white-space:nowrap${t.voided ? ';text-decoration:line-through;color:var(--t3)' : ''}"><b>${esc((t.d || '').slice(2))}</b> 발행${/계약금$/.test(t.docNo || '') ? ' <span style="color:var(--t3)">(계약금)</span>' : ''}${t.voided ? ' · 취소' : ''}${t.mgt ? ` <button class="btn btn-sm btn-ghost" style="padding:0 4px" title="계산서 보기" onclick="event.stopPropagation();taxOpenDoc('${esc(t.mgt)}')"><i class="ti ti-external-link"></i></button>` : ''}`
+      + (t.nts ? `<div style="font-size:10.5px;color:var(--t3);font-family:monospace">${esc(t.nts)}</div>` : '') + '</div>').join('');
+  };
   const row = r => {
     /* ★ 초기화 기준일 — 여기서부터 다시 쌓는다 */
     if (r.k === 'reset') return `<tr style="background:#eaf1ff;border-top:2px solid #2f6fed">
@@ -11868,21 +11913,22 @@ function ledgerDetailHtml(client) {
       <td><span class="pill" style="background:#2f6fed;color:#fff"><i class="ti ti-refresh-dot"></i> 초기화</span></td>
       <td><b style="color:#1b4fb0">여기까지 정산 완료 — 아래 잔액부터 다시 시작</b>${r.memo ? ` <span style="color:var(--t3)">· ${esc(r.memo)}</span>` : ''}${r.by ? ` <span style="color:var(--t3)">· ${esc(r.by)}</span>` : ''}</td>
       ${money(0)}${money(0)}
-      <td style="text-align:right;white-space:nowrap;font-weight:800;color:#1b4fb0">${fmtWon(r.bal)}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap;font-weight:800;color:#1b4fb0">${fmtWon(r.bal)}</td>${E2}</tr>`;
     if (r.k === 'open') return `<tr style="background:#fff7e0">
       <td style="white-space:nowrap;color:var(--t3)">${esc((r.d || '').slice(2))}</td>
       <td><span class="pill" style="background:#ffeab8;color:#8a5a00"><i class="ti ti-history"></i> 이월</span></td>
       <td><b>앱 이전 잔액</b>${r.memo ? ` <span style="color:var(--t3)">· ${esc(r.memo)}</span>` : ''}</td>
       ${money(r.amt)}${money(0)}
-      <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td>${E2}</tr>`;
     if (r.k === 'sale') return `<tr>
       <td style="white-space:nowrap;color:var(--t3)">${esc((r.d || '').slice(2))}</td>
       <td><span class="pill p-gray">매출</span></td>
       <td><span style="cursor:pointer" onclick="openQuoteView('${r.id}')"><b>${esc(r.docNo)}</b>${r.site ? ` <span style="color:var(--t3)">· ${esc(r.site)}</span>` : ''}</span>
         ${r.rfA > 0 ? ` <span class="pill" style="background:#fdecea;color:#c0341d;border:1px solid #f3c6c0;font-size:10px" title="원래 ${fmtWon(r.full)}원에서 환불 ${fmtWon(r.rfA)}원을 뺀 금액입니다">${r.rfV ? '취소' : '환불 -' + fmtWon(r.rfA)} · 원래 ${fmtWon(r.full)}</span>` : ''}
-        ${_payTag(r)}${r.attn ? `<div style="font-size:11px;color:var(--t3);margin-top:1px"><i class="ti ti-user"></i> ${esc(r.attn)}</div>` : ''}</td>
+        ${r.attn ? `<div style="font-size:11px;color:var(--t3);margin-top:1px"><i class="ti ti-user"></i> ${esc(r.attn)}</div>` : ''}</td>
       ${money(r.amt)}${money(0)}
-      <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap;font-weight:800;color:#1b4fb0">${fmtWon(r.bal)}</td>
+      <td style="white-space:nowrap">${_payTag(r)}</td><td>${taxCell(r)}</td></tr>`;
     /* ★ 환불 — 매출·입금을 같이 되돌린 줄 (2026-10-17) */
     if (r.k === 'refund') return `<tr style="background:#fdf2f0">
       <td style="white-space:nowrap;color:#c0341d">${esc((r.d || '').slice(2))}</td>
@@ -11891,13 +11937,13 @@ function ledgerDetailHtml(client) {
         ${canLedger() ? `<button class="btn btn-sm btn-ghost" style="padding:1px 5px;margin-left:4px" title="어느 견적의 환불인지 지정" onclick="openRefundPick('${r.tid}')"><i class="ti ti-link"></i></button>` : ''}</td>
       <td style="text-align:right;white-space:nowrap;color:var(--t3)">${r.qid ? '<span style="color:#c0341d">반영됨</span>' : '<span style="color:var(--bd2)">·</span>'}</td>
       <td style="text-align:right;white-space:nowrap;font-weight:700;color:#c0341d">- ${fmtWon(r.amt)}</td>
-      <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td>${E2}</tr>`;
     if (r.k === 'tax') return `<tr style="background:#fbfaf7">
       <td style="white-space:nowrap;color:var(--t3)">${esc((r.d || '').slice(2))}</td>
       <td><span class="pill p-prog">계산서</span></td>
       <td style="color:var(--t2)">${esc(r.docNo)} 발행${r.nts ? ` <span style="color:var(--t3)">· 승인 ${esc(r.nts)}</span>` : ''}${r.mgt ? ` <button class="btn btn-sm btn-ghost" style="padding:1px 5px" onclick="taxOpenDoc('${esc(r.mgt)}')"><i class="ti ti-external-link"></i></button>` : ''}</td>
       <td style="text-align:right;white-space:nowrap;color:var(--t3)">(${fmtWon(r.amt)})</td>${money(0)}
-      <td style="text-align:right;white-space:nowrap;color:var(--t3)">${fmtWon(r.bal)}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap;color:var(--t3)">${fmtWon(r.bal)}</td>${E2}</tr>`;
     /* ★ 무시한 입금 — 흐리게 + 되돌리기 (미수·잔액에는 안 들어간다) */
     if (r.skip) return `<tr style="background:#f6f6f6;opacity:.6">
       <td style="white-space:nowrap;color:var(--t3)">${esc((r.d || '').slice(2))}</td>
@@ -11906,7 +11952,7 @@ function ledgerDetailHtml(client) {
         <span style="font-size:11px">· 견적과 무관한 돈으로 빼 둠</span>
         <button class="btn btn-sm btn-ghost" style="padding:1px 6px;margin-left:4px;font-size:11px" title="다시 미수 계산에 넣기" onclick="txSkipSet('${r.tid}',false)"><i class="ti ti-arrow-back-up"></i>되돌리기</button></td>
       ${money(0)}<td style="text-align:right;white-space:nowrap;color:var(--t3);text-decoration:line-through">${fmtWon(r.amt)}</td>
-      <td style="text-align:right;color:var(--bd2)">·</td></tr>`;
+      <td style="text-align:right;color:var(--bd2)">·</td>${E2}</tr>`;
     return `<tr style="background:var(--gl2,#f4fbf8)">
       <td style="white-space:nowrap;color:var(--t3)">${esc((r.d || '').slice(2))}</td>
       <td>${r.src === 'manual' ? '<span class="pill p-prog">직접</span>' : '<span class="pill p-done">입금</span>'}</td>
@@ -11915,7 +11961,7 @@ function ledgerDetailHtml(client) {
         <button class="btn btn-sm btn-ghost" style="padding:1px 5px;margin-left:2px" title="앱에 없는 견적의 대금 — 미수 계산에서 빼기" onclick="txSkipSet('${r.tid}',true)"><i class="ti ti-eye-off"></i></button>
         ${_pinTag(r)}</td>
       ${money(0)}<td style="text-align:right;white-space:nowrap;font-weight:700;color:var(--gd)">${fmtWon(r.amt)}</td>
-      <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap;font-weight:800;color:#1b4fb0">${fmtWon(r.bal)}</td>${E2}</tr>`;
   };
   /* 분류를 골랐을 때의 줄 — 매출·계산서만, 잔액 칸 없이 */
   const rowCat = r => {
@@ -11952,7 +11998,7 @@ function ledgerDetailHtml(client) {
       <div class="stat"><div class="ic g"><i class="ti ti-file-text"></i></div><div class="v" style="font-size:18px">${fmtWon(sale)}</div><div class="l">확정 매출</div></div>
       <div class="stat"><div class="ic b"><i class="ti ti-cash"></i></div><div class="v" style="font-size:18px">${fmtWon(pay)}</div><div class="l">받은 돈</div><div class="s">${sale > 0 ? Math.min(100, Math.round(pay / sale * 100)) : 0}%${extra > 0 ? ' · 선입금 ' + fmtWon(extra) : ''}</div></div>
       <div class="stat"><div class="ic r"><i class="ti ti-cash-off"></i></div><div class="v" style="font-size:18px;color:${rem > 0 ? 'var(--red-t)' : 'var(--gd)'}">${fmtWon(rem)}</div><div class="l">${rem > 0 ? '미수금' : '완납'}</div></div>
-      <div class="stat"><div class="ic b"><i class="ti ti-file-invoice"></i></div><div class="v" style="font-size:18px">${fmtWon(taxAmt)}</div><div class="l">계산서 발행</div><div class="s">${noTaxAmt ? '미발행 ' + fmtWon(noTaxAmt) : '전부 발행'}</div></div>
+      <div class="stat"><div class="ic b"><i class="ti ti-file-invoice"></i></div><div class="v" style="font-size:18px;color:${_noTaxL.length ? 'var(--red-t)' : 'var(--t2)'}">${_noTaxL.length}건</div><div class="l">계산서 미발행</div><div class="s">${noTaxAmt ? fmtWon(noTaxAmt) + '원' : '전부 발행'} · 발행 ${fmtWon(taxAmt)}</div></div>
     </div>
     ${extra > 0 ? `<div class="banner" style="margin-bottom:10px;font-size:12px;background:#fffaf0;border:1px solid #f0d090;color:#8a5a00;align-items:flex-start"><i class="ti ti-alert-triangle" style="margin-top:2px"></i><span style="flex:1;min-width:0">
       매출보다 <b>${fmtWon(extra)}원</b>이 더 들어왔습니다 (<b>과입</b>). 앱에 견적을 안 올린 거래의 대금이거나 선입금입니다 — 미수를 마이너스로 만들지 않고 따로 둡니다.
@@ -11960,20 +12006,25 @@ function ledgerDetailHtml(client) {
       <b style="color:#b42318">통장 내역에서 지우는 것으로는 빠지지 않습니다</b> — 은행에서 다시 받아오면 되살아나기 때문입니다.</div>
       <div style="margin-top:7px"><button class="btn btn-sm" style="background:#fff" onclick="openExtraFix(${JSON.stringify(client).replace(/"/g, '&quot;')})"><i class="ti ti-eye-off"></i> 과입 정리하기</button></div></span></div>` : ''}
     ${catChips}
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:9px">${catChips ? '<span style="font-size:11px;color:var(--t3);width:38px;flex:none">기간</span>' : ''}${rc('all', '전체')}${rc('3m', '최근 3개월')}${rc('tm', '이번 달')}${rc('lm', '지난 달')}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:9px">${catChips ? '<span style="font-size:11px;color:var(--t3);width:38px;flex:none">기간</span>' : ''}${rc('all', '전체')}${rc('3m', '최근 3개월')}${rc('tm', '이번 달')}${rc('lm', '지난 달')}
+      ${catOn ? '' : `<span style="width:1px;height:20px;background:var(--bd2);margin:0 3px"></span>
+      <button class="chip ${_only === 'rem' ? 'active' : ''}" onclick="ledgerSetOnly('rem')"><i class="ti ti-cash-off" style="color:${_only === 'rem' ? 'inherit' : 'var(--red-t)'}"></i> 미수 견적만 <b>${_remN}</b></button>
+      <button class="chip ${_only === 'notax' ? 'active' : ''}" onclick="ledgerSetOnly('notax')"><i class="ti ti-file-alert"></i> 계산서 미발행만 <b>${_noTaxL.length}</b></button>
+      ${_skipN ? `<button class="chip ${filters.ledgerShowSkip ? 'active' : ''}" onclick="ledgerToggleSkip()"><i class="ti ti-eye${filters.ledgerShowSkip ? '' : '-off'}"></i> 무시한 입금 ${filters.ledgerShowSkip ? '숨기기' : '보기'} <b>${_skipN}</b></button>` : ''}`}</div>
     ${rsNote}${obNote}${catNote}
     ${catOn ? catTable : `<div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th style="width:58px">날짜</th><th style="width:56px">구분</th><th>내용</th>
-        <th style="text-align:right;width:92px">매출</th><th style="text-align:right;width:92px">입금</th><th style="text-align:right;width:98px">잔액(미수)</th></tr></thead>
+      <thead><tr><th style="width:58px">날짜</th><th style="width:56px">구분</th><th>견적번호 · 입금자 · 내용</th>
+        <th style="text-align:right;width:92px">매출</th><th style="text-align:right;width:92px">입금</th><th style="text-align:right;width:98px">잔액</th>
+        <th style="width:150px">결제 상태</th><th style="width:170px">계산서</th></tr></thead>
       <tbody>
-        ${(R.sd !== '0000-00-00' && before.length) ? `<tr style="background:var(--soft)"><td colspan="5" style="color:var(--t2)"><i class="ti ti-corner-down-right"></i> 이월 (${esc(R.sd)} 이전)</td>
-          <td style="text-align:right;font-weight:800">${fmtWon(openBal)}</td></tr>` : ''}
+        ${(R.sd !== '0000-00-00' && before.length && !_only) ? `<tr style="background:var(--soft)"><td colspan="5" style="color:var(--t2)"><i class="ti ti-corner-down-right"></i> 이월 (${esc(R.sd)} 이전)</td>
+          <td style="text-align:right;font-weight:800">${fmtWon(openBal)}</td>${E2}</tr>` : ''}
         ${(() => {
           /* ★ 정산 완료(초기화 이전) 줄은 흐리게 접어 둔다 — 합계·잔액에는 안 들어간다 */
           const oldR = shown.filter(r => r.old), newR = shown.filter(r => !r.old);
-          if (!shown.length) return `<tr><td colspan="6" style="text-align:center;color:var(--t3);padding:18px">이 기간에 내역이 없습니다</td></tr>`;
+          if (!shown.length) return `<tr><td colspan="8" style="text-align:center;color:var(--t3);padding:18px">${_only === 'rem' ? '미수가 남은 견적이 없습니다' : (_only === 'notax' ? '계산서 안 끊은 견적이 없습니다' : '이 기간에 내역이 없습니다')}</td></tr>`;
           const head = oldR.length ? `<tr style="background:#f3f4f6;cursor:pointer" onclick="ledgerOldToggle()">
-            <td colspan="6" style="color:var(--t3);font-size:12px;padding:8px 10px">
+            <td colspan="8" style="color:var(--t3);font-size:12px;padding:8px 10px">
               <i class="ti ti-chevron-${_ldgOldOpen ? 'down' : 'right'}" id="ldg-old-ic"></i>
               <b>정산 완료</b> — ${esc(_rsD)} 이전 ${oldR.length}건
               <span style="color:var(--t3)">(매출 ${fmtWon(oldR.filter(r => r.k === 'sale').reduce((a, r) => a + r.amt, 0))} · 입금 ${fmtWon(oldR.filter(r => r.k === 'pay').reduce((a, r) => a + r.amt, 0))})</span>
@@ -11990,10 +12041,11 @@ function ledgerDetailHtml(client) {
         <tr style="background:var(--soft);font-weight:800"><td colspan="3">합계</td>
           <td style="text-align:right">${fmtWon(shown.filter(r => !r.old && r.k === 'sale').reduce((s, r) => s + r.amt, 0))}</td>
           <td style="text-align:right;color:var(--gd)">${fmtWon(_lgPaySum(shown))}</td>
-          <td style="text-align:right;color:${_lastBal > 0 ? 'var(--red-t)' : 'var(--gd)'}">${fmtWon(_lastBal)}</td></tr>
+          <td style="text-align:right;color:${_lastBal > 0 ? 'var(--red-t)' : 'var(--gd)'}">${fmtWon(_lastBal)}</td>
+          <td colspan="2" style="font-size:11.5px;color:var(--t3);font-weight:600">${_only ? (_only === 'rem' ? '미수 견적만 보는 중' : '계산서 미발행만 보는 중') : (Math.abs(_lastBal - rem) < 1 ? '← 최종 잔액 = 미수금' : '')}</td></tr>
       </tbody>
     </table></div>
-    <div style="font-size:11.5px;color:var(--t3);margin-top:7px">잔액 = 확정 매출 누계 − 입금 누계. 세금계산서 줄은 발행 사실만 표시하고 잔액에는 영향을 주지 않습니다.
+    <div style="font-size:11.5px;color:var(--t3);margin-top:7px">잔액 = 확정 매출 누계 − 입금 누계. 세금계산서는 매출 줄 오른쪽 «계산서» 칸에 발행일·국세청 승인번호로 표시합니다. 견적번호를 누르면 견적서가 열립니다.
       <br>★ 건건이 결제하는 거래처는 <i class="ti ti-link"></i> 를 눌러 <b>입금과 견적을 직접 짝지어</b> 두세요 — 그 돈은 날짜 순서와 상관없이 그 견적에만 붙습니다.
       ${extra > 0 ? '<br>입금이 매출보다 많아 잔액이 마이너스로 내려가 있습니다 — 위 <b>미수금</b>은 0으로 보고, 넘는 돈은 <b>선입금</b>으로 따로 셉니다.' : ''}</div>`}`;
 }
@@ -16379,6 +16431,16 @@ function _ldSheet(XS, aoa, meta, opt) {
   return ws;
 }
 async function ledgerXlsx() {
+  /* ══════════════════════════════════════════════════════════
+     ★★ 거래처 원장 엑셀 — 새 양식 (2026-12-10)
+     사용자: *"계산서 발행한 거를 한 줄로 하지 말고 … 매출(해당 견적서) 옆에 상태 / 계산서 발행 여부
+              (발행했으면 날짜와 국세청 넘버) / 가시성 있게 엑셀파일 양식도 전체적인 디자인"*
+     · 맨 위: 제목 + 숫자 카드 4칸 (확정 매출 · 받은 돈 · 미수금 · 계산서 미발행)
+     · 원장 표: 날짜 · 구분 · 견적번호/입금자 · 현장/품목 · 매출 · 입금 · 잔액 · 결제 상태 · 계산서 발행일 · 국세청 승인번호
+       — 계산서는 따로 한 줄로 쓰지 않고 그 견적 줄에 붙인다. 무시한 입금은 넣지 않는다.
+     · 둘째 장: «미수 견적» 만 (거래처에 보내기 좋게)
+     · 잔액·합계·카드는 수식 + 계산된 값(어떤 프로그램으로 열어도 같은 숫자). 음수는 빨간 마이너스.
+     ══════════════════════════════════════════════════════════ */
   if (!canLedger()) { toast('거래처 원장 권한이 없습니다'); return; }
   const client = String(filters.ledgerClient || '').trim();
   if (!client) { toast('거래처를 먼저 여세요'); return; }
@@ -16391,111 +16453,171 @@ async function ledgerXlsx() {
 
   const M = clientMoneyOf(client);
   const _rs = clientReset(client);
-  const saleN = rows.filter(r => r.k === 'sale').length;
-  const payN = rows.filter(r => r.k === 'pay' && !r.skip).length;
-  const taxN = rows.filter(r => r.k === 'tax').length;
-  const taxAmt = rows.filter(r => r.k === 'tax').reduce((a, r) => a + r.amt, 0);
-  const noTax = (state.quotes || []).filter(q => !!q.ordered && (q.client || '').trim() === client && !taxSettled(q) && !quoteVoided(q));
-  const noTaxAmt = noTax.reduce((a, q) => a + Math.round(+q.total || 0), 0);
+  const qOf = id => (state.quotes || []).find(x => x.id === id) || {};
+  const txBy = {}; rows.filter(r => r.k === 'tax').forEach(r => { (txBy[r.id] || (txBy[r.id] = [])).push(r); });
+  const saleN = rows.filter(r => r.k === 'sale' && !r.old).length;
+  const payN = rows.filter(r => r.k === 'pay' && !r.skip && !r.old).length;
+  const skipN = rows.filter(r => r.k === 'pay' && r.skip).length;
+  const noTaxRows = rows.filter(r => r.k === 'sale' && !r.old && !taxSettled(qOf(r.id)) && !quoteVoided(qOf(r.id)));
+  const noTaxAmt = noTaxRows.reduce((a, r) => a + Math.round(+r.amt || 0), 0);
   const openAmt = Math.round(+M.opening || 0);
-
-  const aoa = [[''], [''], []];
+  const extraAmt = Math.round(+M.extra || 0);
+  const NC = 10;
+  const HEAD = ['날짜', '구분', '견적번호 · 입금자', '현장 · 품목', '매출', '입금', '잔액', '결제 상태', '계산서 발행일', '국세청 승인번호'];
+  const blank = () => new Array(NC).fill('');
+  const aoa = [blank(), blank(), blank()];
   const meta = ['title', 'sub', 'gap'];
   const fx = [];
-  const push = (row, k) => { aoa.push(row); meta.push(k); return aoa.length; };   // 1부터 세는 엑셀 줄번호
+  const push = (row, k) => { const a = blank(); row.forEach((v, i) => { a[i] = (v === 0) ? 0 : (v == null ? '' : v); }); aoa.push(a); meta.push(k); return aoa.length; };
   const F = (n, c, f) => fx.push({ r: n - 1, c: c, f: f });
-  const E8 = (a, b, c2, d, e, f, g, h) => [a || '', b === 0 ? 0 : (b || ''), c2 === 0 ? 0 : (c2 || ''), d || '', e === 0 ? 0 : (e || ''), f === 0 ? 0 : (f || ''), g === 0 ? 0 : (g || ''), h || ''];
+  const itemsOf = q => { const its = (q.items || []).filter(i => i && i.name && !i.extra).map(i => i.name + (i.qty ? ' ' + i.qty : ''));
+    return its.slice(0, 2).join(', ') + (its.length > 2 ? ' 외 ' + (its.length - 2) : ''); };
+  const statusOf = r => { if (r.got == null) return ''; const t = Math.round(+r.amt || 0);
+    return (t > 0 && r.got >= t) ? '완납' : (r.got > 0 ? ('일부 · 남은 ' + fmtWon(r.left)) : '미결제'); };
 
-  /* ── ① 요약 ── */
-  push(E8('항목', '건수', '금액', '설명'), 'sumhead');
-  const rSale = push(E8('확정 매출', saleN, '', '앱에 올린 확정 견적 합계'), 'sumrow');
-  const rPay = push(E8('받은 돈', payN, '', '통장에 들어온 이 거래처 입금'), 'sumrow');
-  const rOpen = openAmt ? push(E8('이월 잔액', '', openAmt, '앱 이전 거래의 남은 미수'), 'sumrow') : 0;
-  /* ★ 2026-12-09 — 사용자: *"통합관리에서 나오는 미수랑 엑셀로 다운 받았을 때 미수 금액이 달라지는데"*
-     앱 화면의 미수 = «아직 안 받은 견적 합계»(clientMoneyOf().rem — 입금을 견적에 날짜 순서대로 붙여서 계산).
-     예전 엑셀은 «매출 − 받은 돈» 을 미수로 적어서, 어느 견적에도 못 붙은 입금(선입금·앱 이전 거래 대금)이
-     있는 거래처는 미수가 그만큼 적게 나왔다 (이레석재산업: 화면 3,953,180 / 엑셀 1,737,340).
-     이제 엑셀도 화면과 같은 미수를 쓰고, 못 붙은 입금은 따로 한 줄로 보여 준다:
-       미수금 = 매출 (+이월) − 받은 돈 + 견적에 못 붙은 입금   (= 화면 미수) */
-  const rRem = push(E8('미수금 (앱 화면과 같음)', '', '', '아직 안 받은 견적 합계 = 매출' + (openAmt ? ' + 이월' : '') + ' − 받은 돈 + 견적에 못 붙은 입금'), 'sumred');
-  const rExtra = push(E8('견적에 못 붙은 입금', '', Math.round(+M.extra || 0), '들어왔지만 어느 견적에도 못 붙인 돈 (선입금·앱 이전 거래 대금 등) — 미수에서 빼지 않음'), 'sumrow');
-  const rBal = push(E8('원장 잔액 (매출 − 입금)', '', '', '아래 잔액 칸 마지막 값 · 미수금 − 견적에 못 붙은 입금'), 'sumrow');
-  const rTax = push(E8('계산서 발행', taxN, taxAmt, ''), 'sumrow');
-  const rNoTax = push(E8('계산서 미발행', noTax.length, noTaxAmt, ''), 'sumrow');
+  /* ── ① 숫자 카드 (두 줄: 이름 / 값) ── */
+  const kL = push(['확정 매출 · ' + saleN + '건', '', '받은 돈 · ' + payN + '건', '', '미수금', '', '', '계산서 미발행', '', ''], 'kpiL');
+  const kV = push([], 'kpiV');
+  const notes = [];
+  if (skipN) notes.push('무시 처리한 입금 ' + skipN + '건은 넣지 않았습니다');
+  if (extraAmt) notes.push('견적에 못 붙은 입금 ' + fmtWon(extraAmt) + '원은 미수에서 빼지 않았습니다 (선입금·앱 이전 거래 대금 등)');
+  if (openAmt && !_rs) notes.push('이월 잔액 ' + fmtWon(openAmt) + '원 포함');
+  if (_rs) notes.push(_rs.date + ' 까지 정산 완료 — 그 이전 줄은 회색이고 잔액에 안 들어갑니다');
+  notes.push('잔액·합계는 수식입니다 — 금액을 고치면 끝까지 따라옵니다');
+  push(['※ ' + notes.join(' · ')], 'note');
   push([], 'gap');
 
-  /* ── ② 원장 상세 ── */
-  const headRow = push(LD_HEAD.slice(), 'head');
-  const d0 = aoa.length + 1;
-  let prevBal = 0;                                  // 잔액이 들어 있는 마지막 줄
-  let sumFrom = 0;                                  // ★ 합계는 «정산 완료» 이후 줄부터만 센다
+  /* ── ② 원장 표 ── */
+  const headRow = push(HEAD.slice(), 'head');
+  let prevBal = 0, sumFrom = 0;
+  const statusCells = [];                                   // [행번호, 상태] — 색칠용
   rows.forEach(r => {
-    /* ★ 2026-12-09 — 사용자: *"원장에서 무시한 거 엑셀파일에 안 들어가게"* — 무시한 입금은 줄째 뺀다 (미수·잔액에도 원래 안 들어감) */
-    if (r.skip && r.k !== 'sale' && r.k !== 'tax' && r.k !== 'refund' && r.k !== 'open' && r.k !== 'reset') return;
+    if (r.k === 'tax') return;                              // ★ 계산서는 매출 줄에 붙인다
+    if (r.k === 'pay' && r.skip) return;                    // ★ 무시한 입금은 뺀다
     const dt = String(r.d || '');
-    let kind = 'sale', g1 = '', g2 = '', g3 = '', sale = '', pay = '', st = '';
-    if (r.k === 'open') { kind = 'open'; g1 = '이월'; g2 = ''; g3 = '앱 이전 잔액' + (r.memo ? ' · ' + r.memo : ''); sale = r.amt; }
-    else if (r.k === 'reset') { kind = 'reset'; g1 = '초기화'; g3 = '여기까지 정산 완료 — 아래 잔액부터 다시 시작' + (r.memo ? ' · ' + r.memo : ''); st = r.by || ''; }
+    let kind = 'sale', c2 = '', c3 = '', sale = '', pay = '', st = '', td = '', nts = '';
+    if (r.k === 'open') { kind = 'open'; c2 = '이월'; c3 = '앱 이전 잔액' + (r.memo ? ' · ' + r.memo : ''); sale = r.amt; }
+    else if (r.k === 'reset') { kind = 'reset'; c2 = '초기화'; c3 = '여기까지 정산 완료 — 아래 잔액부터 다시 시작' + (r.memo ? ' · ' + r.memo : ''); }
     else if (r.k === 'sale') {
-      kind = r.old ? 'oldrow' : 'sale'; g1 = '매출'; g2 = r.docNo || '';
-      g3 = [r.site || '', r.attn ? ('수신 ' + r.attn) : '',
+      const q = qOf(r.id);
+      kind = r.old ? 'oldrow' : 'sale';
+      c3 = [r.site || '', itemsOf(q), r.attn ? ('수신 ' + r.attn) : '',
         (r.rfA > 0 ? (r.rfV ? ('★ 환불로 통째 취소 — 원래 ' + fmtWon(r.full) + '원') : ('★ 환불 ' + fmtWon(r.rfA) + '원 뺀 금액 — 원래 ' + fmtWon(r.full) + '원')) : '')
       ].filter(Boolean).join(' · ');
-      sale = r.amt;
-      if (r.got != null) {
-        const tot = Math.round(+r.amt || 0);
-        st = (tot > 0 && r.got >= tot) ? '완납' : (r.got > 0 ? ('입금 ' + fmtWon(r.got) + ' · 남은 ' + fmtWon(r.left)) : '미결제');
-      }
-    } else if (r.k === 'tax') {
-      kind = r.old ? 'oldrow' : 'tax'; g1 = '계산서'; g2 = r.docNo || ''; g3 = '세금계산서 발행' + (r.nts ? (' · 승인 ' + r.nts) : '');
-      st = fmtWon(r.amt) + ' 발행';
+      sale = r.amt; st = statusOf(r);
+      const T = txBy[r.id] || [];
+      if (isDeductPay(q)) td = '시공비 차감';
+      else if (isCashRcpt(q)) td = '현금영수증';
+      else if (T.length) { td = T.map(t => (t.d || '') + (/계약금$/.test(t.docNo || '') ? ' (계약금)' : '') + (t.voided ? ' 취소' : '')).join('\n'); nts = T.map(t => t.nts || '').filter(Boolean).join('\n'); }
+      else td = '미발행';
+      const n0 = push([dt, '매출', r.docNo || '', c3, sale, '', '', st, td, nts], kind);
+      if (!r.old) statusCells.push(n0);
+      if (r.old) return;
+      if (!sumFrom) sumFrom = n0;
+      F(n0, 6, (prevBal ? ('N(G' + prevBal + ')') : '0') + '+N(E' + n0 + ')-N(F' + n0 + ')'); prevBal = n0;
+      return;
     } else if (r.k === 'refund') {
       kind = r.old ? 'oldrow' : 'refund';
-      g1 = r.qid ? (r.vd ? '취소(환불)' : '환불') : '과입반환';
-      g2 = r.payer || '(적요 없음)';
-      g3 = r.qid ? (r.docNo + (r.vd ? ' 통째 취소 — 매출 전액 차감' : ' 환불 — 매출에서 차감'))
-        : '견적에 연결 안 됨 — 더 들어온 돈 반환 (매출은 그대로)';
-      pay = -r.amt;                                                // ★ 받은 돈에서 뺀다
-      st = r.cat || '';
-    } else if (r.skip) {
-      kind = 'skip'; g1 = '무시'; g2 = r.payer || '(이름 없음)'; g3 = '견적과 무관한 돈으로 빼 둠';
-      st = '무시 ' + fmtWon(r.amt) + ' — 미수 계산에서 제외';
+      c2 = r.qid ? (r.vd ? '취소(환불)' : '환불') : '과입반환';
+      c3 = r.qid ? ((r.docNo || '') + (r.vd ? ' 통째 취소 — 매출 전액 차감' : ' 환불 — 매출에서 차감')) : '견적에 연결 안 됨 — 더 들어온 돈 반환 (매출은 그대로)';
+      pay = -r.amt; st = r.cat || '';
+      const n1 = push([dt, c2, r.payer || '(적요 없음)', c3, '', pay, '', st, '', ''], kind);
+      if (r.old) return; if (!sumFrom) sumFrom = n1;
+      F(n1, 6, (prevBal ? ('N(G' + prevBal + ')') : '0') + '+N(E' + n1 + ')-N(F' + n1 + ')'); prevBal = n1; return;
     } else {
-      kind = r.old ? 'oldrow' : 'pay'; g1 = (r.src === 'manual') ? '직접입금' : '입금';
-      g2 = r.payer || '(이름 없음)'; g3 = r.bankNm || '';
-      pay = r.amt;
-      const pq = r.pin ? (state.quotes || []).find(x => x.id === r.pin) : null;
-      if (pq) st = '→ ' + (pq.docNo || '') + ' 대금으로 지정';
+      kind = r.old ? 'oldrow' : 'pay'; c2 = (r.src === 'manual') ? '직접입금' : '입금';
+      const pq = r.pin ? qOf(r.pin) : null;
+      const n2 = push([dt, c2, r.payer || '(이름 없음)', (r.bankNm || '') + ' 입금' + (pq && pq.docNo ? ' → ' + pq.docNo + ' 대금' : ''), '', r.amt, '', '', '', ''], kind);
+      if (r.old) return; if (!sumFrom) sumFrom = n2;
+      F(n2, 6, (prevBal ? ('N(G' + prevBal + ')') : '0') + '+N(E' + n2 + ')-N(F' + n2 + ')'); prevBal = n2; return;
     }
-    const n = push(E8(dt, g1, g2, g3, sale, pay, '', st), kind);
-    if (r.old) return;                                             // 정산 끝난 줄은 잔액을 비운다
-    if (!sumFrom) sumFrom = n;                                     // ★ 여기서부터 합계에 넣는다
+    const n = push([dt, c2, '', c3, sale, pay, '', st, '', ''], kind);
+    if (r.old) return;
+    if (!sumFrom) sumFrom = n;
     if (r.k === 'reset') { aoa[n - 1][6] = Math.round(+r.amt || 0); prevBal = n; return; }
     F(n, 6, (prevBal ? ('N(G' + prevBal + ')') : '0') + '+N(E' + n + ')-N(F' + n + ')');
     prevBal = n;
   });
   const d1 = aoa.length;
-  const totRow = push(E8('', '합계', '', client + ' 누계', '', '', '', (_rs ? (_rs.date + ' 이후') : '전체 기간')), 'tot');
-  const sf = sumFrom || d0;
+  const sf = sumFrom || (headRow + 1);
+  const totRow = push(['합계', '', (_rs ? (_rs.date + ' 이후') : '전체 기간'), client + ' 누계', '', '', '', '← 최종 미수', '', ''], 'tot');
   F(totRow, 4, 'SUM(E' + sf + ':E' + d1 + ')');
   F(totRow, 5, 'SUM(F' + sf + ':F' + d1 + ')');
   F(totRow, 6, prevBal ? ('N(G' + prevBal + ')') : '0');
-
-  /* ── ③ 요약을 아래 상세에 붙여 둔다 (고치면 따라온다) ── */
-  F(rSale, 2, 'N(E' + totRow + ')');
-  F(rPay, 2, 'N(F' + totRow + ')');
-  const _ob = openAmt ? ('+N(C' + rOpen + ')') : '';
-  F(rRem, 2, 'MAX(0,N(C' + rSale + ')' + _ob + '-N(C' + rPay + ')+N(C' + rExtra + '))');
-  F(rBal, 2, 'N(G' + totRow + ')');
+  /* 카드 값 — 아래 합계에 붙여 둔다. 미수 = 매출 (+이월) − 받은 돈 + 견적에 못 붙은 입금 (= 앱 화면 미수) */
+  F(kV, 0, 'N(E' + totRow + ')');
+  F(kV, 2, 'N(F' + totRow + ')');
+  F(kV, 4, 'MAX(0,N(A' + kV + ')' + ((openAmt && !_rs) ? '+' + openAmt : '') + (_rs ? '+' + Math.round(+_rs.bal || 0) : '') + '-N(C' + kV + ')' + (extraAmt ? '+' + extraAmt : '') + ')');
+  aoa[kV - 1][7] = noTaxRows.length;
 
   aoa[0][0] = '거래처 원장 — ' + client;
-  aoa[1][0] = '출력일 ' + todayStr() + ' · 확정 매출 ' + saleN + '건 ' + fmtWon(M.sale) + ' · 입금 ' + payN + '건 ' + fmtWon(M.paid)
-    + ' · 미수 ' + fmtWon(M.rem) + (M.extra ? (' · 견적에 못 붙은 입금 ' + fmtWon(M.extra)) : '')
-    + (_rs ? ('   ※ ' + _rs.date + ' 까지 정산 완료 — 그 이전 줄은 회색이고 잔액에 안 들어갑니다') : '')
-    + '   (잔액·합계는 수식입니다 — 금액을 고치면 끝까지 따라옵니다)';
+  aoa[0][7] = '다우세라믹앤석재';
+  aoa[1][0] = '출력일 ' + todayStr() + ' · 미수 ' + fmtWon(M.rem) + '원' + (noTaxRows.length ? ' · 계산서 미발행 ' + noTaxRows.length + '건 ' + fmtWon(noTaxAmt) + '원' : '');
+
+  const Z = '#,##0;[Red]\\-#,##0;\\-';
+  const ws = _ldSheet(XS, aoa, meta, {
+    fx: fx, filterRow: headRow - 1, head: HEAD, z: Z,
+    wch: [11, 8, 17, 40, 13, 13, 14, 18, 13, 27],
+    center: { 0: 1, 1: 1, 7: 1, 8: 1 }, right: { 4: 1, 5: 1, 6: 1 }, wrap: { 3: 1, 8: 1, 9: 1 },
+    tint: { 6: 'FFF7FAFF' }, boldCol: 6
+  });
+  /* ── 꾸미기: 제목·카드·상태 색 ── */
+  const A = (r, c) => { const a = XS.utils.encode_cell({ r: r, c: c }); if (!ws[a]) ws[a] = { t: 's', v: '' }; return ws[a]; };
+  const NAVY = 'FF1F3A5F', GREEN = 'FF2E7D5B', RED = 'FFC0341D', GRAY = 'FF6B7680';
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }, { s: { r: 0, c: 7 }, e: { r: 0, c: 9 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } }];
+  A(0, 0).s = { font: { sz: 17, bold: true, color: { rgb: NAVY } }, alignment: { vertical: 'center' } };
+  A(0, 7).s = { font: { sz: 9, color: { rgb: GRAY } }, alignment: { horizontal: 'right', vertical: 'bottom' } };
+  A(1, 0).s = { font: { sz: 9.5, color: { rgb: GRAY } }, alignment: { vertical: 'center' } };
+  const cards = [[0, 1, NAVY], [2, 3, GREEN], [4, 6, RED], [7, 9, GRAY]];
+  const wb1 = { style: 'thin', color: { rgb: 'FFFFFFFF' } };
+  cards.forEach(([c0, c1, col]) => {
+    ws['!merges'].push({ s: { r: kL - 1, c: c0 }, e: { r: kL - 1, c: c1 } }, { s: { r: kV - 1, c: c0 }, e: { r: kV - 1, c: c1 } });
+    for (let c = c0; c <= c1; c++) {
+      A(kL - 1, c).s = { fill: { patternType: 'solid', fgColor: { rgb: col } }, font: { sz: 9.5, bold: true, color: { rgb: 'FFFFFFFF' } }, alignment: { horizontal: 'center', vertical: 'center' }, border: { left: wb1, right: wb1 } };
+      const v = A(kV - 1, c);
+      v.s = { fill: { patternType: 'solid', fgColor: { rgb: 'FFF7F9FB' } }, font: { sz: 15, bold: true, color: { rgb: col } }, alignment: { horizontal: 'center', vertical: 'center' }, border: { left: wb1, right: wb1, bottom: { style: 'medium', color: { rgb: col } } } };
+      v.z = (c0 === 7) ? '0"건"' : '#,##0"원";[Red]\\-#,##0"원";"0원"';
+    }
+  });
+  ws['!merges'].push({ s: { r: kV, c: 0 }, e: { r: kV, c: 9 } });
+  for (let c = 0; c < NC; c++) A(kV, c).s = { font: { sz: 8.5, color: { rgb: GRAY } }, alignment: { vertical: 'center', wrapText: true } };
+  /* 결제 상태 · 계산서 칸 색 */
+  statusCells.forEach(n => {
+    const s7 = A(n - 1, 7), s8 = A(n - 1, 8), s9 = A(n - 1, 9);
+    const v = String(s7.v || '');
+    const base = Object.assign({}, s7.s || {});
+    if (v === '완납') s7.s = Object.assign(base, { fill: { patternType: 'solid', fgColor: { rgb: 'FFE6F4EC' } }, font: { sz: 9.5, bold: true, color: { rgb: GREEN } } });
+    else if (v.indexOf('일부') === 0) s7.s = Object.assign(base, { fill: { patternType: 'solid', fgColor: { rgb: 'FFFFF4DC' } }, font: { sz: 9.5, bold: true, color: { rgb: 'FF9A6200' } } });
+    else if (v === '미결제') s7.s = Object.assign(base, { fill: { patternType: 'solid', fgColor: { rgb: 'FFFDECEA' } }, font: { sz: 9.5, bold: true, color: { rgb: RED } } });
+    if (String(s8.v || '') === '미발행') s8.s = Object.assign({}, s8.s || {}, { font: { sz: 9.5, bold: true, color: { rgb: RED } } });
+    s9.s = Object.assign({}, s9.s || {}, { font: { sz: 8.5, color: { rgb: GRAY } } });
+    const s2 = A(n - 1, 2); s2.s = Object.assign({}, s2.s || {}, { font: { sz: 10, bold: true } });
+  });
+  const rowsH = []; rowsH[0] = { hpt: 28 }; rowsH[1] = { hpt: 16 }; rowsH[2] = { hpt: 6 }; rowsH[kL - 1] = { hpt: 18 }; rowsH[kV - 1] = { hpt: 30 }; rowsH[kV] = { hpt: 26 }; rowsH[headRow - 1] = { hpt: 22 }; rowsH[totRow - 1] = { hpt: 24 };
+  ws['!rows'] = rowsH;
+
+  /* ── ③ 둘째 장: 미수 견적 ── */
+  const open = rows.filter(r => r.k === 'sale' && !r.old && r.got != null && r.left > 0);
+  const H2 = ['견적일', '견적번호', '현장 · 품목', '견적 금액', '입금', '미수', '계산서 발행일', '국세청 승인번호'];
+  const aoa2 = [['미수 견적 — ' + client, '', '', '', '', '', '', ''], ['출력일 ' + todayStr() + ' · ' + open.length + '건', '', '', '', '', '', '', ''], ['', '', '', '', '', '', '', ''], H2.slice()];
+  const meta2 = ['title', 'sub', 'gap', 'head'];
+  const fx2 = [];
+  open.forEach(r => {
+    const q = qOf(r.id), T = txBy[r.id] || [];
+    const n = aoa2.push([r.d || '', r.docNo || '', [r.site || '', itemsOf(q)].filter(Boolean).join(' · '), Math.round(+r.amt || 0), Math.round(+r.got || 0), '',
+      T.length ? T.map(t => t.d || '').join('\n') : (isCashRcpt(q) ? '현금영수증' : (isDeductPay(q) ? '시공비 차감' : '미발행')), T.map(t => t.nts || '').filter(Boolean).join('\n')]);
+    meta2.push('sale');
+    fx2.push({ r: n - 1, c: 5, f: 'D' + n + '-E' + n });
+  });
+  const t2 = aoa2.push(['합계', '', open.length + '건', '', '', '', '', '']); meta2.push('tot');
+  if (open.length) { fx2.push({ r: t2 - 1, c: 3, f: 'SUM(D5:D' + (t2 - 1) + ')' }, { r: t2 - 1, c: 4, f: 'SUM(E5:E' + (t2 - 1) + ')' }, { r: t2 - 1, c: 5, f: 'SUM(F5:F' + (t2 - 1) + ')' }); }
+  const ws2 = _ldSheet(XS, aoa2, meta2, { fx: fx2, head: H2, z: Z, wch: [11, 15, 42, 13, 12, 13, 13, 27],
+    center: { 0: 1, 1: 1, 6: 1 }, right: { 3: 1, 4: 1, 5: 1 }, wrap: { 2: 1, 6: 1, 7: 1 }, tint: { 5: 'FFFDF4F2' }, boldCol: 5 });
+  for (let r = 4; r < t2 - 1; r++) { const a = XS.utils.encode_cell({ r: r, c: 5 }); if (ws2[a]) ws2[a].s = Object.assign({}, ws2[a].s, { font: { sz: 10, bold: true, color: { rgb: RED } } }); }
 
   const wb = XS.utils.book_new();
-  XS.utils.book_append_sheet(wb, _ldSheet(XS, aoa, meta, { fx: fx, filterRow: headRow - 1, z: '#,##0;[Red]\\-#,##0;\\-' }), '거래처원장');   // ★ 2026-12-09 — 음수는 괄호 대신 빨간 마이너스
+  XS.utils.book_append_sheet(wb, ws, '거래처원장');
+  XS.utils.book_append_sheet(wb, ws2, '미수 견적');
   const safe = client.replace(/[\\/:*?\[\]]/g, '').slice(0, 24) || '거래처';
   clSaveXlsx(XS, wb, '거래처원장_' + safe + '_' + todayStr() + '.xlsx', headRow);
   toast(client + ' 원장 엑셀 다운로드');
