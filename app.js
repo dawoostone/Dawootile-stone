@@ -16425,6 +16425,8 @@ async function ledgerXlsx() {
   let prevBal = 0;                                  // 잔액이 들어 있는 마지막 줄
   let sumFrom = 0;                                  // ★ 합계는 «정산 완료» 이후 줄부터만 센다
   rows.forEach(r => {
+    /* ★ 2026-12-09 — 사용자: *"원장에서 무시한 거 엑셀파일에 안 들어가게"* — 무시한 입금은 줄째 뺀다 (미수·잔액에도 원래 안 들어감) */
+    if (r.skip && r.k !== 'sale' && r.k !== 'tax' && r.k !== 'refund' && r.k !== 'open' && r.k !== 'reset') return;
     const dt = String(r.d || '');
     let kind = 'sale', g1 = '', g2 = '', g3 = '', sale = '', pay = '', st = '';
     if (r.k === 'open') { kind = 'open'; g1 = '이월'; g2 = ''; g3 = '앱 이전 잔액' + (r.memo ? ' · ' + r.memo : ''); sale = r.amt; }
