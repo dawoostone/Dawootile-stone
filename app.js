@@ -16406,8 +16406,15 @@ async function ledgerXlsx() {
   const rSale = push(E8('확정 매출', saleN, '', '앱에 올린 확정 견적 합계'), 'sumrow');
   const rPay = push(E8('받은 돈', payN, '', '통장에 들어온 이 거래처 입금'), 'sumrow');
   const rOpen = openAmt ? push(E8('이월 잔액', '', openAmt, '앱 이전 거래의 남은 미수'), 'sumrow') : 0;
-  const rRem = push(E8('미수금', '', '', '매출' + (openAmt ? ' + 이월' : '') + ' − 받은 돈'), 'sumred');
-  const rExtra = push(E8('과입 · 선입금', '', '', '매출보다 더 들어온 돈 (앱에 없는 거래 대금일 수 있음)'), 'sumrow');
+  /* ★ 2026-12-09 — 사용자: *"통합관리에서 나오는 미수랑 엑셀로 다운 받았을 때 미수 금액이 달라지는데"*
+     앱 화면의 미수 = «아직 안 받은 견적 합계»(clientMoneyOf().rem — 입금을 견적에 날짜 순서대로 붙여서 계산).
+     예전 엑셀은 «매출 − 받은 돈» 을 미수로 적어서, 어느 견적에도 못 붙은 입금(선입금·앱 이전 거래 대금)이
+     있는 거래처는 미수가 그만큼 적게 나왔다 (이레석재산업: 화면 3,953,180 / 엑셀 1,737,340).
+     이제 엑셀도 화면과 같은 미수를 쓰고, 못 붙은 입금은 따로 한 줄로 보여 준다:
+       미수금 = 매출 (+이월) − 받은 돈 + 견적에 못 붙은 입금   (= 화면 미수) */
+  const rRem = push(E8('미수금 (앱 화면과 같음)', '', '', '아직 안 받은 견적 합계 = 매출' + (openAmt ? ' + 이월' : '') + ' − 받은 돈 + 견적에 못 붙은 입금'), 'sumred');
+  const rExtra = push(E8('견적에 못 붙은 입금', '', Math.round(+M.extra || 0), '들어왔지만 어느 견적에도 못 붙인 돈 (선입금·앱 이전 거래 대금 등) — 미수에서 빼지 않음'), 'sumrow');
+  const rBal = push(E8('원장 잔액 (매출 − 입금)', '', '', '아래 잔액 칸 마지막 값 · 미수금 − 견적에 못 붙은 입금'), 'sumrow');
   const rTax = push(E8('계산서 발행', taxN, taxAmt, ''), 'sumrow');
   const rNoTax = push(E8('계산서 미발행', noTax.length, noTaxAmt, ''), 'sumrow');
   push([], 'gap');
@@ -16471,17 +16478,17 @@ async function ledgerXlsx() {
   F(rSale, 2, 'N(E' + totRow + ')');
   F(rPay, 2, 'N(F' + totRow + ')');
   const _ob = openAmt ? ('+N(C' + rOpen + ')') : '';
-  F(rRem, 2, 'MAX(0,N(C' + rSale + ')' + _ob + '-N(C' + rPay + '))');
-  F(rExtra, 2, 'MAX(0,N(C' + rPay + ')-N(C' + rSale + ')' + (openAmt ? ('-N(C' + rOpen + ')') : '') + ')');
+  F(rRem, 2, 'MAX(0,N(C' + rSale + ')' + _ob + '-N(C' + rPay + ')+N(C' + rExtra + '))');
+  F(rBal, 2, 'N(G' + totRow + ')');
 
   aoa[0][0] = '거래처 원장 — ' + client;
   aoa[1][0] = '출력일 ' + todayStr() + ' · 확정 매출 ' + saleN + '건 ' + fmtWon(M.sale) + ' · 입금 ' + payN + '건 ' + fmtWon(M.paid)
-    + ' · 미수 ' + fmtWon(M.rem) + (M.extra ? (' · 과입 ' + fmtWon(M.extra)) : '')
+    + ' · 미수 ' + fmtWon(M.rem) + (M.extra ? (' · 견적에 못 붙은 입금 ' + fmtWon(M.extra)) : '')
     + (_rs ? ('   ※ ' + _rs.date + ' 까지 정산 완료 — 그 이전 줄은 회색이고 잔액에 안 들어갑니다') : '')
     + '   (잔액·합계는 수식입니다 — 금액을 고치면 끝까지 따라옵니다)';
 
   const wb = XS.utils.book_new();
-  XS.utils.book_append_sheet(wb, _ldSheet(XS, aoa, meta, { fx: fx, filterRow: headRow - 1 }), '거래처원장');
+  XS.utils.book_append_sheet(wb, _ldSheet(XS, aoa, meta, { fx: fx, filterRow: headRow - 1, z: '#,##0;[Red]\\-#,##0;\\-' }), '거래처원장');   // ★ 2026-12-09 — 음수는 괄호 대신 빨간 마이너스
   const safe = client.replace(/[\\/:*?\[\]]/g, '').slice(0, 24) || '거래처';
   clSaveXlsx(XS, wb, '거래처원장_' + safe + '_' + todayStr() + '.xlsx', headRow);
   toast(client + ' 원장 엑셀 다운로드');
