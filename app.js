@@ -22520,7 +22520,7 @@ function openBasinRemake(id) {
       같은 내용(업체·현장 주소·석종·규격·도면)으로 <b>재제작 발주</b>를 새로 만듭니다. 원래 발주는 그대로 둡니다.</div>
     <div class="frm">
       <div class="fld full"><label>재제작 사유<span class="req">*</span></label>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${BASIN_REMAKE_REASONS.map((r, i) => `<label style="display:inline-flex;align-items:center;gap:5px;font-size:13.5px;padding:6px 10px;border:1.5px solid var(--bd2);border-radius:20px;cursor:pointer"><input type="radio" name="rm-reason" value="${esc(r)}"${i === 0 ? ' checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${BASIN_REMAKE_REASONS.map((r, i) => `<label style="display:inline-flex;align-items:center;gap:5px;font-size:13.5px;padding:6px 10px;border:1.5px solid var(--bd2);border-radius:20px;cursor:pointer;white-space:nowrap"><input type="radio" name="rm-reason" value="${esc(r)}"${i === 0 ? ' checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
       <div class="fld full"><label>내용 <span style="color:var(--t3);font-weight:500">(어디가 어떻게 — 선택)</span></label><input id="rm-note" lang="ko" placeholder="예: 운송 중 앞 치마 모서리 깨짐" style="${inp}"></div>
       <div class="fld full"><label>다시 만들 품목 · 수량</label>
         ${its.map((it, i) => `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><input type="checkbox" class="rm-on" data-i="${i}" checked style="width:18px;height:18px">
