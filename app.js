@@ -3456,14 +3456,83 @@ async function delIssue(id) {
 }
 /* 세면대(발주) 이슈 등록 */
 function basinIssueLabel(b) { return `${b.vendor || '(업체미정)'} · ${basinItems(b).map(it => it.stone).filter(Boolean).join('/') || '세면대'}`; }
+/* ★★ 2026-12-10 사용자: "이슈있는 세면대만 모아서 보는 탭 필요하고 이슈등록하는 거 불편하니까 각 세면대 건에서 이슈 등록하게 해줘"
+   · 세면대 카드·발주 화면에 «이슈» 버튼 → 그 발주로 바로 등록 (발주를 고를 필요 없음) · 자주 쓰는 종류 칩
+   · 카드에 이슈 표시(미해결 수 + 최근 내용) · 발주 화면에 이슈 목록 + 처리 완료
+   · 목록 «구분» 줄에 «⚠ 이슈» 칸 — 이슈가 있는 세면대만 (미해결 먼저) */
+const BASIN_ISSUE_TYPES = ['파손', '납기 지연', '규격 오류', '컬러 상이', '타공 오류', '기타'];
+function basinIssuesOf(b) { return b ? (state.issues || []).filter(i => i.kind === 'basin' && i.basinId === b.id).sort((x, y) => (+y.createdAt || 0) - (+x.createdAt || 0)) : []; }
+function basinIssueOpen(b) { return basinIssuesOf(b).filter(i => i.status !== '처리완료'); }
+function basinIssueBadge(b) {
+  const all = basinIssuesOf(b); if (!all.length) return '';
+  const op = all.filter(i => i.status !== '처리완료').length;
+  return op ? `<span class="pill" style="background:#fdecea;color:#c0341d;font-weight:800"><i class="ti ti-alert-triangle"></i> 이슈 ${op}</span>`
+    : `<span class="pill" style="background:#eef1f5;color:#5b6472"><i class="ti ti-check"></i> 이슈 처리완료 ${all.length}</span>`;
+}
+function basinIssueLineHtml(b) {
+  const op = basinIssueOpen(b); if (!op.length) return '';
+  const i = op[0];
+  return `<div style="font-size:12px;color:#c0341d;background:#fdf1ef;border-radius:8px;padding:5px 9px;margin:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><i class="ti ti-alert-triangle"></i> ${esc(_issDate(i).slice(5))} ${esc(i.reason || '')}${op.length > 1 ? ` <span style="color:var(--t3)">외 ${op.length - 1}건</span>` : ''}</div>`;
+}
+function basinIssueListHtml(b) {
+  const all = basinIssuesOf(b), op = all.filter(i => i.status !== '처리완료').length;
+  return `<div id="bi-box-${b.id}" style="border:1.5px solid ${op ? '#e8a99f' : 'var(--bd2)'};background:${op ? '#fffaf9' : 'transparent'};border-radius:11px;padding:9px 11px;margin:0 0 10px">
+    <b style="font-size:13px;color:#c0341d"><i class="ti ti-alert-triangle"></i> 이슈${all.length ? ` ${all.length}건${op ? ` · 미해결 ${op}` : ' · 모두 처리'}` : ''}</b>
+    ${all.map(i => { const done = i.status === '처리완료'; return `<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px dashed var(--bd2);margin-top:6px;font-size:12.5px">
+      <span class="pill ${done ? 'p-done' : 'p-issue'}" style="flex:none;font-size:10.5px">${done ? '처리완료' : '미해결'}</span>
+      <span style="flex:1;min-width:0;white-space:pre-wrap;line-height:1.5">${esc(i.reason || '')}<span style="display:block;color:var(--t3);font-size:11px">${esc(_issDate(i))} ${esc(i.by || '')}${done ? ' · ' + esc(i.resolvedDate || '') + ' ' + esc(i.resolvedBy || '') + ' 처리' : ''}</span></span>
+      ${done ? '' : `<button type="button" class="btn btn-sm" style="flex:none;white-space:nowrap" onclick="basinIssueResolve('${i.id}','${b.id}')"><i class="ti ti-circle-check"></i>처리 완료</button>`}</div>`; }).join('')}
+    <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd2)">
+      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px">${BASIN_ISSUE_TYPES.map(t => `<button type="button" class="chip" style="font-size:11.5px;padding:3px 9px" onclick="basinIssueTypePick('${t}','bi-q-${b.id}')">${t}</button>`).join('')}</div>
+      <div style="display:flex;gap:6px;align-items:stretch"><textarea id="bi-q-${b.id}" lang="ko" placeholder="이슈 내용 (예: 현장 도착 시 모서리 파손)" style="flex:1;min-height:42px;font-size:13px"></textarea>
+      <button type="button" class="btn btn-sm" style="flex:none;color:#c0341d;border-color:#e8a99f;white-space:nowrap" onclick="basinIssueQuickAdd('${b.id}')"><i class="ti ti-plus"></i>이슈 등록</button></div>
+    </div>
+  </div>`;
+}
+function _basinIssueBoxRefresh(basinId) {
+  const bx = el('bi-box-' + basinId), b = (state.basins || []).find(x => x.id === basinId);
+  if (bx && b) bx.outerHTML = basinIssueListHtml(b);
+}
+async function basinIssueQuickAdd(basinId) {
+  if (_busy) return;
+  const ta = el('bi-q-' + basinId), reason = ta ? ta.value.trim() : '';
+  if (!reason) { toast('이슈 내용을 입력하세요'); if (ta) ta.focus(); return; }
+  const b = (state.basins || []).find(x => x.id === basinId); if (!b) return;
+  _busy = true;
+  try {
+    const doc = { kind: 'basin', basinId, siteName: basinIssueLabel(b), reason, status: '미해결', by: me.name, createdAt: Date.now() };
+    const r = await Store.add('issues', doc);
+    // 화면에 바로 보이게 (실시간 반영이 조금 늦을 수 있어 먼저 넣어 둔다)
+    const nid = (typeof r === 'string' && r) || ('tmp' + doc.createdAt);
+    if (!(state.issues || []).some(x => x.id === nid)) (state.issues = state.issues || []).push(Object.assign({ id: nid }, doc));
+    toast('이슈 등록됨');
+    _basinIssueBoxRefresh(basinId);
+  } catch (e) { toast('실패: ' + ((e && e.message) || e)); }
+  finally { setTimeout(() => { _busy = false; }, 800); }
+}
+async function basinIssueResolve(id, basinId) {
+  await resolveIssue(id);
+  _basinIssueBoxRefresh(basinId);
+}
+function basinIssueTypePick(t, target) {
+  const r = el(target || 'bi-reason'); if (!r) return;
+  const tag = '[' + t + '] ';
+  const m = r.value.match(/^\[[^\]]*\]\s*/);
+  r.value = m ? tag + r.value.slice(m[0].length) : tag + r.value;
+  r.focus();
+}
 function openBasinIssueForm(preBasinId) {
   const all = (state.basins || []).slice().sort((a, b) => (b.orderDate || '0000').localeCompare(a.orderDate || '0000'));
   if (!all.length) { toast('등록된 세면대 발주가 없습니다'); return; }
+  const pb = preBasinId ? all.find(x => x.id === preBasinId) : null;
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-alert-triangle"></i>세면대 이슈 등록</h3><button class="x" onclick="closeModal()">×</button></div>
     <div class="frm">
+      ${pb ? `<input type="hidden" id="bi-basin" value="${esc(pb.id)}">
+      <div class="fld full"><div style="font-size:13px;background:var(--soft);border-radius:9px;padding:9px 11px;line-height:1.6"><b>${esc(basinIssueLabel(pb))}</b><br><span style="color:var(--t3);font-size:12px">${basinIsNatl(pb) ? '국내 · ' + esc(pb.factory || '') : '해외'} · 발주 ${esc(pb.orderDate || '-')} · ${esc(pb.stage || '')}${pb.shipDate ? ' · 출고 ' + esc(pb.shipDate) : ''}</span></div></div>
+      <div class="fld full"><label>종류</label><div style="display:flex;gap:6px;flex-wrap:wrap">${BASIN_ISSUE_TYPES.map(t => `<button type="button" class="chip" onclick="basinIssueTypePick('${t}')">${t}</button>`).join('')}</div></div>` : `
       <div class="fld full"><label>세면대 발주 선택 <span class="req">*</span></label>
-        <select id="bi-basin"><option value="">— 발주를 선택하세요 —</option>${all.map(b => `<option value="${b.id}" ${preBasinId === b.id ? 'selected' : ''}>${esc(basinIssueLabel(b))}${b.orderDate ? ' · ' + b.orderDate : ''}</option>`).join('')}</select></div>
+        <select id="bi-basin"><option value="">— 발주를 선택하세요 —</option>${all.map(b => `<option value="${b.id}" ${preBasinId === b.id ? 'selected' : ''}>${esc(basinIssueLabel(b))}${b.orderDate ? ' · ' + b.orderDate : ''}</option>`).join('')}</select></div>`}
       <div class="fld full"><label>이슈 내용 <span class="req">*</span></label>
         <textarea id="bi-reason" placeholder="세면대 관련 문제(파손·납기지연·규격오류·컬러상이 등)를 자세히 적어주세요" style="min-height:130px"></textarea></div>
     </div>
@@ -15060,13 +15129,8 @@ function quoteCardHtml(q) {
    · 앱이 이미 아는 일(작성·확정·세면대 발주·현장 등록·출고·계산서·완료)은 따로 안 적어도 날짜와 함께 자동으로 같이 보인다
    · 견적 카드를 누르면(견적 내용 창) 맨 위에 나온다 · 카드에도 마지막 기록 한 줄
    · 지우기는 쓴 사람·관리자만 */
-/* ★ 2026-12-10 — 사용자: *"통화 / 문자 / 문자 (법인폰) / 플러스채널 / 인스타그램 / 홈페이지 / 이메일 / 방문 / 기타 이렇게 나눠줘"*
-   입력할 때 고르는 칸은 아래 9개. 예전 칸(카톡·문자 · 방문·미팅 · 샘플 · 수정 요청 · 진행)으로 적힌 기록은 그 이름 그대로 보인다. */
-const QLOG_KINDS = [['call', '통화', 'ti-phone'], ['sms', '문자', 'ti-message'], ['corpsms', '문자 (법인폰)', 'ti-device-mobile-message'],
-  ['plus', '플러스채널', 'ti-message-circle'], ['insta', '인스타그램', 'ti-brand-instagram'], ['web', '홈페이지', 'ti-world'],
-  ['email', '이메일', 'ti-mail'], ['visit', '방문', 'ti-map-pin'], ['etc', '기타', 'ti-notes']];
-const QLOG_OLD = [['msg', '카톡·문자', 'ti-message-circle'], ['meet', '방문·미팅', 'ti-users'], ['sample', '샘플', 'ti-box'], ['change', '수정 요청', 'ti-pencil'], ['prog', '진행', 'ti-player-play']];
-function _qlKind(k) { return QLOG_KINDS.find(x => x[0] === k) || QLOG_OLD.find(x => x[0] === k) || QLOG_KINDS[QLOG_KINDS.length - 1]; }
+const QLOG_KINDS = [['call', '통화', 'ti-phone'], ['msg', '카톡·문자', 'ti-message-circle'], ['meet', '방문·미팅', 'ti-users'], ['sample', '샘플', 'ti-box'], ['change', '수정 요청', 'ti-pencil'], ['prog', '진행', 'ti-player-play'], ['etc', '기타', 'ti-notes']];
+function _qlKind(k) { return QLOG_KINDS.find(x => x[0] === k) || QLOG_KINDS[QLOG_KINDS.length - 1]; }
 function _qlTs(v) { if (!v) return 0; if (typeof v === 'number') return v; const t = Date.parse(String(v).length <= 10 ? v + 'T09:00:00' : v); return isNaN(t) ? 0 : t; }
 function quoteLogOf(q) {
   const out = [];
@@ -15120,10 +15184,11 @@ function quoteLogBoxHtml(q, showAll) {
       </div>`; }).join('')}
       ${L.length > shown.length ? `<button type="button" class="btn btn-ghost btn-sm btn-block" style="margin-top:4px" onclick="quoteLogMore('${q.id}')">이전 기록 ${L.length - shown.length}건 더 보기</button>` : ''}</div>`
       : ''}
+    ${!man.length ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px">아직 적은 기록이 없습니다 — 통화·카톡·미팅 내용, 다음에 할 일을 적어 두면 누가 봐도 이어서 할 수 있습니다.</div>` : ''}
     ${isCustomerRole() ? '' : `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #d6e2f7">
       <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${kindChips}</div>
       <div style="display:flex;gap:6px;align-items:flex-end">
-        <textarea id="ql-text" lang="ko" rows="2" placeholder="내용" style="flex:1;min-width:0;font-size:13.5px;padding:8px 9px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical"></textarea>
+        <textarea id="ql-text" lang="ko" rows="2" placeholder="예) 12/11 실장님 통화 — 단가 5% 조정 요청, 내일 수정 견적 보내기로 함" style="flex:1;min-width:0;font-size:13.5px;padding:8px 9px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical"></textarea>
         <button type="button" class="btn btn-pri btn-sm" style="flex:none" onclick="quoteLogAdd('${q.id}')"><i class="ti ti-plus"></i>기록</button>
       </div></div>`}
   </div>`;
@@ -22617,7 +22682,8 @@ const BASIN_MADE_FILTERS = [
   { k: 'natl', label: '국내발주', match: b => basinIsNatl(b) },
   { k: 'natl:동양', label: '동양', match: b => basinIsNatl(b) && b.factory === '동양' },
   { k: 'natl:거봉', label: '거봉', match: b => basinIsNatl(b) && b.factory === '거봉' },
-  { k: 'remake', label: '재제작', match: b => basinIsRemake(b) }
+  { k: 'remake', label: '재제작', match: b => basinIsRemake(b) },
+  { k: 'issue', label: '이슈', match: b => basinIssuesOf(b).length > 0 }   // ★ 12-10 이슈 있는 세면대만 (재제작·완료 건 포함)
 ];
 /* ★★ 2026-12-10 재제작 — 사용자: "세면대 파손 등으로 재제작 하는 경우 있어서 출고 완료된 건에 대해서
    재제작으로 따로 진행 탭을 만들어주고 그 내용 그대로 복사해서 재제작으로 추가 뺄 수 있는 시스템 필요"
@@ -22628,6 +22694,7 @@ const BASIN_MADE_FILTERS = [
 function basinIsRemake(b) { return !!(b && b.remake); }
 function basinMadeMatch(b) {
   const k = filters.basinMade || 'all';
+  if (k === 'issue') return filters.basinIssueAll ? basinIssuesOf(b).length > 0 : basinIssueOpen(b).length > 0;
   if (k === 'remake') return basinIsRemake(b);
   if (basinIsRemake(b)) return false;
   const d = BASIN_MADE_FILTERS.find(x => x.k === k) || BASIN_MADE_FILTERS[0]; return d.match(b);
@@ -22692,13 +22759,19 @@ function basinRemakeInfoHtml(b) {
 }
 function basinFilteredList(fOver) {
   const f = fOver || filters.basinTab || 'all';
-  const fdef = BASIN_FILTERS.find(x => x.k === f) || BASIN_FILTERS[0];
+  const _iss = (filters.basinMade || 'all') === 'issue';
+  const fdef = _iss ? { match: () => true } : (BASIN_FILTERS.find(x => x.k === f) || BASIN_FILTERS[0]);   // 이슈 칸: 단계 상관없이 모두
   let l = (state.basins || []).filter(b => fdef.match(b) && basinMadeMatch(b));
   const q = (filters.basinSearch || '').trim().toLowerCase();
   if (q) l = l.filter(b => {
     const hay = [b.vendor, b.address].concat(basinItems(b).flatMap(it => [it.stone, it.spec, it.orderNo, it.quoteNo]));
     return hay.some(v => (v || '').toLowerCase().includes(q));
   });
+  if (_iss) {   // 미해결 있는 것 먼저 → 최근 이슈 순
+    const lt = b => { const a = basinIssuesOf(b); return a.length ? (+a[0].createdAt || 0) : 0; };
+    l.sort((a, b) => ((basinIssueOpen(b).length ? 1 : 0) - (basinIssueOpen(a).length ? 1 : 0)) || (lt(b) - lt(a)));
+    return l;
+  }
   l.sort((a, b) => (b.orderDate || '0000').localeCompare(a.orderDate || '0000'));   // 발주일 최신순
   return l;
 }
@@ -22710,10 +22783,16 @@ function renderBasin() {
   const _mk = filters.basinMade || 'all';
   const _onlyNatl = _mk.indexOf('natl') === 0, _onlyIntl = _mk === 'intl';
   const madeChips = BASIN_MADE_FILTERS.map(x => {
-    const n = (state.basins || []).filter(b => (x.k === 'remake' ? basinIsRemake(b) : (x.match(b) && !basinIsRemake(b))) && (b.stage || '') !== '완료').length;
+    const n = x.k === 'issue' ? (state.basins || []).filter(b => basinIssueOpen(b).length > 0).length
+      : (state.basins || []).filter(b => (x.k === 'remake' ? basinIsRemake(b) : (x.match(b) && !basinIsRemake(b))) && (b.stage || '') !== '완료').length;
+    if (x.k === 'issue') return `<button class="chip ${_mk === x.k ? 'active' : ''}" style="color:#c0341d;border-color:#e8a99f;font-weight:700" onclick="filters.basinMade='issue';renderBasin()"><i class="ti ti-alert-triangle"></i> 이슈${n ? ` <b style="opacity:.8">${n}</b>` : ''}</button>`;
     return `<button class="chip ${_mk === x.k ? 'active' : ''}"${x.k === 'remake' ? ' style="margin-left:8px;color:#b42318;border-color:#e8a99f"' : ''} onclick="filters.basinMade='${x.k}';renderBasin()">${x.k.indexOf('natl:') === 0 ? '<i class="ti ti-building-factory-2" style="font-size:12px"></i> ' : (x.k === 'remake' ? '<i class="ti ti-refresh" style="font-size:12px"></i> ' : '')}${x.label}${n ? ` <b style="opacity:.7">${n}</b>` : ''}</button>`;
   }).join('');
-  const chips = BASIN_FILTERS.filter(x => {
+  const _issAllN = (state.basins || []).filter(b => basinIssuesOf(b).length > 0).length;
+  const _issOpenN = (state.basins || []).filter(b => basinIssueOpen(b).length > 0).length;
+  const chips = _mk === 'issue'
+    ? `<button class="chip ${!filters.basinIssueAll ? 'active' : ''}" onclick="filters.basinIssueAll=false;renderBasin()">미해결${_issOpenN ? ` <b style="opacity:.7">${_issOpenN}</b>` : ''}</button><button class="chip ${filters.basinIssueAll ? 'active' : ''}" onclick="filters.basinIssueAll=true;renderBasin()">처리완료 포함 전체${_issAllN ? ` <b style="opacity:.7">${_issAllN}</b>` : ''}</button>`
+    : BASIN_FILTERS.filter(x => {
     if (_onlyNatl) return ['every', 'all', '발주', '제작중', '완료'].indexOf(x.k) >= 0;
     if (_onlyIntl) return x.k !== '제작중';
     return true;
@@ -22794,7 +22873,7 @@ function basinTableHtml(list) {
     const done = (b.stage || '') === '완료';
     return `<tr style="cursor:pointer${done ? ';opacity:.62' : ''}" onclick="openBasinForm('${b.id}')">
       <td style="white-space:nowrap">${sameAsPrev ? '' : `<b>${esc(_shortDate(b.orderDate) || '-')}</b>`}</td>
-      <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적')) + ' ' + basinMadeTag(b) + (basinIsRemake(b) ? ' <span class="pill" style="background:#fdf1ef;color:#b42318">재제작</span>' : '')}</td>
+      <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적')) + ' ' + basinMadeTag(b) + (basinIsRemake(b) ? ' <span class="pill" style="background:#fdf1ef;color:#b42318">재제작</span>' : '') + (basinIssueBadge(b) ? ' ' + basinIssueBadge(b) : '')}</td>
       <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(b.vendor || '')}">${sameAsPrev ? `<span style="color:var(--t3)">〃</span>` : `<b>${esc(b.vendor || '(업체미정)')}</b>${r.n > 1 ? `<span style="color:var(--t3);font-size:10.5px"> ·${r.n}품목</span>` : ''}${basinPartsOf(b).length ? `<span style="color:#8a5a00;font-size:10.5px" title="${esc(basinPartsText(b))}"> ·폽업·트랩 ${basinPartsQty(b)}개</span>` : ''}`}</td>
       <td style="white-space:nowrap">${esc(it.stone || '-')}</td>
       <td style="white-space:nowrap">${esc(it.spec || '-')}</td>
@@ -22844,7 +22923,8 @@ function basinCard(b) {
   else if (idx === basinShipIdx(b)) act += `<button class="btn btn-sm" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="event.stopPropagation();openBasinShipDate('${b.id}','out')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증</button>`;
   else if (done) act += `<button class="btn btn-sm" onclick="event.stopPropagation();openBasinShipDate('${b.id}','print')"><i class="ti ti-printer"></i>출고증 인쇄</button>`;
   if (done) act += `<button class="btn btn-sm" style="color:#b42318;border-color:#e8a99f" onclick="event.stopPropagation();openBasinRemake('${b.id}')"><i class="ti ti-refresh"></i>재제작</button>`;
-  return `<div class="site" onclick="openBasinForm('${b.id}')">
+  act += `<button class="btn btn-ghost btn-sm" style="color:#c0341d;margin-left:auto" onclick="event.stopPropagation();openBasinIssueForm('${b.id}')" title="이 세면대에 이슈 등록"><i class="ti ti-alert-triangle"></i>이슈</button>`;
+  return `<div class="site" onclick="openBasinForm('${b.id}')"${basinIssueOpen(b).length ? ' style="border-left:4px solid #e0533d"' : ''}>
     <div class="site-top">
       <div><div class="nm">${esc(b.vendor || '(업체미정)')}</div><div class="ad">${b.address ? `<i class="ti ti-map-pin" style="font-size:13px"></i>${esc(b.address)}` : `<span style="color:var(--t3)">주소 미지정</span>`}</div></div>
       <div style="text-align:right;flex:none">${basinIsRemake(b) ? '<span class="pill" style="background:#fdf1ef;color:#b42318;font-weight:700">재제작</span> ' : ''}${basinMadeTag(b)} ${basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적'))}${(() => { const sc = shipConfirm('basin', b.id); return sc && sc.confirmed ? `<div style="margin-top:5px"><span class="pill" style="background:#e8f7f0;color:#0F6E56;font-size:10px"><i class="ti ti-checks"></i> 출하확인</span></div>` : ''; })()}</div>
@@ -22854,6 +22934,7 @@ function basinCard(b) {
       <div class="mi"><i class="ti ti-calendar"></i><span class="k">발주일</span><b>${esc(b.orderDate || '-')}</b></div>
     </div>
     ${basinRemakeInfoHtml(b)}
+    ${basinIssueBadge(b) ? `<div style="margin:6px 0 0">${basinIssueBadge(b)}</div>${basinIssueLineHtml(b)}` : ''}
     ${itemLines ? `<div style="margin:8px 0 2px">${itemLines}${more}</div>` : ''}
     ${basinPartsOf(b).length ? `<div style="font-size:12px;color:#8a5a00;padding:4px 0;border-top:1px solid var(--bd)"><i class="ti ti-tool" style="font-size:12px"></i> ${esc(basinPartsText(b))}${b.partsShipId ? ' <span style="color:var(--t3)">· 재고 차감됨</span>' : ''}</div>` : ''}
     <div class="date-row">
@@ -23063,6 +23144,7 @@ function openBasinForm(id, pre) {
   const rowsHtml = (rows.length ? rows : [{}]).map(basinItemRowHtml).join('');
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-bath"></i>${b ? '세면대 발주 수정' : '세면대 발주 등록'}</h3><button class="x" onclick="closeModal()">×</button></div>
+    ${b ? basinIssueListHtml(b) : ''}
     <div class="frm">
       ${basinMadeFieldHtml(b, v, pre)}
       <div class="fld full"><label>발주 업체명<span class="req">*</span></label>${searchBox('b-vendor', '업체명 검색·입력', v.vendor, 'companyNames', '')}</div>
