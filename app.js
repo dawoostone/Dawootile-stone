@@ -4388,12 +4388,20 @@ function inMonthBarHtml() {
     <span id="in-mon-n" style="font-size:11.5px;color:var(--t3);margin-left:auto">${L.length}건 · ${L.reduce((a, t) => a + (+t.jang || 0), 0)}장</span>
   </div>`;
 }
+/* ★ 2026-12-10 사용자: "입고 잡을 때 총 수량 말고 좌상 몇장 우상 몇장 입력하는 것 까지 입고 내역에 다 나오게"
+   입고 기록의 패턴별 장수(patterns)를 «좌상 3 · 우상 3 …» 칩으로 보여 준다 (패턴 이름이 없는 줄은 뺀다) */
+function inPatChips(t) {
+  const ps = ((t && t.patterns) || []).filter(p => { const n = String(p.pattern || '').trim(); return n && n !== '-' && (+p.jang || 0) !== 0; });
+  if (!ps.length) return '';
+  const u = txUnit(t);
+  return `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ps.map(p => `<span style="font-size:11.5px;background:#fff;border:1px solid var(--gbd);color:var(--gd);border-radius:6px;padding:1px 7px;white-space:nowrap">${esc(String(p.pattern).trim())} <b>${+p.jang || 0}</b>${u}</span>`).join('')}</div>`;
+}
 /* 입고 내역 목록 HTML (달·검색 반영) */
 function inListHtml() {
   const q = (filters.inSearch || '').trim().toLowerCase();
   const list = inFiltered();
   if (!list.length) return `<div class="empty"><i class="ti ti-inbox"></i>${q ? '검색 결과가 없습니다' : (inMonthLabel() + ' 입고 내역 없음')}</div>`;
-  return list.map(t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd)"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>${esc(t.itemName)} +${(+t.hebe || 0).toFixed(1)}㎡ (${+t.jang || 0}${txUnit(t)})</b><span>${esc(t.date)} · 롯트 ${esc(t.lot || '-')} · ${esc(t.vendor || '')} · ${esc(t.by || '')}</span></div>${isAdmin() ? `<button class="x" onclick="delIn('${t.id}')" aria-label="삭제"><i class="ti ti-trash" style="font-size:16px;color:var(--red-t)"></i></button>` : ''}</div>`).join('');
+  return list.map(t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd)"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>${esc(t.itemName)} +${(+t.hebe || 0).toFixed(1)}㎡ (${+t.jang || 0}${txUnit(t)})</b><span>${esc(t.date)} · 롯트 ${esc(t.lot || '-')} · ${esc(t.vendor || '')} · ${esc(t.by || '')}</span>${inPatChips(t)}</div>${isAdmin() ? `<button class="x" onclick="delIn('${t.id}')" aria-label="삭제"><i class="ti ti-trash" style="font-size:16px;color:var(--red-t)"></i></button>` : ''}</div>`).join('');
 }
 /* 검색어 입력 시 목록만 교체 (한글 입력 끊김 방지) */
 function filterInList() {
@@ -4625,7 +4633,7 @@ function openItemForm(id) {
     ${txnRowsWithMore(outs, 'out-more', t => { const dmg = (t.damaged === true) || (t.damaged === undefined && /파손/.test(t.note || '')); return `<div class="alert-i b" style="margin-bottom:6px;cursor:pointer" onclick="openOutEdit('${t.id}')" title="탭하면 롯트·패턴 지정"><div class="ai"><i class="ti ti-logout"></i></div><div class="at"><b>${+t.jang || 0}${txUnit(t)}${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${dmg ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손</span>` : ''}</b><span>${esc(t.date || '')} · ${esc(t.targetName || '-')}${t.lot ? ' · 롯트 ' + esc(t.lot) : ' · <span style="color:var(--red-t)">롯트 미지정</span>'}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`; }, '출고 내역 없음')}
     <div class="sec-label" style="margin-top:14px"><i class="ti ti-login"></i>입고 내역</div>
     <div style="font-size:11.5px;color:var(--t3);margin-bottom:6px"><i class="ti ti-info-circle"></i> 입고 내역을 탭하면 롯트·패턴을 수정할 수 있습니다</div>
-    ${txnRowsWithMore(ins, 'in-more', t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd);margin-bottom:6px;cursor:pointer" onclick="openInEdit('${t.id}')" title="탭하면 롯트·패턴 수정"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>+${+t.jang || 0}${txUnit(t)}${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}</b><span>${esc(t.date || '')} · 롯트 ${esc(t.lot || '-')} · ${esc(t.by || '')}</span></div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`, '입고 내역 없음')}
+    ${txnRowsWithMore(ins, 'in-more', t => `<div class="alert-i b" style="background:var(--gl2);border-color:var(--gbd);margin-bottom:6px;cursor:pointer" onclick="openInEdit('${t.id}')" title="탭하면 롯트·패턴 수정"><div class="ai" style="color:var(--gd)"><i class="ti ti-login"></i></div><div class="at"><b>+${+t.jang || 0}${txUnit(t)}${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}</b><span>${esc(t.date || '')} · 롯트 ${esc(t.lot || '-')} · ${esc(t.by || '')}</span>${inPatChips(t)}</div><i class="ti ti-edit" style="color:var(--t3);align-self:center"></i></div>`, '입고 내역 없음')}
     ` : ''}
     <div class="frm-foot">
       ${it && isAdmin() ? `<button class="btn btn-danger" onclick="delItem('${id}')"><i class="ti ti-trash"></i></button>` : ''}
