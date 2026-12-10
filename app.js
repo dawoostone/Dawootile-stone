@@ -15027,6 +15027,7 @@ function quoteCardHtml(q) {
         : (_pa > 0 ? `<div style="font-size:12px;font-weight:700;color:var(--gd);margin-top:6px"><i class="ti ti-check"></i> 결제완료</div>` : (_rem > 0 ? `<div style="font-size:13.5px;font-weight:800;color:var(--red-t);margin-top:6px">미수 ${fmtWon(_rem)}</div>` : ''))}</div>
       </div>
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px">${balBadge}${catBadge}${(+q.rollCount || 0) ? `<span class="pill" style="background:#fff8e8;color:#b45309;border:1px solid #e6cf95" title="원래 ${esc((q.rollFrom || []).join(' → '))}"><i class="ti ti-calendar-plus"></i> 이월 ${+q.rollCount}회</span>` : ''}${paidPill}${taxPill}${depBadge}${shipBadge}${siteBadge}${basinBadge}${basinDrawsOf(q).length ? `<button class="pill" style="border:none;cursor:pointer;background:#eef4ff;color:#1b4fb0" onclick="event.stopPropagation();${basinDrawsOf(q).length > 1 ? `openQuoteView('${q.id}')` : `openQuoteDraw('${q.id}','${esc(basinDrawsOf(q)[0].id)}')`}" title="세면대 도면 보기"><i class="ti ti-ruler-2"></i> 도면 ${basinDrawsOf(q).length}</button>` : ''}${doneBadge}${canLedger() && _cRem > 0 ? `<button class="pill p-issue" style="border:none;cursor:pointer" onclick="openLedgerFor(${JSON.stringify(q.client || '').replace(/"/g, '&quot;')})" title="이 거래처 원장 보기"><i class="ti ti-book"></i> 거래처 미수 ${fmtWon(_cRem)}</button>` : ''}</div>
+      ${quoteLogLastHtml(q)}
       <div class="frm-foot" style="margin-top:9px;display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         ${q.siteDone && !isCustomerRole() ? `<button class="btn btn-sm" onclick="quoteLinkSite('${q.id}')" title="잘못 등록했으면 다른 현장으로 바꿉니다"><i class="ti ti-exchange"></i>현장 바꾸기</button><button class="btn btn-sm" style="color:var(--t3)" onclick="quoteUnlinkSite('${q.id}')" title="현장 연결만 풉니다 (현장은 안 지워집니다)"><i class="ti ti-unlink"></i>연결 해제</button>` : ''}
         ${(q.shipped || q.siteDone || q.basinDone) ? '' : (q.manualDone ? (canQuoteDone() ? `<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteUnmarkDone('${q.id}')" title="완료 취소"><i class="ti ti-arrow-back-up"></i>완료 취소</button>` : '') : (q.ordered ? `<button class="btn btn-sm btn-pri" onclick="quoteRegister('${q.id}')"><i class="ti ${_regIcon}"></i>${_regLabel}</button><button class="btn btn-sm" onclick="quoteLinkSite('${q.id}')" title="이미 등록된 현장에 연결"><i class="ti ti-link"></i>현장 연결</button>${canQuoteDone() ? `<button class="btn btn-sm" style="color:#0f766e;border-color:#0f766e" onclick="quoteMarkDone('${q.id}')" title="출고·현장·발주 등록 없이 바로 완료로 표시합니다"><i class="ti ti-checks"></i>완료 처리</button>` : ''}<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteCancelOrder('${q.id}')" title="확정 주문 취소"><i class="ti ti-arrow-back-up"></i>확정취소</button>` : `<button class="btn btn-sm btn-pri" onclick="quoteConfirmOrder('${q.id}')"><i class="ti ti-clipboard-check"></i>확정주문</button><button class="btn btn-sm" style="${_old ? 'color:#b45309;border-color:#d9a441' : 'color:var(--t3)'}" onclick="quoteRollover('${q.id}')" title="오늘 날짜·새 견적번호로 넘깁니다 (내용은 그대로)"><i class="ti ti-calendar-plus"></i>이월</button>`))}
@@ -15049,6 +15050,115 @@ function quoteCardHtml(q) {
           <button class="btn btn-sm btn-ghost" style="color:var(--red-t)" onclick="delQuote('${q.id}')" title="견적 삭제"><i class="ti ti-trash"></i></button>
         </span>
       </div></div>`;
+}
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-10 견적 진행 기록 (히스토리)
+   사용자: "견적서마다 진행상황을 알수 있는 히스토리 시스템이 필요함
+            해당 견적에 대해서 어디까지 소통됐고 어디까지 진행했는지 기록 남겨서
+            후에 다른 사람이 봐도 바로 알 수 있게끔 / 견적서를 눌러보면 내용이 위에 나오게 해줘"
+   · 견적 문서에 progLog [{ at, by, kind, text }] — 사람이 적는 소통·진행 기록
+   · 앱이 이미 아는 일(작성·확정·세면대 발주·현장 등록·출고·계산서·완료)은 따로 안 적어도 날짜와 함께 자동으로 같이 보인다
+   · 견적 카드를 누르면(견적 내용 창) 맨 위에 나온다 · 카드에도 마지막 기록 한 줄
+   · 지우기는 쓴 사람·관리자만 */
+const QLOG_KINDS = [['call', '통화', 'ti-phone'], ['msg', '카톡·문자', 'ti-message-circle'], ['meet', '방문·미팅', 'ti-users'], ['sample', '샘플', 'ti-box'], ['change', '수정 요청', 'ti-pencil'], ['prog', '진행', 'ti-player-play'], ['etc', '기타', 'ti-notes']];
+function _qlKind(k) { return QLOG_KINDS.find(x => x[0] === k) || QLOG_KINDS[QLOG_KINDS.length - 1]; }
+function _qlTs(v) { if (!v) return 0; if (typeof v === 'number') return v; const t = Date.parse(String(v).length <= 10 ? v + 'T09:00:00' : v); return isNaN(t) ? 0 : t; }
+function quoteLogOf(q) {
+  const out = [];
+  ((q && q.progLog) || []).forEach(x => { if (x && (x.text || '').trim()) out.push({ at: +x.at || 0, by: x.by || '', kind: x.kind || 'etc', text: x.text, auto: false }); });
+  const A = (at, text, by) => { const t = _qlTs(at); if (t) out.push({ at: t, by: by || '', kind: 'auto', text: text, auto: true }); };
+  if (q) {
+    A(q.createdAt || q.date, '견적 작성' + (quoteKind(q) ? ' (' + QKIND_NAME[quoteKind(q)] + ')' : ''), q.by);
+    if (q.ordered) A(q.orderedAt, '확정');
+    if (q.basinDone) A(q.basinDoneAt, '세면대 발주로 넘김');
+    if (q.siteDone) A(q.siteDoneAt, '현장 등록' + (q.siteName ? ' · ' + q.siteName : ''));
+    if (q.shipped) A(q.shippedAt || quoteShipDate(q), '출고' + (quoteShipDate(q) ? ' (' + quoteShipDate(q) + ')' : ''));
+    if (q.taxInvoice) A(q.taxIssuedAt || q.taxDate, '세금계산서 발행');
+    if (isCashRcpt(q)) A(q.cashRcptDate, '현금영수증 발행');
+    if (q.manualDone) A(q.manualDoneAt, '완료 처리', q.manualDoneBy);
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+function _qlWhen(t) { const d = new Date(t); if (isNaN(d)) return ''; return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+/* 지금 어디까지 왔나 — 한 줄 */
+function quoteStageLine(q) {
+  const st = [];
+  st.push(q.ordered ? '확정' : (quoteKind(q) === 'pre' ? '가견적' : '견적'));
+  if (q.basinDone) st.push('세면대 발주');
+  if (q.siteDone) st.push('현장 등록');
+  if (q.shipped) st.push('출고');
+  if (q.taxInvoice || isCashRcpt(q)) st.push(isCashRcpt(q) ? '현금영수증' : '계산서');
+  const tt = Math.round(+q.total || 0), pa = quotePaid(q);
+  if (q.ordered) st.push(tt > 0 && pa >= tt ? '결제완료' : (pa > 0 ? '일부 입금' : '미결제'));
+  if (q.manualDone) st.push('완료');
+  return st.join(' → ');
+}
+function quoteLogBoxHtml(q, showAll) {
+  const L = quoteLogOf(q), man = L.filter(x => !x.auto);
+  const shown = showAll ? L : L.slice(0, 6);
+  const canDel = x => isAdmin() || (me && x.by === me.name);
+  const kindChips = QLOG_KINDS.map((k, i) => `<label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;padding:3px 8px;border:1px solid var(--bd2);border-radius:14px;cursor:pointer;white-space:nowrap;background:#fff"><input type="radio" name="ql-kind" value="${k[0]}"${i === 0 ? ' checked' : ''} style="margin:0"> ${k[1]}</label>`).join('');
+  return `<div id="qlog-box" style="border:1.5px solid #c9daf8;background:#f6f9ff;border-radius:12px;padding:10px 12px;margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+      <b style="font-size:13.5px;color:#1b4fb0"><i class="ti ti-history"></i> 진행 기록</b>
+      <span style="font-size:11.5px;color:var(--t2)">지금: <b style="color:var(--t1)">${esc(quoteStageLine(q))}</b></span>
+    </div>
+    ${shown.length ? `<div style="margin-top:7px">${shown.map(x => {
+      const k = x.auto ? null : _qlKind(x.kind);
+      return `<div style="display:flex;gap:8px;padding:5px 0;border-top:1px dashed #d6e2f7;font-size:12.5px;line-height:1.5">
+        <span style="flex:none;width:72px;color:var(--t3);font-size:11px;padding-top:1px">${esc(_qlWhen(x.at))}</span>
+        <span style="flex:1;min-width:0">${x.auto
+          ? `<span style="color:var(--t3)"><i class="ti ti-robot" style="font-size:12px"></i> ${esc(x.text)}</span>`
+          : `<span class="pill" style="background:#fff;border:1px solid #c9daf8;color:#1b4fb0;font-size:10.5px;padding:0 6px;margin-right:4px"><i class="ti ${k[2]}" style="font-size:11px"></i> ${k[1]}</span><span style="white-space:pre-wrap;color:var(--t1)">${esc(x.text)}</span>`}
+          ${x.by ? `<span style="color:var(--t3);font-size:11px"> · ${esc(x.by)}</span>` : ''}</span>
+        ${!x.auto && canDel(x) ? `<button type="button" class="btn btn-ghost btn-sm" style="flex:none;padding:0 4px;color:var(--t3)" onclick="quoteLogDel('${q.id}',${x.at})" title="이 기록 지우기"><i class="ti ti-x" style="font-size:13px"></i></button>` : ''}
+      </div>`; }).join('')}
+      ${L.length > shown.length ? `<button type="button" class="btn btn-ghost btn-sm btn-block" style="margin-top:4px" onclick="quoteLogMore('${q.id}')">이전 기록 ${L.length - shown.length}건 더 보기</button>` : ''}</div>`
+      : ''}
+    ${!man.length ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px">아직 적은 기록이 없습니다 — 통화·카톡·미팅 내용, 다음에 할 일을 적어 두면 누가 봐도 이어서 할 수 있습니다.</div>` : ''}
+    ${isCustomerRole() ? '' : `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #d6e2f7">
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${kindChips}</div>
+      <div style="display:flex;gap:6px;align-items:flex-end">
+        <textarea id="ql-text" lang="ko" rows="2" placeholder="예) 12/11 실장님 통화 — 단가 5% 조정 요청, 내일 수정 견적 보내기로 함" style="flex:1;min-width:0;font-size:13.5px;padding:8px 9px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical"></textarea>
+        <button type="button" class="btn btn-pri btn-sm" style="flex:none" onclick="quoteLogAdd('${q.id}')"><i class="ti ti-plus"></i>기록</button>
+      </div></div>`}
+  </div>`;
+}
+function _qlRefresh(id, showAll) {
+  const q = (state.quotes || []).find(x => x.id === id); const b = el('qlog-box');
+  if (q && b) b.outerHTML = quoteLogBoxHtml(q, showAll);
+}
+function quoteLogMore(id) { _qlRefresh(id, true); }
+async function quoteLogAdd(id) {
+  const q = (state.quotes || []).find(x => x.id === id); if (!q) return;
+  const text = ((el('ql-text') || {}).value || '').trim();
+  if (!text) { toast('기록할 내용을 적어 주세요'); return; }
+  const kind = ((document.querySelector('input[name="ql-kind"]:checked') || {}).value) || 'etc';
+  const row = { at: Date.now(), by: (me && me.name) || '', kind: kind, text: text.slice(0, 1000) };
+  const log = ((q.progLog || []).slice()).concat([row]);
+  try { await Store.update('quotes', id, { progLog: log, progLogAt: row.at }); }
+  catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); return; }
+  q.progLog = log; q.progLogAt = row.at;            // 화면에 바로 보이게 (서버 반영은 곧 따라온다)
+  _qlRefresh(id); toast('기록했습니다');
+}
+async function quoteLogDel(id, at) {
+  const q = (state.quotes || []).find(x => x.id === id); if (!q) return;
+  const x = (q.progLog || []).find(r => +r.at === +at); if (!x) return;
+  if (!(isAdmin() || (me && x.by === me.name))) { toast('쓴 사람과 관리자만 지울 수 있습니다'); return; }
+  if (!confirm('이 기록을 지울까요?\n\n' + (x.text || ''))) return;
+  const log = (q.progLog || []).filter(r => +r.at !== +at);
+  try { await Store.update('quotes', id, { progLog: log }); }
+  catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  q.progLog = log; _qlRefresh(id); toast('지웠습니다');
+}
+/* 견적 카드에 마지막 기록 한 줄 */
+function quoteLogLastHtml(q) {
+  const man = ((q && q.progLog) || []).filter(x => x && (x.text || '').trim()).sort((a, b) => (+b.at || 0) - (+a.at || 0));
+  if (!man.length) return '';
+  const x = man[0], k = _qlKind(x.kind);
+  return `<div onclick="openQuoteView('${q.id}')" style="cursor:pointer;margin-top:7px;font-size:12px;color:var(--t2);background:#f6f9ff;border:1px solid #dbe6fa;border-radius:8px;padding:5px 9px;display:flex;gap:6px;align-items:baseline;min-width:0">
+    <i class="ti ti-history" style="color:#1b4fb0;flex:none"></i><span style="flex:none;color:var(--t3);font-size:11px">${esc(_qlWhen(x.at))} ${esc(x.by || '')} · ${k[1]}</span>
+    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)">${esc(x.text)}</span>${man.length > 1 ? `<span style="flex:none;color:var(--t3);font-size:11px">외 ${man.length - 1}</span>` : ''}</div>`;
 }
 /* 견적 카드 클릭 → 내용 바로 보기 팝업 (읽기 전용 · 하단에서 인쇄·수정 등으로 이어감) */
 function openQuoteView(id) {
@@ -15094,6 +15204,7 @@ function openQuoteView(id) {
       <div style="text-align:right;flex:none"><div style="font-size:20px;font-weight:800;color:var(--gd)">${fmtWon(_tt)}<span style="font-size:12px;font-weight:600">원</span></div><div style="font-size:10.5px;color:var(--t3)">VAT 포함</div></div>
     </div>
     <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:11px">${badges}</div>
+    ${quoteLogBoxHtml(q)}
     <div style="background:var(--soft);border-radius:11px;padding:7px 12px;margin-bottom:12px">
       ${meta('분류', quoteCatSet(q).join(' · '))}${meta('단가 유형', q.ctype)}${meta('유효기간', q.valid)}${meta('담당자', q.by)}${meta('수신·참조', q.attn)}${meta('현장 주소', q.siteAddr)}${(q.rollFrom || []).length ? meta('이월 전 번호', (q.rollFrom || []).join(' → ')) : ''}
     </div>
