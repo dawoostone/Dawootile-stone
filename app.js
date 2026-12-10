@@ -19127,16 +19127,7 @@ function renderQuote() {
       </div>
       ${_puList.length > 8 ? `<div style="font-size:11.5px;color:var(--t3);margin-top:7px">외 ${_puList.length - 8}건은 아래 목록에서 초록색 <b>«입금 확인»</b> 표시로 찾을 수 있습니다.</div>` : ''}
     </div>` : '';
-  const bundleBar = filters.quoteBundle ? `<div id="q-bundlebar" class="card" style="margin-bottom:10px;padding:11px 13px;border:1.5px solid var(--gd);background:#f2fbf6">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <div style="font-size:12.5px"><b style="color:var(--gd)"><i class="ti ti-stack-2"></i> 청구 묶음</b> · ${_selQs.length ? `${esc(_qSelClient)} · <b>${_selQs.length}건</b> · 합계 <b style="color:var(--gd)">${fmtWon(_selTotal)}</b>원` : '같은 거래처 견적을 2건 이상 선택하세요'}</div>
-        <div id="q-bundlebtns" style="display:flex;gap:6px;flex-wrap:wrap">${_qBundleBtnsHtml()}</div>
-      </div>
-      ${_selQs.length ? `<div style="margin-top:7px;border-top:1px dashed var(--bd);padding-top:6px;font-size:11.5px;color:var(--t2);line-height:1.7">
-        ${_selQs.slice().sort((a, b) => (qDate(a) || '').localeCompare(qDate(b) || '')).map(q => `<div style="display:flex;justify-content:space-between;gap:8px">
-          <span style="min-width:0"><b style="color:var(--tx)">${esc(billSiteOf(q) || '현장 미지정')}</b>${quoteAttnText(q) ? ` <span style="color:var(--t3)">· 담당 ${esc(quoteAttnText(q))}</span>` : ''}</span>
-          <span style="white-space:nowrap;color:var(--t3)">${fmtWon(q.total)}</span></div>`).join('')}
-      </div>` : ''}</div>` : '';
+  const bundleBar = '';   // ★ 목록 바로 위로 옮김 — _qBundleBarHtml()
   const toggle = `<div style="display:flex;gap:6px;margin-bottom:10px">
     <button class="btn btn-sm ${view === 'all' ? 'btn-pri' : ''}" onclick="quoteSetView('all')">전체</button>
     <button class="btn btn-sm ${view === 'month' ? 'btn-pri' : ''}" onclick="quoteSetView('month')"><i class="ti ti-calendar-month"></i> 월별</button>
@@ -19493,7 +19484,7 @@ function _quoteListInner() {
       ? shown.map(quoteCardHtml).join('') + (list.length > _qPage ? `<div id="q-more" style="margin:10px 2px 4px">${_qMoreInner()}</div>` : '')
       : `<div class="empty"><i class="ti ti-file-invoice"></i>${qy ? '검색 결과가 없습니다' : '작성한 견적이 없습니다. 견적 작성으로 시작하세요.'}</div>`;
   }
-  return `${statChips}${searchBar}${catBar}${unpaidBar}${navBar}<div id="q-list" data-keepscroll onscroll="quoteListScroll(this)" style="max-height:calc(100vh - 300px);min-height:220px;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:2px">${body}</div>`;
+  return `${statChips}${searchBar}${catBar}${unpaidBar}${navBar}${_qBundleBarHtml()}<div id="q-list" data-keepscroll onscroll="quoteListScroll(this)" style="max-height:calc(100vh - 300px);min-height:220px;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-right:2px">${body}</div>`;
 }
 /* ★ 2026-11-11 — 사용자: "견적서 화면에서 통계랑 견적서 목록을 기본으로 월별로 볼 수 있게"
    보기(전체·월별·일별)에 맞는 기간 조건. 월별이면 고른 달, 일별이면 고른 날. */
@@ -19778,6 +19769,24 @@ function qSelAllTargets() {
     client = ((qs.find(q => (q.client || '').trim()) || {}).client || '').trim();
   }
   return { client: client, list: qs.filter(q => _normName(q.client || '') === _normName(client) && !_qSel.has(q.id)) };
+}
+/* ★ 2026-12-10 — 사용자: *"묶음 청구 했을 때 청구 묶음 금액 때문에 위로 올려보기 불편함 / 견적서 리스트 바로 위에 있게 해줘"*
+   청구 묶음 바를 목록(스크롤 박스) 바로 위로 옮겼다 — 목록을 내리면서 골라도 합계가 늘 보인다.
+   고른 견적 줄은 높이를 제한해서(넘치면 그 안에서 스크롤) 목록을 밀어내지 않는다. */
+function _qBundleBarHtml() {
+  if (!filters.quoteBundle) return '';
+  const _selQs = (state.quotes || []).filter(x => _qSel.has(x.id));
+  const _selTotal = _selQs.reduce((a, q) => a + (+q.total || 0), 0);
+  return `<div id="q-bundlebar" class="card" style="margin-bottom:10px;padding:11px 13px;border:1.5px solid var(--gd);background:#f2fbf6">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div style="font-size:12.5px"><b style="color:var(--gd)"><i class="ti ti-stack-2"></i> 청구 묶음</b> · ${_selQs.length ? `${esc(_qSelClient)} · <b>${_selQs.length}건</b> · 합계 <b style="color:var(--gd)">${fmtWon(_selTotal)}</b>원` : '같은 거래처 견적을 2건 이상 선택하세요'}</div>
+        <div id="q-bundlebtns" style="display:flex;gap:6px;flex-wrap:wrap">${_qBundleBtnsHtml()}</div>
+      </div>
+      ${_selQs.length ? `<div style="margin-top:7px;border-top:1px dashed var(--bd);padding-top:6px;font-size:11.5px;color:var(--t2);line-height:1.7;max-height:96px;overflow-y:auto">
+        ${_selQs.slice().sort((a, b) => (qDate(a) || '').localeCompare(qDate(b) || '')).map(q => `<div style="display:flex;justify-content:space-between;gap:8px">
+          <span style="min-width:0"><b style="color:var(--tx)">${esc(billSiteOf(q) || '현장 미지정')}</b>${quoteAttnText(q) ? ` <span style="color:var(--t3)">· 담당 ${esc(quoteAttnText(q))}</span>` : ''}</span>
+          <span style="white-space:nowrap;color:var(--t3)">${fmtWon(q.total)}</span></div>`).join('')}
+      </div>` : ''}</div>`;
 }
 /* 묶음 바의 버튼들 — 검색·필터가 바뀌면 '전체 선택 N건' 숫자만 갈아끼운다
    (전체 렌더를 하면 검색칸에서 커서가 빠진다) */
