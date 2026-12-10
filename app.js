@@ -8832,8 +8832,9 @@ function quoteRegister(id) {
   if (hasBasinOrder) {
     let bi = (q.items || []).filter(it => isOrderBasin(it.name) && (+it.qty || 0) > 0).map(it => ({ stone: it.stone || '', spec: it.spec || '', qty: it.qty || '', quoteNo: q.docNo || '' }));
     if (!bi.length) bi = (q.items || []).map(it => ({ stone: it.name, spec: it.spec || '', qty: it.qty || '' }));
-    go('basin'); setTimeout(() => { try { openBasinForm(null, { vendor: q.client, items: bi, quoteId: id, draws: basinDrawsOf(q) }); } catch (e) { } }, 90);
-    toast('세면대 발주로 불러왔습니다');
+    const _made = (q.items || []).some(it => basinMadeOf(it) === 'natl') ? 'natl' : '';   // ★ 국내제작 품목이면 국내로 미리 골라 둔다
+    go('basin'); setTimeout(() => { try { openBasinForm(null, { vendor: q.client, items: bi, quoteId: id, draws: basinDrawsOf(q), made: _made }); } catch (e) { } }, 90);
+    toast('세면대 발주로 불러왔습니다 — 해외/국내를 골라 주세요');
   } else if (hasGagong) {
     // ★ 견적 화면에 그대로 머문 채 현장 등록창만 띄운다 (예전엔 현장 탭으로 넘어갔다)
     //   자재도 같이 넘겨서 현장 저장 → 홀딩까지 한 번에 이어지게 한다
@@ -8988,8 +8989,9 @@ function quoteToOrder(id) {
   if (hasBasin) {
     let bi = (q.items || []).filter(it => (it.name || '').includes('세면대')).map(it => ({ stone: it.stone || '', spec: it.spec || '', qty: it.qty || '', quoteNo: q.docNo || '' }));
     if (!bi.length) bi = (q.items || []).map(it => ({ stone: it.name, spec: it.spec || '', qty: it.qty || '' }));
-    go('basin'); setTimeout(() => { try { openBasinForm(null, { vendor: q.client, items: bi, quoteId: id, draws: basinDrawsOf(q) }); } catch (e) { } }, 90);
-    toast('확정 · 세면대 발주로 불러왔습니다');
+    const _made = (q.items || []).some(it => basinMadeOf(it) === 'natl') ? 'natl' : '';
+    go('basin'); setTimeout(() => { try { openBasinForm(null, { vendor: q.client, items: bi, quoteId: id, draws: basinDrawsOf(q), made: _made }); } catch (e) { } }, 90);
+    toast('확정 · 세면대 발주로 불러왔습니다 — 해외/국내를 골라 주세요');
   } else if ((q.siteAddr || '').trim()) {
     /* ★ 예전에는 업체명을 현장명으로 밀어넣었다 — 동명 현장이 쌓인다.
        견적의 현장명·주소를 쓰고, 둘 다 없으면 비워둔다(「업체명 - 자재명」이 자동으로 들어간다). */
@@ -21025,9 +21027,37 @@ const BASIN_STAGE_META = {
   '출항': { c: '#0e9f6e', bg: '#e7f7ef' },
   '입항': { c: '#b5730a', bg: '#fdf3e3' },
   '국내입고': { c: '#7a44c9', bg: '#f2ebfd' },
+  '제작중': { c: '#c2410c', bg: '#fff1e6' },
   '완료': { c: '#0a5b46', bg: '#e6f6ef' }
 };
-function basinStageIndex(b) { let s = b.stage || '견적'; if (s === '입항대기') s = '입항'; return Math.max(0, BASIN_STAGES.indexOf(s)); }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-10 세면대 «국내발주 / 해외발주» 따로 관리
+   사용자: "견적서에서 세면대 발주로 넘어갔을 때 국내발주인지 해외발주인지 선택해서 따로 관리해야할 듯 함
+            국내발주 공장은 동양 / 거봉 이렇게 나뉠 거고"
+   (답) 국내 단계 = 발주 → 제작중 → 완료 / 이미 등록된 발주는 전부 해외로
+   · 발주 문서: made = 'natl'(국내) | ''(해외, 예전 건 전부) · factory = '동양' | '거봉'
+   · 국내는 출항·입항·국내입고가 없다 → «제작중» 단계에서 바로 «출고 처리 · 출고증»
+   · 목록 위에 «해외 / 국내 / 동양 / 거봉» 칸 · 인보이스·중국 발주표 올리기는 해외 건만 맞춘다 */
+const BASIN_STAGES_NATL = ['발주', '제작중', '완료'];
+const BASIN_NATL_FACTORIES = ['동양', '거봉'];
+function basinIsNatl(b) { return !!(b && b.made === 'natl'); }
+function basinStagesOf(b) { return basinIsNatl(b) ? BASIN_STAGES_NATL : BASIN_STAGES; }
+function basinShipIdx(b) { return basinStagesOf(b).length - 2; }      // «출고 처리» 하는 단계 (해외: 국내입고 · 국내: 제작중)
+function basinMadeTag(b) {
+  return basinIsNatl(b)
+    ? `<span class="pill" style="background:#e8f7f0;color:#0F6E56;font-weight:700">국내 · ${esc(b.factory || '공장 미정')}</span>`
+    : `<span class="pill" style="background:#eef1f5;color:#5b6472">해외</span>`;
+}
+function basinStageIndex(b) {
+  let s = b.stage || (basinIsNatl(b) ? '발주' : '견적'); if (s === '입항대기') s = '입항';
+  return Math.max(0, basinStagesOf(b).indexOf(s));
+}
+/* 해외 단계 → 국내 단계로 옮길 때 (그 반대도) 가장 가까운 단계로 */
+function basinStageMap(stage, toNatl) {
+  const s = stage || '';
+  if (toNatl) return s === '완료' ? '완료' : (['출항', '입항', '입항대기', '국내입고', '제작중'].indexOf(s) >= 0 ? '제작중' : '발주');
+  return s === '완료' ? '완료' : (s === '제작중' ? '발주' : (BASIN_STAGES.indexOf(s) >= 0 ? s : '견적'));
+}
 /* ══════════════════════════════════════════════════════════
    석종(컬러) — 한국어 / 중국어 / 두께. 아스팬은 기장 1500mm 제한 (팬텀은 2026-12 부터 15티 · 2200까지, 알래스카는 단종)
    ★★ 2026-10-01 — 사용자: "세면대 석종 추가 및 수정할 수 있게 해줘"
@@ -22455,12 +22485,21 @@ const BASIN_FILTERS = [
   { k: '출항', label: '출항', match: b => b.stage === '출항' },
   { k: '입항', label: '입항', match: b => b.stage === '입항' || b.stage === '입항대기' },
   { k: '국내입고', label: '국내입고', match: b => b.stage === '국내입고' },
+  { k: '제작중', label: '제작중', match: b => b.stage === '제작중' },
   { k: '완료', label: '완료', match: b => b.stage === '완료' }
 ];
+const BASIN_MADE_FILTERS = [
+  { k: 'all', label: '전체', match: () => true },
+  { k: 'intl', label: '해외발주', match: b => !basinIsNatl(b) },
+  { k: 'natl', label: '국내발주', match: b => basinIsNatl(b) },
+  { k: 'natl:동양', label: '동양', match: b => basinIsNatl(b) && b.factory === '동양' },
+  { k: 'natl:거봉', label: '거봉', match: b => basinIsNatl(b) && b.factory === '거봉' }
+];
+function basinMadeMatch(b) { const d = BASIN_MADE_FILTERS.find(x => x.k === (filters.basinMade || 'all')) || BASIN_MADE_FILTERS[0]; return d.match(b); }
 function basinFilteredList(fOver) {
   const f = fOver || filters.basinTab || 'all';
   const fdef = BASIN_FILTERS.find(x => x.k === f) || BASIN_FILTERS[0];
-  let l = (state.basins || []).filter(fdef.match);
+  let l = (state.basins || []).filter(b => fdef.match(b) && basinMadeMatch(b));
   const q = (filters.basinSearch || '').trim().toLowerCase();
   if (q) l = l.filter(b => {
     const hay = [b.vendor, b.address].concat(basinItems(b).flatMap(it => [it.stone, it.spec, it.orderNo, it.quoteNo]));
@@ -22474,13 +22513,25 @@ function renderBasin() {
   const f = filters.basinTab || 'all';
   const _bView = filters.basinView || _viewPref('basin', 'card');
   const list = basinFilteredList();
-  const chips = BASIN_FILTERS.map(x => {
-    const n = (state.basins || []).filter(x.match).length;
+  const _mk = filters.basinMade || 'all';
+  const _onlyNatl = _mk.indexOf('natl') === 0, _onlyIntl = _mk === 'intl';
+  const madeChips = BASIN_MADE_FILTERS.map(x => {
+    const n = (state.basins || []).filter(b => x.match(b) && (b.stage || '') !== '완료').length;
+    return `<button class="chip ${_mk === x.k ? 'active' : ''}" onclick="filters.basinMade='${x.k}';renderBasin()">${x.k.indexOf('natl:') === 0 ? '<i class="ti ti-building-factory-2" style="font-size:12px"></i> ' : ''}${x.label}${n ? ` <b style="opacity:.7">${n}</b>` : ''}</button>`;
+  }).join('');
+  const chips = BASIN_FILTERS.filter(x => {
+    if (_onlyNatl) return ['every', 'all', '발주', '제작중', '완료'].indexOf(x.k) >= 0;
+    if (_onlyIntl) return x.k !== '제작중';
+    return true;
+  }).map(x => {
+    const n = (state.basins || []).filter(b => x.match(b) && basinMadeMatch(b)).length;
+    if (x.k === '제작중' && !n && !_onlyNatl) return '';
     return `<button class="chip ${f === x.k ? 'active' : ''}" onclick="filters.basinTab='${x.k}';renderBasin()">${x.label}${n ? ` <b style="opacity:.7">${n}</b>` : ''}</button>`;
   }).join('');
   el('pg-basin').innerHTML = `
     <div class="ph"><div><h2><i class="ti ti-bath"></i>세면대 발주·출고</h2><p>오더베이스 · 탭하면 상세 · 국내입고 후 출고증</p></div>
       <button class="btn btn-pri btn-sm" onclick="openBasinForm()"><i class="ti ti-plus"></i>발주 등록</button></div>
+ <div class="chips" style="margin-bottom:6px"><span style="font-size:11.5px;color:var(--t3);align-self:center;margin-right:2px">구분</span>${madeChips}</div>
     <div class="chips">${chips}</div>
     <div class="search-box">
       <i class="ti ti-search"></i>
@@ -22535,7 +22586,7 @@ function basinTableHtml(list) {
   const rows = [];
   list.forEach(b => basinItems(b).forEach((it, i) => rows.push({ b: b, it: it, first: i === 0, n: basinItems(b).length })));
   const g = {
-    od: r => r.b.orderDate || '9999-99-99', st: r => Math.max(0, BASIN_STAGES.indexOf(r.b.stage || '견적')),
+    od: r => r.b.orderDate || '9999-99-99', st: r => basinStageIndex(r.b),
     vd: r => r.b.vendor || '', sn: r => r.it.stone || '', sp: r => parseInt((String(r.it.spec || '').match(/\d+/) || [0])[0], 10) || 0,
     qt: r => parseInt(r.it.qty, 10) || 0, qn: r => r.it.quoteNo || '', sd: r => r.b.shipDate || '9999-99-99',
     ad: r => r.b.address || '', cy: r => _numv(r.it.priceCny)
@@ -22549,7 +22600,7 @@ function basinTableHtml(list) {
     const done = (b.stage || '') === '완료';
     return `<tr style="cursor:pointer${done ? ';opacity:.62' : ''}" onclick="openBasinForm('${b.id}')">
       <td style="white-space:nowrap">${sameAsPrev ? '' : `<b>${esc(_shortDate(b.orderDate) || '-')}</b>`}</td>
-      <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || '견적')}</td>
+      <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적')) + ' ' + basinMadeTag(b)}</td>
       <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(b.vendor || '')}">${sameAsPrev ? `<span style="color:var(--t3)">〃</span>` : `<b>${esc(b.vendor || '(업체미정)')}</b>${r.n > 1 ? `<span style="color:var(--t3);font-size:10.5px"> ·${r.n}품목</span>` : ''}${basinPartsOf(b).length ? `<span style="color:#8a5a00;font-size:10.5px" title="${esc(basinPartsText(b))}"> ·폽업·트랩 ${basinPartsQty(b)}개</span>` : ''}`}</td>
       <td style="white-space:nowrap">${esc(it.stone || '-')}</td>
       <td style="white-space:nowrap">${esc(it.spec || '-')}</td>
@@ -22578,13 +22629,13 @@ function basinSlipBtn(b, size) {
   const idx = basinStageIndex(b);
   const sm = size === 'sm' ? ' btn-sm' : '';
   if ((b.stage || '') === '완료') return `<button class="btn${sm}" onclick="event.stopPropagation();openBasinShipDate('${b.id}','print')"><i class="ti ti-printer"></i>출고증</button>`;
-  if (idx === 4) return `<button class="btn${sm}" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="event.stopPropagation();openBasinShipDate('${b.id}','out')"><i class="ti ti-truck-delivery"></i>출고 처리</button>`;
-  return `<span style="color:var(--t3);font-size:11.5px" title="국내입고 단계부터 출고증을 뽑을 수 있습니다">—</span>`;
+  if (idx === basinShipIdx(b)) return `<button class="btn${sm}" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="event.stopPropagation();openBasinShipDate('${b.id}','out')"><i class="ti ti-truck-delivery"></i>출고 처리</button>`;
+  return `<span style="color:var(--t3);font-size:11.5px" title="${basinIsNatl(b) ? '제작중' : '국내입고'} 단계부터 출고증을 뽑을 수 있습니다">—</span>`;
 }
 function basinCard(b) {
   const idx = basinStageIndex(b);
   const done = b.stage === '완료';
-  const tnodes = BASIN_STAGES.map((st, i) => {
+  const tnodes = basinStagesOf(b).map((st, i) => {
     const cls = i < idx ? 'done' : (i === idx ? 'cur' : '');
     const d = (b.history && b.history[st]) ? b.history[st].slice(5) : '';
     return `<div class="tnode ${cls}"><span class="c">${i < idx ? "<i class='ti ti-check'></i>" : ''}</span><span class="lb">${st}</span><span class="dt">${d}</span></div>`;
@@ -22595,13 +22646,13 @@ function basinCard(b) {
   const more = items.length > 4 ? `<div style="font-size:11.5px;color:var(--t3);padding-top:4px">외 ${items.length - 4}개 품목</div>` : '';
   let act = '';
   if (idx > 0) act += `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();basinBack('${b.id}')" title="이전 단계"><i class="ti ti-chevron-left"></i></button>`;
-  if (idx <= 3) act += `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();basinAdvance('${b.id}')">다음 단계<i class="ti ti-chevron-right"></i></button>`;
-  else if (idx === 4) act += `<button class="btn btn-sm" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="event.stopPropagation();openBasinShipDate('${b.id}','out')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증</button>`;
+  if (idx < basinShipIdx(b)) act += `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();basinAdvance('${b.id}')">다음 단계<i class="ti ti-chevron-right"></i></button>`;
+  else if (idx === basinShipIdx(b)) act += `<button class="btn btn-sm" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="event.stopPropagation();openBasinShipDate('${b.id}','out')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증</button>`;
   else if (done) act += `<button class="btn btn-sm" onclick="event.stopPropagation();openBasinShipDate('${b.id}','print')"><i class="ti ti-printer"></i>출고증 인쇄</button>`;
   return `<div class="site" onclick="openBasinForm('${b.id}')">
     <div class="site-top">
       <div><div class="nm">${esc(b.vendor || '(업체미정)')}</div><div class="ad">${b.address ? `<i class="ti ti-map-pin" style="font-size:13px"></i>${esc(b.address)}` : `<span style="color:var(--t3)">주소 미지정</span>`}</div></div>
-      <div style="text-align:right;flex:none">${basinPill(b.stage || '견적')}${(() => { const sc = shipConfirm('basin', b.id); return sc && sc.confirmed ? `<div style="margin-top:5px"><span class="pill" style="background:#e8f7f0;color:#0F6E56;font-size:10px"><i class="ti ti-checks"></i> 출하확인</span></div>` : ''; })()}</div>
+      <div style="text-align:right;flex:none">${basinMadeTag(b)} ${basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적'))}${(() => { const sc = shipConfirm('basin', b.id); return sc && sc.confirmed ? `<div style="margin-top:5px"><span class="pill" style="background:#e8f7f0;color:#0F6E56;font-size:10px"><i class="ti ti-checks"></i> 출하확인</span></div>` : ''; })()}</div>
     </div>
     <div class="site-meta">
       <div class="mi"><i class="ti ti-stack-2"></i><span class="k">품목</span><b>${items.length}건 · 총 ${totQty}개</b></div>
@@ -22625,14 +22676,14 @@ async function basinSetStage(id, stage, extra) {
 }
 async function basinAdvance(id) {
   const b = (state.basins || []).find(x => x.id === id); if (!b) return;
-  const i = basinStageIndex(b); if (i >= BASIN_STAGES.length - 1) return;
-  await basinSetStage(id, BASIN_STAGES[i + 1]);
+  const L = basinStagesOf(b), i = basinStageIndex(b); if (i >= L.length - 1) return;
+  await basinSetStage(id, L[i + 1]);
 }
 async function basinBack(id) {
   const b = (state.basins || []).find(x => x.id === id); if (!b) return;
   const i = basinStageIndex(b); if (i <= 0) return;
   const extra = (b.stage === '완료') ? { shipDate: '' } : null;   // 완료에서 되돌리면 출고일 해제
-  await basinSetStage(id, BASIN_STAGES[i - 1], extra);
+  await basinSetStage(id, basinStagesOf(b)[i - 1], extra);
 }
 /* ══════════════════════════════════════════════════════════
    ★★ 세면대 출고표 — 출고예정일 고르기 (2026-11-05)
@@ -22817,6 +22868,7 @@ function openBasinForm(id, pre) {
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-bath"></i>${b ? '세면대 발주 수정' : '세면대 발주 등록'}</h3><button class="x" onclick="closeModal()">×</button></div>
     <div class="frm">
+      ${basinMadeFieldHtml(b, v, pre)}
       <div class="fld full"><label>발주 업체명<span class="req">*</span></label>${searchBox('b-vendor', '업체명 검색·입력', v.vendor, 'companyNames', '')}</div>
       <div class="fld"><label>발주일</label><input type="date" id="b-orderDate" value="${esc(v.orderDate || todayStr())}"></div>
       <div class="fld full"><label>품목 (석종·규격·수량·주문번호)<span class="req">*</span> <span style="color:var(--t3);font-weight:500">(한 업체 여러 세면대면 '품목 추가')</span></label>
@@ -22825,7 +22877,7 @@ function openBasinForm(id, pre) {
         <button type="button" class="btn btn-ghost btn-sm btn-block" onclick="addBasinItemRow()"><i class="ti ti-plus"></i>품목 추가</button>
       </div>
       ${basinPartsFieldHtml(b, v)}
-      <div class="fld"><label>진행 단계</label><select id="b-stage">${BASIN_STAGES.map(st => `<option ${(v.stage || '견적') === st ? 'selected' : ''}>${st}</option>`).join('')}</select></div>
+      <div class="fld"><label>진행 단계</label><select id="b-stage">${basinStageOptsHtml(basinIsNatl(v), v.stage)}</select></div>
       <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(출고증에 표시)</span></label><input id="b-address" lang="ko" placeholder="현장 주소지" value="${esc(v.address || '')}"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="b-noslip" style="width:18px;height:18px" ${v.noSlip ? 'checked' : ''}> <i class="ti ti-file-off"></i>출고증 현장 반입 금지 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크하면 출고증 맨 위에 빨간 글씨로 크게 찍힙니다)</span></label></div>
       <div class="fld full"><label>비고</label><input id="b-note" lang="ko" placeholder="선택" value="${esc(v.note || '')}"></div>
@@ -22836,13 +22888,44 @@ function openBasinForm(id, pre) {
           <br><button type="button" class="btn btn-sm" style="margin-top:6px" onclick="openBasinDraw('')"><i class="ti ti-ruler-2"></i>지금 그려보기 (저장 없이)</button></div></div>`}
       <div class="fld full" style="font-size:11.5px;color:var(--t3);line-height:1.5;background:var(--soft);border-radius:9px;padding:9px 11px"><i class="ti ti-info-circle"></i> 납기 약 30~33일 · 세면대 1개당 브라켓 1SET 포함(팝업·수전·트랩 별도) · 발주 후 수정 불가</div>
     </div>
-    ${b && basinStageIndex(b) >= 4 ? `<div style="padding:0 16px 10px">${(b.stage || '') === '완료'
+    ${b && basinStageIndex(b) >= basinShipIdx(b) ? `<div style="padding:0 16px 10px">${(b.stage || '') === '완료'
       ? `<button class="btn btn-block" onclick="basinSlipFromForm('${b.id}')"><i class="ti ti-printer"></i>출고증 인쇄</button>`
       : `<button class="btn btn-block" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="basinSlipFromForm('${b.id}')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증 인쇄</button>`}</div>` : ''}
     <div class="frm-foot">${b ? `<button class="btn" style="color:var(--red-t);border-color:#e6a9a9" onclick="deleteBasin('${b.id}')"><i class="ti ti-trash"></i></button>` : ''}<button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="submitBasin('${b ? b.id : ''}')"><i class="ti ti-check"></i>${b ? '저장' : '등록'}</button></div>`);
   basinLenHint();
 }
 /* 발주 상세 팝업에서 출고증 — 팝업을 먼저 닫고(인쇄창이 뒤에 가리지 않게) 처리 */
+/* 발주 화면 맨 위 «해외 / 국내·동양 / 국내·거봉» 고르기 */
+function basinStageOptsHtml(natl, cur) {
+  const L = natl ? BASIN_STAGES_NATL : BASIN_STAGES;
+  const sel = L.indexOf(cur) >= 0 ? cur : basinStageMap(cur || (natl ? '발주' : '견적'), natl);
+  return L.map(st => `<option ${sel === st ? 'selected' : ''}>${st}</option>`).join('');
+}
+function basinMadeFieldHtml(b, v, pre) {
+  /* 지금 값: 저장된 발주면 그대로(예전 건 = 해외) / 견적에서 넘어오면 견적 품목으로 미리 골라 둔다 / 새로 등록이면 고르게 둔다 */
+  let cur = '';
+  if (b) cur = basinIsNatl(b) ? ('natl:' + (b.factory || '')) : 'intl';
+  else if (pre && pre.made) cur = pre.made === 'natl' ? 'natl:' : 'intl';
+  const btn = (k, label, sub) => `<button type="button" class="bm-b" data-k="${k}" onclick="basinMadePick('${k}')" style="flex:1;min-width:90px;padding:9px 6px;border-radius:10px;cursor:pointer;font-size:14px;font-weight:800;line-height:1.25;${_bmStyle(cur === k)}">${label}<div style="font-size:11px;font-weight:600;opacity:.8;margin-top:1px">${sub}</div></button>`;
+  const hint = (!b && pre && pre.made === 'natl') ? '<div style="font-size:11.5px;color:#0F6E56;margin-top:6px"><i class="ti ti-info-circle"></i> 견적에 국내제작으로 넣은 품목이라 국내로 골라 두었습니다 — <b>공장(동양/거봉)</b>을 골라 주세요</div>'
+    : (!b && pre && pre.quoteId ? '<div style="font-size:11.5px;color:var(--t3);margin-top:6px">견적에서 넘어온 발주입니다 — 해외/국내를 확인해 주세요</div>' : '');
+  return `<div class="fld full" style="background:#f4f8ff;border:1.5px solid #c9daf8;border-radius:11px;padding:10px 12px">
+    <label style="color:#1b4fb0">발주 구분<span class="req">*</span></label>
+    <input type="hidden" id="b-made" value="${esc(cur)}">
+    <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">${btn('intl', '해외발주', '중국 공장 · 6단계')}${btn('natl:동양', '국내 · 동양', '발주→제작중→완료')}${btn('natl:거봉', '국내 · 거봉', '발주→제작중→완료')}</div>
+    ${cur === 'natl:' ? '<div id="b-made-warn" style="font-size:11.5px;color:#c0341d;margin-top:6px;font-weight:700">국내발주 — 공장을 골라 주세요</div>' : ''}${hint}
+  </div>`;
+}
+function _bmStyle(on) { return on ? 'background:#1b4fb0;color:#fff;border:1.5px solid #1b4fb0' : 'background:#fff;color:var(--t2);border:1.5px solid var(--bd2)'; }
+function basinMadePick(k) {
+  const h = el('b-made'); if (!h) return;
+  const wasNatl = h.value.indexOf('natl') === 0, nowNatl = k.indexOf('natl') === 0;
+  h.value = k;
+  document.querySelectorAll('.bm-b').forEach(x => x.setAttribute('style', x.getAttribute('style').replace(/background:[^;]+;color:[^;]+;border:[^;]+(;|$)/, _bmStyle(x.dataset.k === k) + ';')));
+  const w = el('b-made-warn'); if (w) w.remove();
+  const st = el('b-stage');
+  if (st && wasNatl !== nowNatl) { const cur = st.value; st.innerHTML = basinStageOptsHtml(nowNatl, basinStageMap(cur, nowNatl)); }
+}
 function basinSlipFromForm(id) {
   const b = (state.basins || []).find(x => x.id === id); if (!b) return;
   closeModal();
@@ -22875,7 +22958,12 @@ async function submitBasin(id) {
       if (!confirm(`${it.stone}는 기장 ${sm.maxLen}mm까지만 제작 가능합니다.\n현재 ${len}mm — 그래도 저장할까요?`)) return;
     }
   }
-  const stage = el('b-stage').value || '견적';
+  const _mv = (el('b-made') && el('b-made').value) || '';
+  if (!_mv) { toast('발주 구분을 골라 주세요 — 해외발주 / 국내·동양 / 국내·거봉'); return; }
+  if (_mv === 'natl:') { toast('국내발주 공장을 골라 주세요 — 동양 / 거봉'); return; }
+  const _natl = _mv.indexOf('natl') === 0, _fac = _natl ? _mv.slice(5) : '';
+  let stage = el('b-stage').value || (_natl ? '발주' : '견적');
+  if ((_natl ? BASIN_STAGES_NATL : BASIN_STAGES).indexOf(stage) < 0) stage = basinStageMap(stage, _natl);
   const cur = id ? (state.basins || []).find(x => x.id === id) : null;
   const history = Object.assign({}, (cur && cur.history) || {});
   if (!history[stage]) history[stage] = todayStr();
@@ -22884,6 +22972,7 @@ async function submitBasin(id) {
     parts: (cur && cur.partsShipId) ? basinPartsOf(cur) : collectBasinParts(),   // ★ 폽업·트랩 (출고된 뒤엔 그대로)
     orderDate: el('b-orderDate').value || '',
     stage, history,
+    made: _natl ? 'natl' : '', factory: _fac,                     // ★ 국내/해외 · 국내 공장
     address: (el('b-address').value || '').trim(),
     noSlip: !!(el('b-noslip') && el('b-noslip').checked),   // ★ 출고증 현장 반입 금지
     note: (el('b-note').value || '').trim(),
@@ -22938,6 +23027,7 @@ function basinPackingMatch(cells) {
   cells.forEach(s => { if (/\d{2,}\s*[*xX×]\s*\d{2,}\s*[*xX×]\s*\d{2,}/.test(s)) specKeys.add(_specKey(s)); });
   const lower = cells.map(c => c.toLowerCase());
   const matches = (state.basins || []).filter(b => {
+    if (basinIsNatl(b)) return false;                                                     // ★ 국내발주는 인보이스와 상관없다
     if ((b.stage || '견적') === '완료' || basinStageIndex(b) >= shipIdx) return false;   // 이미 출항 이후·완료는 제외
     const vendorHit = b.vendor && lower.some(c => c.includes(b.vendor.toLowerCase()));
     const specHit = basinItems(b).some(it => it.spec && specKeys.has(_specKey(it.spec)));
@@ -23077,7 +23167,7 @@ function _cnVendorKey(s) {
       «다우세라믹앤석재(재고) → 루비타일» 로 잘못 붙는 걸 확인했다) */
 function basinCnMakePlan() {
   const flat = [];
-  (state.basins || []).forEach(b => basinItems(b).forEach((it, i) => flat.push({ bid: b.id, i: i, b: b, it: it })));
+  (state.basins || []).filter(b => !basinIsNatl(b)).forEach(b => basinItems(b).forEach((it, i) => flat.push({ bid: b.id, i: i, b: b, it: it })));   // ★ 중국 발주표는 해외발주만
   const used = new Set();
   _cnPlan = _cnRows.filter(r => !r.cancelled && r.spec && r.stone).map(r => {
     const rk = _cnVendorKey(r.client);
@@ -25216,7 +25306,7 @@ async function cancelChulgoStock(r) {
   if (!r || r.reqType !== '출고') return [];
   if (r.sourceBasinId) {   // 세면대 출고 취소 — 발주를 완료 이전 단계(출항)로 되돌림
     const b = (state.basins || []).find(x => x.id === r.sourceBasinId);
-    if (b && (b.stage || '') === '완료') { const st = BASIN_STAGES[BASIN_STAGES.length - 2] || '국내입고'; await basinSetStage(b.id, st, { shipDate: '' }); }
+    if (b && (b.stage || '') === '완료') { const _L = basinStagesOf(b); const st = _L[_L.length - 2] || '국내입고'; await basinSetStage(b.id, st, { shipDate: '' }); }
     /* ★ 2026-12-01 폽업·트랩 — 빠졌던 재고를 되돌리고 출고 기록을 지운다 */
     const psid = r.partsShipId || (b && b.partsShipId) || '';
     if (psid) {
