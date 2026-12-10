@@ -22493,9 +22493,80 @@ const BASIN_MADE_FILTERS = [
   { k: 'intl', label: '해외발주', match: b => !basinIsNatl(b) },
   { k: 'natl', label: '국내발주', match: b => basinIsNatl(b) },
   { k: 'natl:동양', label: '동양', match: b => basinIsNatl(b) && b.factory === '동양' },
-  { k: 'natl:거봉', label: '거봉', match: b => basinIsNatl(b) && b.factory === '거봉' }
+  { k: 'natl:거봉', label: '거봉', match: b => basinIsNatl(b) && b.factory === '거봉' },
+  { k: 'remake', label: '재제작', match: b => basinIsRemake(b) }
 ];
-function basinMadeMatch(b) { const d = BASIN_MADE_FILTERS.find(x => x.k === (filters.basinMade || 'all')) || BASIN_MADE_FILTERS[0]; return d.match(b); }
+/* ★★ 2026-12-10 재제작 — 사용자: "세면대 파손 등으로 재제작 하는 경우 있어서 출고 완료된 건에 대해서
+   재제작으로 따로 진행 탭을 만들어주고 그 내용 그대로 복사해서 재제작으로 추가 뺄 수 있는 시스템 필요"
+   · 출고 완료된 발주에 «재제작» 버튼 → 사유·품목(수량)을 골라 같은 내용으로 새 발주를 만든다 (remake:true, remakeOf: 원래 발주)
+     업체·현장 주소·해외/국내·공장·도면·석종·규격이 그대로 복사된다. 주문번호·폽업·트랩은 복사하지 않는다.
+   · 재제작 건은 «재제작» 칸에서만 보인다 (다른 칸·수주 통계에서는 빠진다 — 주문이 두 번 잡히지 않게)
+   · 단계는 원래 발주와 같은 방식 (해외 6단계 / 국내 3단계), «발주»부터 시작 */
+function basinIsRemake(b) { return !!(b && b.remake); }
+function basinMadeMatch(b) {
+  const k = filters.basinMade || 'all';
+  if (k === 'remake') return basinIsRemake(b);
+  if (basinIsRemake(b)) return false;
+  const d = BASIN_MADE_FILTERS.find(x => x.k === k) || BASIN_MADE_FILTERS[0]; return d.match(b);
+}
+const BASIN_REMAKE_REASONS = ['파손', '불량', '치수 오류', '색상 차이', '기타'];
+function openBasinRemake(id) {
+  const b = (state.basins || []).find(x => x.id === id); if (!b) return;
+  const its = basinItems(b);
+  const inp = 'font-size:14px;padding:8px;border:1.5px solid var(--bd2);border-radius:8px';
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-refresh"></i>재제작 발주</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12.5px;color:var(--t2);background:var(--soft);border-radius:9px;padding:9px 11px;margin-bottom:10px;line-height:1.6">
+      <b>${esc(b.vendor || '')}</b> · ${basinIsNatl(b) ? '국내 · ' + esc(b.factory || '') : '해외'} · 발주 ${esc(b.orderDate || '-')} · 출고 ${esc(b.shipDate || '-')}<br>
+      같은 내용(업체·현장 주소·석종·규격·도면)으로 <b>재제작 발주</b>를 새로 만듭니다. 원래 발주는 그대로 둡니다.</div>
+    <div class="frm">
+      <div class="fld full"><label>재제작 사유<span class="req">*</span></label>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${BASIN_REMAKE_REASONS.map((r, i) => `<label style="display:inline-flex;align-items:center;gap:5px;font-size:13.5px;padding:6px 10px;border:1.5px solid var(--bd2);border-radius:20px;cursor:pointer"><input type="radio" name="rm-reason" value="${esc(r)}"${i === 0 ? ' checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+      <div class="fld full"><label>내용 <span style="color:var(--t3);font-weight:500">(어디가 어떻게 — 선택)</span></label><input id="rm-note" lang="ko" placeholder="예: 운송 중 앞 치마 모서리 깨짐" style="${inp}"></div>
+      <div class="fld full"><label>다시 만들 품목 · 수량</label>
+        ${its.map((it, i) => `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><input type="checkbox" class="rm-on" data-i="${i}" checked style="width:18px;height:18px">
+          <span style="flex:1;font-size:13.5px"><b>${esc(it.stone || '-')}</b> ${esc(it.spec || '')}</span>
+          <input class="rm-qty" data-i="${i}" inputmode="numeric" value="${esc(it.qty || 1)}" style="width:64px;text-align:right;${inp}"> 개</div>`).join('')}</div>
+    </div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="submitBasinRemake('${b.id}')"><i class="ti ti-refresh"></i>재제작 발주 만들기</button></div>`);
+}
+async function submitBasinRemake(id) {
+  const b = (state.basins || []).find(x => x.id === id); if (!b) return;
+  const reason = ((document.querySelector('input[name="rm-reason"]:checked') || {}).value) || '기타';
+  const note = (el('rm-note') && el('rm-note').value || '').trim();
+  const src = basinItems(b);
+  const items = [];
+  document.querySelectorAll('.rm-on').forEach(c => {
+    if (!c.checked) return; const i = +c.dataset.i, it = src[i]; if (!it) return;
+    const q = parseInt(String((document.querySelector('.rm-qty[data-i="' + i + '"]') || {}).value || '').replace(/[^0-9]/g, ''), 10) || 0;
+    if (q > 0) items.push({ stone: it.stone || '', spec: it.spec || '', qty: String(q), orderNo: '', quoteNo: it.quoteNo || '', priceCny: '', priceKrw: '' });
+  });
+  if (!items.length) { toast('다시 만들 품목을 하나 이상 고르세요'); return; }
+  const natl = basinIsNatl(b), stage = '발주', today = todayStr();
+  const obj = {
+    vendor: b.vendor || '', items: items, parts: [],
+    stage: stage, history: { [stage]: today }, orderDate: today, shipDate: '',
+    made: natl ? 'natl' : '', factory: natl ? (b.factory || '') : '',
+    address: b.address || '', noSlip: !!b.noSlip,
+    note: ('[재제작 · ' + reason + '] ' + note).trim(),
+    remake: true, remakeOf: b.id, remakeReason: reason, remakeNote: note, remakeAt: Date.now(), remakeBy: (me && me.name) || '',
+    orderNo: '', stone: '', spec: '', qty: '', quoteNo: '', price: ''
+  };
+  if (basinDrawsOf(b).length) obj.draws = basinDrawsOf(b).map(d => Object.assign({}, d, { id: 'BD' + Date.now() + Math.floor(Math.random() * 1000) }));
+  try { await Store.add('basins', obj); }
+  catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  closeModal();
+  filters.basinMade = 'remake'; filters.basinTab = 'all'; renderBasin();
+  toast('재제작 발주를 만들었습니다 — «재제작» 칸에서 진행합니다');
+}
+/* 원래 발주에서 보이는 «재제작 n건» / 재제작 건에서 보이는 «원래 발주» */
+function basinRemakeInfoHtml(b) {
+  if (basinIsRemake(b)) {
+    const o = (state.basins || []).find(x => x.id === b.remakeOf);
+    return `<div style="font-size:12px;color:#b42318;background:#fdf1ef;border-radius:8px;padding:6px 9px;margin:6px 0"><i class="ti ti-refresh"></i> <b>재제작</b> · ${esc(b.remakeReason || '')}${b.remakeNote ? ' — ' + esc(b.remakeNote) : ''}${o ? ` · 원래 발주 ${esc(o.orderDate || '')} (출고 ${esc(o.shipDate || '-')})` : ''}</div>`;
+  }
+  const n = (state.basins || []).filter(x => x.remake && x.remakeOf === b.id).length;
+  return n ? `<div style="font-size:12px;color:#b42318;margin:6px 0"><i class="ti ti-refresh"></i> 이 발주로 재제작 ${n}건</div>` : '';
+}
 function basinFilteredList(fOver) {
   const f = fOver || filters.basinTab || 'all';
   const fdef = BASIN_FILTERS.find(x => x.k === f) || BASIN_FILTERS[0];
@@ -22516,8 +22587,8 @@ function renderBasin() {
   const _mk = filters.basinMade || 'all';
   const _onlyNatl = _mk.indexOf('natl') === 0, _onlyIntl = _mk === 'intl';
   const madeChips = BASIN_MADE_FILTERS.map(x => {
-    const n = (state.basins || []).filter(b => x.match(b) && (b.stage || '') !== '완료').length;
-    return `<button class="chip ${_mk === x.k ? 'active' : ''}" onclick="filters.basinMade='${x.k}';renderBasin()">${x.k.indexOf('natl:') === 0 ? '<i class="ti ti-building-factory-2" style="font-size:12px"></i> ' : ''}${x.label}${n ? ` <b style="opacity:.7">${n}</b>` : ''}</button>`;
+    const n = (state.basins || []).filter(b => (x.k === 'remake' ? basinIsRemake(b) : (x.match(b) && !basinIsRemake(b))) && (b.stage || '') !== '완료').length;
+    return `<button class="chip ${_mk === x.k ? 'active' : ''}"${x.k === 'remake' ? ' style="margin-left:8px;color:#b42318;border-color:#e8a99f"' : ''} onclick="filters.basinMade='${x.k}';renderBasin()">${x.k.indexOf('natl:') === 0 ? '<i class="ti ti-building-factory-2" style="font-size:12px"></i> ' : (x.k === 'remake' ? '<i class="ti ti-refresh" style="font-size:12px"></i> ' : '')}${x.label}${n ? ` <b style="opacity:.7">${n}</b>` : ''}</button>`;
   }).join('');
   const chips = BASIN_FILTERS.filter(x => {
     if (_onlyNatl) return ['every', 'all', '발주', '제작중', '완료'].indexOf(x.k) >= 0;
@@ -22600,7 +22671,7 @@ function basinTableHtml(list) {
     const done = (b.stage || '') === '완료';
     return `<tr style="cursor:pointer${done ? ';opacity:.62' : ''}" onclick="openBasinForm('${b.id}')">
       <td style="white-space:nowrap">${sameAsPrev ? '' : `<b>${esc(_shortDate(b.orderDate) || '-')}</b>`}</td>
-      <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적')) + ' ' + basinMadeTag(b)}</td>
+      <td style="white-space:nowrap">${sameAsPrev ? '' : basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적')) + ' ' + basinMadeTag(b) + (basinIsRemake(b) ? ' <span class="pill" style="background:#fdf1ef;color:#b42318">재제작</span>' : '')}</td>
       <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(b.vendor || '')}">${sameAsPrev ? `<span style="color:var(--t3)">〃</span>` : `<b>${esc(b.vendor || '(업체미정)')}</b>${r.n > 1 ? `<span style="color:var(--t3);font-size:10.5px"> ·${r.n}품목</span>` : ''}${basinPartsOf(b).length ? `<span style="color:#8a5a00;font-size:10.5px" title="${esc(basinPartsText(b))}"> ·폽업·트랩 ${basinPartsQty(b)}개</span>` : ''}`}</td>
       <td style="white-space:nowrap">${esc(it.stone || '-')}</td>
       <td style="white-space:nowrap">${esc(it.spec || '-')}</td>
@@ -22649,15 +22720,17 @@ function basinCard(b) {
   if (idx < basinShipIdx(b)) act += `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();basinAdvance('${b.id}')">다음 단계<i class="ti ti-chevron-right"></i></button>`;
   else if (idx === basinShipIdx(b)) act += `<button class="btn btn-sm" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="event.stopPropagation();openBasinShipDate('${b.id}','out')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증</button>`;
   else if (done) act += `<button class="btn btn-sm" onclick="event.stopPropagation();openBasinShipDate('${b.id}','print')"><i class="ti ti-printer"></i>출고증 인쇄</button>`;
+  if (done) act += `<button class="btn btn-sm" style="color:#b42318;border-color:#e8a99f" onclick="event.stopPropagation();openBasinRemake('${b.id}')"><i class="ti ti-refresh"></i>재제작</button>`;
   return `<div class="site" onclick="openBasinForm('${b.id}')">
     <div class="site-top">
       <div><div class="nm">${esc(b.vendor || '(업체미정)')}</div><div class="ad">${b.address ? `<i class="ti ti-map-pin" style="font-size:13px"></i>${esc(b.address)}` : `<span style="color:var(--t3)">주소 미지정</span>`}</div></div>
-      <div style="text-align:right;flex:none">${basinMadeTag(b)} ${basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적'))}${(() => { const sc = shipConfirm('basin', b.id); return sc && sc.confirmed ? `<div style="margin-top:5px"><span class="pill" style="background:#e8f7f0;color:#0F6E56;font-size:10px"><i class="ti ti-checks"></i> 출하확인</span></div>` : ''; })()}</div>
+      <div style="text-align:right;flex:none">${basinIsRemake(b) ? '<span class="pill" style="background:#fdf1ef;color:#b42318;font-weight:700">재제작</span> ' : ''}${basinMadeTag(b)} ${basinPill(b.stage || (basinIsNatl(b) ? '발주' : '견적'))}${(() => { const sc = shipConfirm('basin', b.id); return sc && sc.confirmed ? `<div style="margin-top:5px"><span class="pill" style="background:#e8f7f0;color:#0F6E56;font-size:10px"><i class="ti ti-checks"></i> 출하확인</span></div>` : ''; })()}</div>
     </div>
     <div class="site-meta">
       <div class="mi"><i class="ti ti-stack-2"></i><span class="k">품목</span><b>${items.length}건 · 총 ${totQty}개</b></div>
       <div class="mi"><i class="ti ti-calendar"></i><span class="k">발주일</span><b>${esc(b.orderDate || '-')}</b></div>
     </div>
+    ${basinRemakeInfoHtml(b)}
     ${itemLines ? `<div style="margin:8px 0 2px">${itemLines}${more}</div>` : ''}
     ${basinPartsOf(b).length ? `<div style="font-size:12px;color:#8a5a00;padding:4px 0;border-top:1px solid var(--bd)"><i class="ti ti-tool" style="font-size:12px"></i> ${esc(basinPartsText(b))}${b.partsShipId ? ' <span style="color:var(--t3)">· 재고 차감됨</span>' : ''}</div>` : ''}
     <div class="date-row">
@@ -22888,6 +22961,8 @@ function openBasinForm(id, pre) {
           <br><button type="button" class="btn btn-sm" style="margin-top:6px" onclick="openBasinDraw('')"><i class="ti ti-ruler-2"></i>지금 그려보기 (저장 없이)</button></div></div>`}
       <div class="fld full" style="font-size:11.5px;color:var(--t3);line-height:1.5;background:var(--soft);border-radius:9px;padding:9px 11px"><i class="ti ti-info-circle"></i> 납기 약 30~33일 · 세면대 1개당 브라켓 1SET 포함(팝업·수전·트랩 별도) · 발주 후 수정 불가</div>
     </div>
+    ${b ? `<div style="padding:0 16px">${basinRemakeInfoHtml(b)}</div>` : ''}
+    ${b && (b.stage || '') === '완료' ? `<div style="padding:0 16px 6px"><button class="btn btn-block" style="color:#b42318;border-color:#e8a99f" onclick="closeModal();openBasinRemake('${b.id}')"><i class="ti ti-refresh"></i>재제작 발주 만들기 (파손·불량 등)</button></div>` : ''}
     ${b && basinStageIndex(b) >= basinShipIdx(b) ? `<div style="padding:0 16px 10px">${(b.stage || '') === '완료'
       ? `<button class="btn btn-block" onclick="basinSlipFromForm('${b.id}')"><i class="ti ti-printer"></i>출고증 인쇄</button>`
       : `<button class="btn btn-block" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="basinSlipFromForm('${b.id}')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증 인쇄</button>`}</div>` : ''}
@@ -23334,7 +23409,7 @@ function basinSizeBucket(spec) {
 }
 function openBasinStats() {
   const items = [];
-  (state.basins || []).forEach(b => basinItems(b).forEach(it => items.push(it)));
+  (state.basins || []).filter(b => !basinIsRemake(b)).forEach(b => basinItems(b).forEach(it => items.push(it)));   // ★ 재제작은 수주에서 뺀다
   const qOf = it => parseInt(it.qty, 10) || 0;
   const totQty = items.reduce((a, it) => a + qOf(it), 0);
   const byStone = {}, bySize = {};
@@ -23354,7 +23429,7 @@ function openBasinStats() {
   }).join('') : '<div style="color:var(--t3);font-size:13px">데이터 없음</div>';
   // 월별 (발주일 기준)
   const byMonth = {};
-  (state.basins || []).forEach(b => {
+  (state.basins || []).filter(b => !basinIsRemake(b)).forEach(b => {
     const m = ((b.orderDate || '').slice(0, 7)) || '미상';
     const its = basinItems(b);
     (byMonth[m] = byMonth[m] || { o: 0, c: 0, q: 0 });
