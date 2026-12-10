@@ -1083,6 +1083,7 @@ function go(t) {
   if (t !== 'clients') { filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
   if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }   // 매입 검색은 정산 화면을 떠나면 초기화
   tab = t;
+  try { const _wr = document.querySelector('.wrap'); if (_wr) _wr.style.maxWidth = ''; } catch (e) { }   // 원장에서 넓힌 화면 폭 되돌리기
   /* ★★ 2026-09-30 — 메뉴를 눌렀는데 «하얀 화면»이 뜨던 문제
      검색창에 글자 커서가 남아 있으면 render() 가 «글자 입력 중»으로 보고
      화면 그리기를 계속 미룬다. 그런데 미룬 뒤 다시 확인해도 커서가 그대로라
@@ -1421,6 +1422,7 @@ function clientRowHtml(c) {
   }
 }
 function renderClients() {
+  try { const _wr = el('pg-clients') && el('pg-clients').closest('.wrap'); if (_wr && !(filters.ledger && filters.ledgerClient)) _wr.style.maxWidth = ''; } catch (e) { }
   keepScrolls();
   if (filters.ledger) { renderLedger(); return; }        // ★ 거래처 원장 (2026-09-07 이 탭으로 옮김)
   if (filters.clientDetail) { renderClientDetail(); return; }
@@ -11603,6 +11605,8 @@ function ledgerBack() { filters.ledgerClient = ''; filters.ledgerFix = false; fi
 function ledgerFix() { filters.ledgerFix = true; filters.ledgerClient = ''; renderLedger(); }
 function renderLedger() {
   const root = el('pg-clients'); if (!root) return;      // ★ 거래처 탭으로 옮김 (2026-09-07)
+  /* ★ 2026-12-10 — 거래처 원장 한 곳을 볼 때는 화면을 넓게 (결제 상태 · 계산서 칸이 들어가도록) */
+  try { const _wr = root.closest('.wrap'); if (_wr) _wr.style.maxWidth = (filters.ledgerClient && !filters.ledgerFix) ? '1280px' : ''; } catch (e) { }
   if (filters.ledgerFix) { root.innerHTML = ledgerFixHtml(); return; }
   if (filters.ledgerClient) { root.innerHTML = ledgerDetailHtml(filters.ledgerClient); return; }
   const A = ledgerAgg();
@@ -11908,7 +11912,7 @@ function ledgerDetailHtml(client) {
     const T = _txBy[r.id] || [];
     if (!T.length) return '<span class="pill" style="background:#fdecea;color:#c0341d;border:1px solid #f3c6c0;font-size:10.5px">미발행</span>';
     return T.map(t => `<div style="font-size:11.5px;line-height:1.35;white-space:nowrap${t.voided ? ';text-decoration:line-through;color:var(--t3)' : ''}"><b>${esc((t.d || '').slice(2))}</b> 발행${/계약금$/.test(t.docNo || '') ? ' <span style="color:var(--t3)">(계약금)</span>' : ''}${t.voided ? ' · 취소' : ''}${t.mgt ? ` <button class="btn btn-sm btn-ghost" style="padding:0 4px" title="계산서 보기" onclick="event.stopPropagation();taxOpenDoc('${esc(t.mgt)}')"><i class="ti ti-external-link"></i></button>` : ''}`
-      + (t.nts ? `<div style="font-size:10.5px;color:var(--t3);font-family:monospace">${esc(t.nts)}</div>` : '') + '</div>').join('');
+      + (t.nts ? `<div style="font-size:10px;color:var(--t3);font-family:monospace;letter-spacing:-.2px">${esc(t.nts)}</div>` : '') + '</div>').join('');
   };
   const row = r => {
     /* ★ 초기화 기준일 — 여기서부터 다시 쌓는다 */
@@ -12019,7 +12023,7 @@ function ledgerDetailHtml(client) {
     ${catOn ? catTable : `<div class="tbl-wrap"><table class="tbl">
       <thead><tr><th style="width:58px">날짜</th><th style="width:56px">구분</th><th>견적번호 · 입금자 · 내용</th>
         <th style="text-align:right;width:92px">매출</th><th style="text-align:right;width:92px">입금</th><th style="text-align:right;width:98px">잔액</th>
-        <th style="width:150px">결제 상태</th><th style="width:170px">계산서</th></tr></thead>
+        <th style="width:130px">결제 상태</th><th style="width:185px">계산서</th></tr></thead>
       <tbody>
         ${(R.sd !== '0000-00-00' && before.length && !_only) ? `<tr style="background:var(--soft)"><td colspan="5" style="color:var(--t2)"><i class="ti ti-corner-down-right"></i> 이월 (${esc(R.sd)} 이전)</td>
           <td style="text-align:right;font-weight:800">${fmtWon(openBal)}</td>${E2}</tr>` : ''}
