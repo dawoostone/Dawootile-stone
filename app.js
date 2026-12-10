@@ -15060,8 +15060,13 @@ function quoteCardHtml(q) {
    · 앱이 이미 아는 일(작성·확정·세면대 발주·현장 등록·출고·계산서·완료)은 따로 안 적어도 날짜와 함께 자동으로 같이 보인다
    · 견적 카드를 누르면(견적 내용 창) 맨 위에 나온다 · 카드에도 마지막 기록 한 줄
    · 지우기는 쓴 사람·관리자만 */
-const QLOG_KINDS = [['call', '통화', 'ti-phone'], ['msg', '카톡·문자', 'ti-message-circle'], ['meet', '방문·미팅', 'ti-users'], ['sample', '샘플', 'ti-box'], ['change', '수정 요청', 'ti-pencil'], ['prog', '진행', 'ti-player-play'], ['etc', '기타', 'ti-notes']];
-function _qlKind(k) { return QLOG_KINDS.find(x => x[0] === k) || QLOG_KINDS[QLOG_KINDS.length - 1]; }
+/* ★ 2026-12-10 — 사용자: *"통화 / 문자 / 문자 (법인폰) / 플러스채널 / 인스타그램 / 홈페이지 / 이메일 / 방문 / 기타 이렇게 나눠줘"*
+   입력할 때 고르는 칸은 아래 9개. 예전 칸(카톡·문자 · 방문·미팅 · 샘플 · 수정 요청 · 진행)으로 적힌 기록은 그 이름 그대로 보인다. */
+const QLOG_KINDS = [['call', '통화', 'ti-phone'], ['sms', '문자', 'ti-message'], ['corpsms', '문자 (법인폰)', 'ti-device-mobile-message'],
+  ['plus', '플러스채널', 'ti-message-circle'], ['insta', '인스타그램', 'ti-brand-instagram'], ['web', '홈페이지', 'ti-world'],
+  ['email', '이메일', 'ti-mail'], ['visit', '방문', 'ti-map-pin'], ['etc', '기타', 'ti-notes']];
+const QLOG_OLD = [['msg', '카톡·문자', 'ti-message-circle'], ['meet', '방문·미팅', 'ti-users'], ['sample', '샘플', 'ti-box'], ['change', '수정 요청', 'ti-pencil'], ['prog', '진행', 'ti-player-play']];
+function _qlKind(k) { return QLOG_KINDS.find(x => x[0] === k) || QLOG_OLD.find(x => x[0] === k) || QLOG_KINDS[QLOG_KINDS.length - 1]; }
 function _qlTs(v) { if (!v) return 0; if (typeof v === 'number') return v; const t = Date.parse(String(v).length <= 10 ? v + 'T09:00:00' : v); return isNaN(t) ? 0 : t; }
 function quoteLogOf(q) {
   const out = [];
@@ -15115,11 +15120,10 @@ function quoteLogBoxHtml(q, showAll) {
       </div>`; }).join('')}
       ${L.length > shown.length ? `<button type="button" class="btn btn-ghost btn-sm btn-block" style="margin-top:4px" onclick="quoteLogMore('${q.id}')">이전 기록 ${L.length - shown.length}건 더 보기</button>` : ''}</div>`
       : ''}
-    ${!man.length ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px">아직 적은 기록이 없습니다 — 통화·카톡·미팅 내용, 다음에 할 일을 적어 두면 누가 봐도 이어서 할 수 있습니다.</div>` : ''}
     ${isCustomerRole() ? '' : `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #d6e2f7">
       <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${kindChips}</div>
       <div style="display:flex;gap:6px;align-items:flex-end">
-        <textarea id="ql-text" lang="ko" rows="2" placeholder="예) 12/11 실장님 통화 — 단가 5% 조정 요청, 내일 수정 견적 보내기로 함" style="flex:1;min-width:0;font-size:13.5px;padding:8px 9px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical"></textarea>
+        <textarea id="ql-text" lang="ko" rows="2" placeholder="내용" style="flex:1;min-width:0;font-size:13.5px;padding:8px 9px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical"></textarea>
         <button type="button" class="btn btn-pri btn-sm" style="flex:none" onclick="quoteLogAdd('${q.id}')"><i class="ti ti-plus"></i>기록</button>
       </div></div>`}
   </div>`;
