@@ -4394,7 +4394,7 @@ function inPatChips(t) {
   const ps = ((t && t.patterns) || []).filter(p => { const n = String(p.pattern || '').trim(); return n && n !== '-' && (+p.jang || 0) !== 0; });
   if (!ps.length) return '';
   const u = txUnit(t);
-  return `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ps.map(p => `<span style="font-size:11.5px;background:#fff;border:1px solid var(--gbd);color:var(--gd);border-radius:6px;padding:1px 7px;white-space:nowrap">${esc(String(p.pattern).trim())} <b>${+p.jang || 0}</b>${u}</span>`).join('')}</div>`;
+  return `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ps.map(p => `<div style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;line-height:1.5;background:#fff;border:1px solid var(--gbd);color:var(--gd);border-radius:6px;padding:1px 7px;white-space:nowrap">${esc(String(p.pattern).trim())}<em style="display:inline;font-style:normal;font-weight:800">${+p.jang || 0}${u}</em></div>`).join('')}</div>`;
 }
 /* 입고 내역 목록 HTML (달·검색 반영) */
 function inListHtml() {
