@@ -6164,7 +6164,7 @@ function basinCalcHtml(isBasin, d) {
       ? `<span style="color:#0f766e"><i class="ti ti-wand"></i> 거래처 유형 <b>${esc(_bcCt)}</b> 에 맞춰 업체 구분을 자동으로 골랐습니다 (직접 바꿔도 됩니다)</span>`
       : (_bcCt ? `<span style="color:#a2560f"><i class="ti ti-alert-circle"></i> 거래처 유형 <b>${esc(_bcCt)}</b> 는 자동으로 정할 수 없습니다 — 업체 구분을 직접 골라주세요</span>` : '')}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-      <select class="bc-cat" onchange="bcInput(this)"${_natl ? ' data-touched="1"' : ''} style="${inp}"><option value="mono">모놀리스(주문제작)</option><option value="natl"${_natl ? ' selected' : ''}>국내제작</option><option value="std">규격 600*470*180 (R)</option><option value="round"${_round && !_natl ? ' selected' : ''}>라운드형</option></select>
+      <select class="bc-cat" onchange="bcInput(this)"${_natl ? ' data-touched="1"' : ''} style="${inp}"><option value="mono">심리스(주문제작)</option><option value="natl"${_natl ? ' selected' : ''}>국내제작</option><option value="std">규격 600*470*180 (R)</option><option value="round"${_round && !_natl ? ' selected' : ''}>라운드형</option></select>
       <select class="bc-biz" onchange="bcBizTouched(this)" style="${inp}"><option value="dist"${_bcAuto === 'dist' ? ' selected' : ''}>유통 업체</option><option value="interior"${_bcAuto === 'interior' ? ' selected' : ''}>인테리어 업체</option><option value="consumer"${_bcAuto && _bcAuto !== 'consumer' ? '' : ' selected'}>소비자</option></select>
       <select class="bc-std" onchange="bcInput(this)" style="display:none;${inp}">${BC_STD_NAME.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select>
     </div>
@@ -6798,11 +6798,25 @@ function halfIsMade(it) {
   const p = hbParseSpec(it.spec || '');
   return !!p.kind || (+p.H || 0) > 15 || /국내/.test(String(it.spec || ''));
 }
+/* ★★ 2026-12-11 사용자: "견적서에는 반제품이라고 표기 안하고 그냥 비규격 주문제작 (국내) 로 표기하도록 해주고"
+   → 국내제작 세면대는 고객 문서에 «세면대 비규격 주문제작 (국내)» 로 나간다 (질문 답: 앞에 «세면대» 붙임).
+     석종은 품목명 아래 «석종» 줄로 따로 (custItemStone). 치마 반제품 줄은 «세면대 치마». */
+const NATL_BASIN_NAME = '세면대 비규격 주문제작 (국내)';
 function custItemName(it) {
   const nm = String((it && it.name) || '');
-  if (!isHalfMat(nm) || !halfIsMade(it)) return nm;
-  const out = nm.replace(/상판\s*\(\s*볼\s*\)\s*반제품/g, '세면대 국내제작').replace(/치마\s*반제품/g, '세면대 치마').replace(/\s*반제품\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  return out || '세면대 국내제작';
+  if (isHalfMat(nm) && halfIsMade(it)) {
+    if (/치마\s*반제품/.test(nm) && !/상판/.test(nm)) return '세면대 치마';
+    return NATL_BASIN_NAME;
+  }
+  if (it && it.made === 'natl' && isCustomBasin(nm) && nm.indexOf('(국내)') < 0) return nm.trim() + ' (국내)';
+  return nm;
+}
+/* 고객 문서의 «석종» 줄 — 반제품 품목은 이름 괄호 안의 석종을 꺼낸다 */
+function halfStoneOf(name) { const m = String(name || '').match(/\(([^()]*)\)\s*$/); return m && !/^볼$/.test(m[1].trim()) ? m[1].trim() : ''; }
+function custItemStone(it) {
+  if (!it) return '';
+  if (it.stone) return it.stone;
+  return (isHalfMat(it.name) && halfIsMade(it)) ? halfStoneOf(it.name) : '';
 }
 /* 이 품목은 국내제작 세면대인가, 해외제작 세면대인가 ('' = 세면대 아님) */
 function basinMadeOf(it) {
@@ -8899,15 +8913,16 @@ function quoteCancelOrder(id) {
 function quoteRegister(id) {
   const q = (state.quotes || []).find(x => x.id === id); if (!q) return;
   const isOrderBasin = n => (n || '').includes('세면대') && /주문제작|비규격/.test(n || '');   // 주문제작·비규격 세면대만 발주. 그 외 재고 세면대는 바로 출고
+  const _isNatlHalf = it => isHalfMat(it.name) && halfIsMade(it);   // ★ 12-11 반제품으로 넣은 국내제작 세면대도 발주로
   /* ★ 2026-09-08 — 예전엔 여기서 marginCat 으로 «자재»를 다시 골랐다. 그런데 「따내기」처럼
      어느 규칙에도 안 걸리는 부대비용은 자재로 판정돼 현장·홀딩까지 따라갔다.
      이제 홀딩·출고와 «똑같은» 판정(quoteMaterialItems)을 쓴다 — 견적 「부대비용·가공」 칸에
      등록된 항목은 이름이 무엇이든 전부 빠진다. 앞으로 항목을 새로 추가해도 자동으로 막힌다. */
   const items = quoteMaterialItems(q).map(it => ({ name: it.name, qty: it.qty, lot: '', pattern: '' }));
-  const hasBasinOrder = (q.items || []).some(it => isOrderBasin(it.name));
+  const hasBasinOrder = (q.items || []).some(it => isOrderBasin(it.name) || _isNatlHalf(it));
   const hasGagong = (q.items || []).some(it => marginCat(it.name) === '가공' && !(it.name || '').includes('세면대'));
   if (hasBasinOrder) {
-    let bi = (q.items || []).filter(it => isOrderBasin(it.name) && (+it.qty || 0) > 0).map(it => ({ stone: it.stone || '', spec: it.spec || '', qty: it.qty || '', quoteNo: q.docNo || '' }));
+    let bi = quoteToBasinItems(q);
     if (!bi.length) bi = (q.items || []).map(it => ({ stone: it.name, spec: it.spec || '', qty: it.qty || '' }));
     const _made = (q.items || []).some(it => basinMadeOf(it) === 'natl') ? 'natl' : '';   // ★ 국내제작 품목이면 국내로 미리 골라 둔다
     go('basin'); setTimeout(() => { try { openBasinForm(null, { vendor: q.client, items: bi, quoteId: id, draws: basinDrawsOf(q), made: _made }); } catch (e) { } }, 90);
@@ -9033,11 +9048,26 @@ function _qmiCache() {
   _qmiSets = { extraSet: extraSet, matSet: matSet };
   return _qmiSets;
 }
+/* 견적 → 세면대 발주 품목. 국내제작(반제품으로 넣은 줄 포함)이면 석종·접합·치마 면·볼 위치(natl)를 같이 넘긴다.
+   치마 반제품 줄은 따로 품목이 되지 않는다 — 상판 품목의 «치마 원판 장수» 로 빠진다. */
+function quoteToBasinItems(q, anyBasin) {
+  const isOrderBasin = n => (n || '').includes('세면대') && /주문제작|비규격/.test(n || '');
+  return (q.items || []).filter(it => (+it.qty || 0) > 0 && (
+      (isHalfMat(it.name) && halfIsMade(it) && !(/치마\s*반제품/.test(it.name) && !/상판/.test(it.name)))
+      || (anyBasin ? (it.name || '').includes('세면대') : isOrderBasin(it.name))))
+    .map(it => {
+      const half = isHalfMat(it.name);
+      const o = { stone: it.stone || (half ? halfStoneOf(it.name) : ''), spec: it.spec || '', qty: it.qty || '', quoteNo: q.docNo || '' };
+      if (basinMadeOf(it) === 'natl') { o.natl = Object.assign({}, it.natl || {}); if (!o.natl.j) o.natl.j = hbParseSpec(it.spec).kind || ''; }
+      return o;
+    });
+}
 function quoteMaterialItems(q) {
   const isOrderBasin = n => (n || '').includes('세면대') && /주문제작|비규격/.test(n || '');
   const _c = _qmiCache(), extraSet = _c.extraSet, matSet = _c.matSet;
   return (q && q.items || []).filter(it => {
     const nm = it.name || ''; if (!nm) return false;
+    if (isHalfMat(nm) && halfIsMade(it)) return false;   // ★ 12-11 국내제작 세면대 — 세면대 발주(국내)에서 반제품을 뺀다
     if ((+it.qty || 0) <= 0) return false;           // ★ 환불(마이너스) 행은 출고·홀딩·재고에 반영하지 않는다
     if (it.extra) return false;                      // 부대비용·가공 칸에서 입력된 항목
     if (extraSet.has(_normName(nm))) return false;   // 부대비용 항목명과 같음(예전 견적 호환)
@@ -9062,9 +9092,9 @@ function quoteToOrder(id) {
   const q = (state.quotes || []).find(x => x.id === id); if (!q) return;
   try { Store.update('quotes', id, { ordered: true, orderedAt: Date.now(), shipped: true, shipStartedAt: q.shipStartedAt || Date.now() }); } catch (e) { }
   const items = quoteMaterialItems(q).map(it => ({ name: it.name, qty: it.qty, lot: '', pattern: '' }));   // 가공·운송·시공 제외, 자재만
-  const hasBasin = (q.items || []).some(it => (it.name || '').includes('세면대'));
+  const hasBasin = (q.items || []).some(it => (it.name || '').includes('세면대') || (isHalfMat(it.name) && halfIsMade(it)));
   if (hasBasin) {
-    let bi = (q.items || []).filter(it => (it.name || '').includes('세면대')).map(it => ({ stone: it.stone || '', spec: it.spec || '', qty: it.qty || '', quoteNo: q.docNo || '' }));
+    let bi = quoteToBasinItems(q, true);
     if (!bi.length) bi = (q.items || []).map(it => ({ stone: it.name, spec: it.spec || '', qty: it.qty || '' }));
     const _made = (q.items || []).some(it => basinMadeOf(it) === 'natl') ? 'natl' : '';
     go('basin'); setTimeout(() => { try { openBasinForm(null, { vendor: q.client, items: bi, quoteId: id, draws: basinDrawsOf(q), made: _made }); } catch (e) { } }, 90);
@@ -19664,7 +19694,7 @@ function quoteDocHtml(q) {
   const _salesRep = (q.useSalesRep && _salesCl && _salesCl.salesRep) ? _salesCl.salesRep : '';
   const _salesPhone = _salesRep ? salesRepPhoneOf(_salesRep) : '';
   const items = q.items || []; const MIN = Math.max(6, items.length);
-  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(custItemName(it))}${it.stone ? `<div style="font-size:10.5px;color:#8a7350;font-weight:600">석종(자재): ${e(it.stone)}</div>` : ''}</td><td class="c">${e(it.spec)}</td><td class="r">${e(it.qty)}${it.unit ? ' ' + e(it.unit) : ''}</td><td class="r">${fmtWon(it.price)}</td><td class="r">${fmtWon(it.amt)}</td></tr>`).join('');
+  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(custItemName(it))}${custItemStone(it) ? `<div style="font-size:10.5px;color:#8a7350;font-weight:600">석종(자재): ${e(custItemStone(it))}</div>` : ''}</td><td class="c">${e(it.spec)}</td><td class="r">${e(it.qty)}${it.unit ? ' ' + e(it.unit) : ''}</td><td class="r">${fmtWon(it.price)}</td><td class="r">${fmtWon(it.amt)}</td></tr>`).join('');
   for (let i = items.length; i < MIN; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
   const co = companyInfo();
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>견적서 ${e(q.client)} ${e(q.docNo)}</title>
@@ -20458,7 +20488,7 @@ function combinedBillDocHtml(qs, picked, extraDc) {
     its.forEach((it, i) => {
       rows += `<tr>
         <td class="c dt">${e(_when.slice(2))}</td>
-        <td class="l">${e(custItemName(it))}${it.stone ? `<div style="font-size:9.5px;color:#8a7350;font-weight:600">석종: ${e(it.stone)}</div>` : ''}</td>
+        <td class="l">${e(custItemName(it))}${custItemStone(it) ? `<div style="font-size:9.5px;color:#8a7350;font-weight:600">석종: ${e(custItemStone(it))}</div>` : ''}</td>
         <td class="c sp">${e(it.spec)}</td>
         <td class="c">${e(it.unit)}</td>
         <td class="r">${e(it.qty)}</td>
@@ -22741,7 +22771,7 @@ async function submitBasinRemake(id) {
   document.querySelectorAll('.rm-on').forEach(c => {
     if (!c.checked) return; const i = +c.dataset.i, it = src[i]; if (!it) return;
     const q = parseInt(String((document.querySelector('.rm-qty[data-i="' + i + '"]') || {}).value || '').replace(/[^0-9]/g, ''), 10) || 0;
-    if (q > 0) items.push({ stone: it.stone || '', spec: it.spec || '', qty: String(q), orderNo: '', quoteNo: it.quoteNo || '', priceCny: '', priceKrw: '' });
+    if (q > 0) items.push(Object.assign({ stone: it.stone || '', spec: it.spec || '', qty: String(q), orderNo: '', quoteNo: it.quoteNo || '', priceCny: '', priceKrw: '' }, it.natl ? { natl: it.natl } : {}, (basinIsNatl(b) && it.hb) ? { hb: it.hb } : {}));
   });
   if (!items.length) { toast('다시 만들 품목을 하나 이상 고르세요'); return; }
   const natl = basinIsNatl(b), stage = '발주', today = todayStr();
@@ -22755,8 +22785,10 @@ async function submitBasinRemake(id) {
     orderNo: '', stone: '', spec: '', qty: '', quoteNo: '', price: ''
   };
   if (basinDrawsOf(b).length) obj.draws = basinDrawsOf(b).map(d => Object.assign({}, d, { id: 'BD' + Date.now() + Math.floor(Math.random() * 1000) }));
-  try { await Store.add('basins', obj); }
+  let _nid = '';
+  try { _nid = await Store.add('basins', obj); }
   catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  if (natl && _nid) { try { await basinHbApply(_nid, Object.assign({ id: _nid }, obj)); } catch (e) { toast('반제품 재고 반영 중 오류 — 재고를 확인하세요'); } }   // ★ 재제작도 반제품을 다시 쓴다
   closeModal();
   filters.basinMade = 'remake'; filters.basinTab = 'all'; renderBasin();
   toast('재제작 발주를 만들었습니다 — «재제작» 칸에서 진행합니다');
@@ -22949,6 +22981,7 @@ function basinCard(b) {
     ${basinRemakeInfoHtml(b)}
     ${basinIssueBadge(b) ? `<div style="margin:6px 0 0">${basinIssueBadge(b)}</div>${basinIssueLineHtml(b)}` : ''}
     ${itemLines ? `<div style="margin:8px 0 2px">${itemLines}${more}</div>` : ''}
+    ${basinHbLineHtml(b)}
     ${basinPartsOf(b).length ? `<div style="font-size:12px;color:#8a5a00;padding:4px 0;border-top:1px solid var(--bd)"><i class="ti ti-tool" style="font-size:12px"></i> ${esc(basinPartsText(b))}${b.partsShipId ? ' <span style="color:var(--t3)">· 재고 차감됨</span>' : ''}</div>` : ''}
     <div class="date-row">
       <div class="db"><div class="k">발주일</div><div class="v">${esc(b.orderDate || '미정')}</div></div>
@@ -23041,8 +23074,204 @@ async function basinShipOut(id, dPick) {
   toast('출고 완료 · 대기열 등록 · 출고증 인쇄');
   setTimeout(() => printBasinSlip(id, shipD), 250);
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-11 국내제작 세면대 → 반제품 재고 차감
+   사용자: "세면대 국내 제작인 경우에는 반제품 재고가 하나씩 빠져야 됨
+            반제품이 1800이 빠져야되는 경우, 1200이 빠져야되는 경우가 단순히 사이즈로만 결정되는 건 아니어서 이 시스템이 잡혀야 함"
+   (질문 답) 원판은 «발주 화면»에서 고른다 · 발주 «등록 즉시» 차감 · 상판 + 치마(장수 추천, 고칠 수 있음)
+   · 국내발주(동양/거봉)의 품목마다 «반제품 사용» 칸: 상판 원판(1210 / 1800) · 치마 원판 · 세면대 1개당 치마 장수
+     앱이 크기·볼 위치·치마 재단으로 추천해서 미리 골라 두고, 사람이 바꾸면 그 값을 따른다 (저장된 값은 다시 열어도 그대로)
+   · 저장하면 바로 재고에서 빠진다 (출고 기록 transactions · shipId = b.hbShipId · 노트 «세면대 국내제작 반제품»)
+     고쳐서 다시 저장하면 «달라진 만큼만» 재고가 움직인다 (예전 기록은 지우고 새로 남긴다)
+   · 해외로 바꾸거나 발주를 지우면 빠졌던 재고가 돌아온다. 재제작 발주도 같은 반제품을 다시 뺀다.
+   · 창고: 공장 이름이 들어간 창고(거봉 → 거봉석재)에 있으면 거기서, 아니면 본사, 그래도 없으면 가장 많은 창고
+   ══════════════════════════════════════════════════════════ */
+function _hbKey(s) { return String(s || '').replace(/\s+/g, '').replace(/깔라까타/g, '칼라카타').replace(/까/g, '카').toLowerCase(); }
+function hbIsTop(i) { return isHalfMat(i && i.name) && /상판/.test(i.name); }
+function hbIsSkirt(i) { return isHalfMat(i && i.name) && /치마/.test(i.name) && !/상판/.test(i.name); }
+function hbTierOfInv(i) { const m = String((i && i.spec) || '').match(/^\s*(\d{3,4})/); return m ? (+m[1] <= DOM_SMALL.L ? 's' : 'l') : ''; }
+function hbShortName(i) {
+  if (!i) return '';
+  if (hbIsSkirt(i)) return '치마';
+  const m = String(i.spec || '').match(/^\s*(\d{3,4})/);
+  return '상판 ' + (m ? m[1] : '');
+}
+function hbOptsFor(kind, stone) {
+  const all = (state.inventory || []).filter(kind === 'top' ? hbIsTop : hbIsSkirt);
+  const k = _hbKey(stone);
+  const mine = k ? all.filter(i => _hbKey(halfStoneOf(i.name)) === k) : [];
+  return { mine: mine.sort((a, b) => String(a.spec || '').localeCompare(String(b.spec || ''))), all: all };
+}
+/* 추천 — 크기·볼 위치(1210 원판에서 나오나)·치마 재단(원판 몇 장) */
+function basinHbRec(spec, natl) {
+  const z = bcParseSpec(spec), n = natl || {};
+  const r = domCheck({ L: z.L, W: z.W, H: z.H, join: n.j || hbParseSpec(spec).kind || 'join', faces: n.f || '3', a: n.a });
+  const faces = String(n.f || '3');
+  let tier = r.tier;
+  if (!tier && +z.L > 0) tier = +z.L <= DOM_SMALL.maxL ? 's' : 'l';
+  const skirtN = faces === '0' ? 0 : (r.sheets ? r.sheets.length : 1);
+  return { tier, skirtN, r, L: +z.L || 0 };
+}
+function basinHbRefresh(elm) { const row = elm && elm.closest && elm.closest('.bi-row'); if (row) basinHbRender(row); }
+function basinHbRefreshAll() { document.querySelectorAll('#basin-items .bi-row').forEach(basinHbRender); }
+function basinHbTouch(elm) {
+  const row = elm.closest('.bi-row'), box = row && row.querySelector('.bi-hb'); if (!box) return;
+  const g = c => { const e = box.querySelector(c); return e ? e.value : ''; };
+  box.dataset.cur = JSON.stringify({ top: g('.bi-hb-top'), skirt: g('.bi-hb-sk'), skirtN: Math.max(0, parseInt(g('.bi-hb-skn'), 10) || 0), touched: 1 });
+  basinHbRender(row);
+}
+function basinHbRender(row) {
+  const box = row && row.querySelector('.bi-hb'); if (!box) return;
+  const mv = (el('b-made') && el('b-made').value) || '';
+  if (mv.indexOf('natl') !== 0) { box.innerHTML = ''; return; }
+  const v = c => String(((row.querySelector(c) || {}).value) || '').trim();
+  const stone = v('.bi-stone'), spec = v('.bi-spec'), qty = parseInt(v('.bi-qty'), 10) || 0;
+  let natl = {}; try { natl = JSON.parse(box.dataset.natl || '{}') || {}; } catch (e) { }
+  let cur = null; try { cur = JSON.parse(box.dataset.cur || 'null'); } catch (e) { }
+  if (!cur) { let sv = null; try { sv = JSON.parse(box.dataset.hb || 'null'); } catch (e) { } if (sv) cur = Object.assign({ touched: 1 }, sv); }
+  const T = hbOptsFor('top', stone), S = hbOptsFor('skirt', stone);
+  const rec = basinHbRec(spec, natl);
+  const recTop = T.mine.find(i => hbTierOfInv(i) === rec.tier) || null;
+  const recSk = S.mine[0] || null;
+  const okId = (id, o) => !id || o.all.some(i => i.id === id);
+  if (cur && cur.touched && cur.stoneKey != null && cur.stoneKey !== _hbKey(stone)) cur = null;   // 석종을 바꾸면 다시 추천
+  if (cur && (!okId(cur.top, T) || !okId(cur.skirt, S))) cur = null;
+  if (!cur || !cur.touched) cur = { top: recTop ? recTop.id : '', skirt: recSk ? recSk.id : '', skirtN: rec.skirtN, touched: 0 };
+  cur.stoneKey = _hbKey(stone);
+  box.dataset.cur = JSON.stringify(cur);
+  const inv = id => (state.inventory || []).find(i => i.id === id);
+  const optHtml = (o, selId, isRec) => {
+    const list = o.mine.length ? o.mine : o.all;
+    const extra = (selId && !list.some(i => i.id === selId) && inv(selId)) ? [inv(selId)] : [];
+    return '<option value="">— 쓰지 않음 —</option>' + extra.concat(list).map(i => {
+      const av = availJang(i);
+      return `<option value="${i.id}" ${selId === i.id ? 'selected' : ''}>${esc(o.mine.length && o.mine.indexOf(i) >= 0 ? '' : halfStoneOf(i.name) + ' · ')}${esc(String(i.spec || '').replace(/\*15$/, ''))} · 가용 ${av}장${isRec && isRec.id === i.id ? ' · 추천' : ''}</option>`;
+    }).join('');
+  };
+  const inp = 'font-size:14px;padding:7px 6px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff';
+  const r = rec.r, why = [];
+  if (rec.tier) why.push(rec.tier === 's' ? '1210 원판 (기장 1200 이하 · 볼 좌우 315 이내)' : '1800 원판');
+  (r.info || []).forEach(t => why.push(esc(t)));
+  if (rec.skirtN > 1) why.push(`치마 조각이 원판 1장에 다 안 들어가 ${rec.skirtN}장`);
+  const errs = (r.err || []).filter(t => !/넣어 주세요/.test(t));
+  const topI = inv(cur.top), skI = inv(cur.skirt), n = Math.max(1, qty || 1);
+  const sum = [topI ? `${hbShortName(topI)} ${n}장` : '', (skI && cur.skirtN > 0) ? `치마 ${n * cur.skirtN}장` : ''].filter(Boolean).join(' · ');
+  const short = [topI && availJang(topI) < n ? `${hbShortName(topI)} 가용 ${availJang(topI)}장` : '', skI && cur.skirtN > 0 && availJang(skI) < n * cur.skirtN ? `치마 가용 ${availJang(skI)}장` : ''].filter(Boolean);
+  box.innerHTML = `<div style="border:1.5px solid #bfe3d0;background:#f3fbf7;border-radius:10px;padding:8px 9px;margin-top:6px">
+    <div style="font-size:11.5px;font-weight:800;color:#12684a;margin-bottom:6px"><i class="ti ti-stack-2"></i> 반제품 사용 <span style="font-weight:500;color:var(--t3)">· 저장하면 재고에서 바로 빠집니다</span></div>
+    <div style="display:grid;grid-template-columns:52px 1fr;gap:6px;align-items:center;font-size:12px">
+      <span style="color:var(--t2);font-weight:700">상판</span><select class="bi-hb-top" onchange="basinHbTouch(this)" style="${inp};min-width:0">${optHtml(T, cur.top, recTop)}</select>
+      <span style="color:var(--t2);font-weight:700">치마</span><div style="display:flex;gap:6px;align-items:center;min-width:0"><select class="bi-hb-sk" onchange="basinHbTouch(this)" style="${inp};flex:1;min-width:0">${optHtml(S, cur.skirt, recSk)}</select>
+        <input class="bi-hb-skn" inputmode="numeric" value="${cur.skirtN}" oninput="basinHbTouch(this)" style="${inp};width:44px;text-align:center"><span style="white-space:nowrap;color:var(--t3)">장/개</span></div>
+    </div>
+    <div style="font-size:11px;color:var(--t3);margin-top:6px;line-height:1.55">${why.length ? '<i class="ti ti-bulb"></i> 추천: ' + why.join(' · ') : (stone ? '규격을 넣으면 원판을 추천합니다' : '석종을 고르면 그 석종 반제품이 나옵니다')}${cur.touched ? ' <span style="color:#1b4fb0">· 직접 고른 값</span>' : ''}</div>
+    ${errs.length ? `<div style="font-size:11px;color:#c0341d;margin-top:3px"><i class="ti ti-alert-triangle"></i> ${esc(errs[0])}</div>` : ''}
+    ${!T.mine.length && stone ? `<div style="font-size:11px;color:#a2560f;margin-top:3px"><i class="ti ti-alert-circle"></i> «${esc(stone)}» 상판 반제품이 재고에 없습니다 — 다른 석종 목록에서 고르세요</div>` : ''}
+    <div style="font-size:12px;margin-top:5px;font-weight:700;color:${short.length ? '#c0341d' : '#12684a'}">${sum ? `빠질 재고: ${esc(sum)}` : '<span style="color:#a2560f">반제품을 고르지 않으면 재고가 빠지지 않습니다</span>'}${short.length ? ' — 재고 부족 (' + esc(short.join(', ')) + ')' : ''}</div>
+  </div>`;
+}
+function basinHbCollect(row) {
+  const box = row.querySelector('.bi-hb'); if (!box) return {};
+  const o = {};
+  let natl = null; try { natl = JSON.parse(box.dataset.natl || 'null'); } catch (e) { }
+  if (natl && Object.keys(natl).length) o.natl = natl;
+  if (!box.querySelector('.bi-hb-top')) return o;
+  const g = c => { const e = box.querySelector(c); return e ? e.value : ''; };
+  o.hb = { top: g('.bi-hb-top'), skirt: g('.bi-hb-sk'), skirtN: Math.max(0, parseInt(g('.bi-hb-skn'), 10) || 0) };
+  return o;
+}
+/* 이 발주가 빼야 할 반제품 { itemId: 장수 } */
+function basinHbNeed(items) {
+  const m = {};
+  (items || []).forEach(it => {
+    const h = it.hb; if (!h) return;
+    const q = parseInt(it.qty, 10) || 0; if (q <= 0) return;
+    if (h.top) m[h.top] = (m[h.top] || 0) + q;
+    if (h.skirt && (+h.skirtN || 0) > 0) m[h.skirt] = (m[h.skirt] || 0) + q * (+h.skirtN || 0);
+  });
+  return m;
+}
+function basinHbTx(b) { return (b && b.hbShipId) ? (state.transactions || []).filter(t => t.type === 'out' && t.shipId === b.hbShipId) : []; }
+function _hbTxMap(txs) { const m = {}; txs.forEach(t => { if (t.itemId) m[t.itemId] = (m[t.itemId] || 0) + (+t.jang || 0); }); return m; }
+async function basinHbConfirm(items, id) {
+  const b = id ? (state.basins || []).find(x => x.id === id) : null;
+  const need = basinHbNeed(items), had = _hbTxMap(basinHbTx(b)), msg = [];
+  Object.keys(need).forEach(k => {
+    const inv = (state.inventory || []).find(i => i.id === k); if (!inv) return;
+    const av = availJang(inv) + (had[k] || 0);
+    if (need[k] > av) msg.push(`· ${inv.name} [${inv.spec || ''}] 필요 ${need[k]}장 / 가용 ${av}장`);
+  });
+  const noTop = (items || []).filter(it => !(it.hb && it.hb.top) && (it.stone || it.spec)).length;
+  if (noTop) msg.push(`· 상판 반제품을 고르지 않은 품목 ${noTop}개 — 그 품목은 재고가 빠지지 않습니다`);
+  if (!msg.length) return true;
+  return confirm('반제품 재고 확인\n\n' + msg.join('\n') + '\n\n그래도 저장할까요?');
+}
+function _hbDepotFor(inv, n, factory) {
+  let list = []; try { list = depotStock(inv) || []; } catch (e) { }
+  const f = String(factory || '').trim();
+  const fac = f ? list.find(x => x.depot.indexOf(f) >= 0 && x.remain >= n) : null;
+  if (fac) return fac.depot;
+  const home = list.find(x => x.depot === HOME_DEPOT && x.remain >= n);
+  if (home) return HOME_DEPOT;
+  const best = list.slice().sort((a, b2) => b2.remain - a.remain)[0];
+  return best && best.remain > 0 ? best.depot : HOME_DEPOT;
+}
+/* 저장된 발주(b)에 맞춰 재고를 맞춘다 — 달라진 게 없으면 아무것도 안 한다. 돌려주는 값: 알림 문구 */
+async function basinHbApply(bid, b) {
+  if (!bid || !b) return '';
+  const need = basinIsNatl(b) ? basinHbNeed(basinItems(b)) : {};
+  const old = basinHbTx(b), had = _hbTxMap(old);
+  const keys = new Set(Object.keys(need).concat(Object.keys(had)));
+  if (![...keys].some(k => (need[k] || 0) !== (had[k] || 0))) return '';
+  const zeroed = [];
+  for (const k of keys) {
+    const delta = (had[k] || 0) - (need[k] || 0); if (!delta) continue;
+    const inv = (state.inventory || []).find(i => i.id === k); if (!inv) continue;
+    const oldJ = +inv.jang || 0, nj = oldJ + delta;
+    await Store.update('inventory', k, { jang: nj });
+    inv.jang = nj;
+    if (oldJ > 0 && nj <= 0) zeroed.push(inv.name);
+  }
+  for (const t of old) await Store.remove('transactions', t.id);
+  const ids = Object.keys(need).filter(k => need[k] > 0);
+  let sid = '';
+  if (ids.length) {
+    sid = 'HB' + Date.now();
+    for (const k of ids) {
+      const inv = (state.inventory || []).find(i => i.id === k); if (!inv) continue;
+      await Store.add('transactions', { type: 'out', shipId: sid, basinId: bid, itemId: inv.id, itemName: inv.name, spec: inv.spec || '', hebe: 0, jang: need[k], lot: '', pattern: '',
+        depot: normDepot(_hbDepotFor(inv, need[k], b.factory)), dest: b.factory || '', factory: b.factory || '', target: '', targetName: b.vendor || '', date: b.orderDate || todayStr(),
+        note: '세면대 국내제작 반제품' + (b.remake ? ' (재제작)' : ''), siteAddr: b.address || '', noSlip: !!b.noSlip, createdAt: Date.now(), by: (me && me.name) || '' });
+    }
+  }
+  await Store.update('basins', bid, { hbShipId: sid });
+  try { stockIxBust(); } catch (e) { } try { depotBust(); } catch (e) { }
+  for (const nm of zeroed) { try { notifyStockOut(nm); } catch (e) { } }
+  const inv = id => (state.inventory || []).find(i => i.id === id);
+  return ids.length ? '반제품 재고 차감 · ' + ids.map(k => hbShortName(inv(k)) + ' ' + need[k] + '장').join(' · ') : '빠졌던 반제품 재고를 되돌렸습니다';
+}
+async function basinHbUndo(b) {
+  const old = basinHbTx(b); if (!old.length) return;
+  const had = _hbTxMap(old);
+  for (const k of Object.keys(had)) {
+    const inv = (state.inventory || []).find(i => i.id === k); if (!inv) continue;
+    const nj = (+inv.jang || 0) + had[k];
+    await Store.update('inventory', k, { jang: nj }); inv.jang = nj;
+  }
+  for (const t of old) await Store.remove('transactions', t.id);
+  try { stockIxBust(); } catch (e) { } try { depotBust(); } catch (e) { }
+}
+/* 카드에 한 줄 — 국내발주만 */
+function basinHbLineHtml(b) {
+  if (!basinIsNatl(b)) return '';
+  const tx = basinHbTx(b);
+  if (!tx.length) return `<div style="font-size:12px;color:#a2560f;padding:4px 0;border-top:1px solid var(--bd)"><i class="ti ti-stack-2" style="font-size:12px"></i> 반제품 미지정 — 재고가 빠지지 않았습니다</div>`;
+  const inv = id => (state.inventory || []).find(i => i.id === id);
+  const txt = tx.map(t => (hbShortName(inv(t.itemId) || { name: t.itemName, spec: t.spec }) || t.itemName) + ' ' + (+t.jang || 0) + '장').join(' · ');
+  return `<div style="font-size:12px;color:#12684a;padding:4px 0;border-top:1px solid var(--bd)"><i class="ti ti-stack-2" style="font-size:12px"></i> 반제품 ${esc(txt)} <span style="color:var(--t3)">· 재고 차감됨</span></div>`;
+}
 function basinStoneSelectHtml(cls, val) {
-  return `<select class="${cls}" onchange="basinLenHint()" style="width:100%;font-size:15px;padding:9px 8px;border:1.5px solid var(--bd2);border-radius:9px;background:#fff">${'<option value="">— 석종(컬러) 선택 —</option>' + basinStonesPick(val).map(s => `<option value="${esc(s.k)}" ${val === s.k ? 'selected' : ''}>${esc(s.k)}${basinStoneOffTag(s)}${s.t ? ' · ' + s.t : ''}${s.maxLen ? ' · 최대' + s.maxLen : ''}</option>`).join('')}</select>`;
+  return `<select class="${cls}" onchange="basinLenHint();basinHbRefresh(this)" style="width:100%;font-size:15px;padding:9px 8px;border:1.5px solid var(--bd2);border-radius:9px;background:#fff">${'<option value="">— 석종(컬러) 선택 —</option>' + (val && !basinStonesPick(val).some(s => s.k === val) ? `<option value="${esc(val)}" selected>${esc(val)}</option>` : '') + basinStonesPick(val).map(s => `<option value="${esc(s.k)}" ${val === s.k ? 'selected' : ''}>${esc(s.k)}${basinStoneOffTag(s)}${s.t ? ' · ' + s.t : ''}${s.maxLen ? ' · 최대' + s.maxLen : ''}</option>`).join('')}</select>`;
 }
 function basinItemRowHtml(it) {
   it = it || {};
@@ -23051,9 +23280,10 @@ function basinItemRowHtml(it) {
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="font-size:11.5px;color:var(--t3);font-weight:700">품목</span><button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.bi-row').remove();basinLenHint()" aria-label="삭제"><i class="ti ti-x"></i></button></div>
     ${basinStoneSelectHtml('bi-stone', it.stone)}
     <div style="display:flex;gap:6px;margin-top:6px">
-      <input class="bi-spec" lang="en" placeholder="규격 예:1060*473*550" value="${esc(it.spec || '')}" oninput="basinLenHint()" style="flex:2;min-width:0;${inp}">
-      <input class="bi-qty" inputmode="numeric" placeholder="수량" value="${esc(it.qty || '')}" style="flex:1;min-width:50px;${inp}">
+      <input class="bi-spec" lang="en" placeholder="규격 예:1060*473*550" value="${esc(it.spec || '')}" oninput="basinLenHint();basinHbRefresh(this)" style="flex:2;min-width:0;${inp}">
+      <input class="bi-qty" inputmode="numeric" placeholder="수량" value="${esc(it.qty || '')}" oninput="basinHbRefresh(this)" style="flex:1;min-width:50px;${inp}">
     </div>
+    <div class="bi-hb" data-natl="${esc(JSON.stringify(it.natl || {}))}" data-hb="${esc(JSON.stringify(it.hb || null))}"></div>
     <div style="display:flex;gap:6px;margin-top:6px">
       <input class="bi-order" placeholder="주문번호" value="${esc(it.orderNo || '')}" style="flex:1;min-width:0;${inp}">
       <input class="bi-quote" placeholder="견적번호" value="${esc(it.quoteNo || '')}" style="flex:1;min-width:0;${inp}">
@@ -23062,7 +23292,7 @@ function basinItemRowHtml(it) {
     <input class="bi-krw" inputmode="numeric" placeholder="한화 원가 (통관비 포함, ₩) · 통관 담당자 기록" value="${esc(it.priceKrw || '')}" style="width:100%;margin-top:6px;${inp}">
   </div>`;
 }
-function addBasinItemRow() { const c = el('basin-items'); if (c) c.insertAdjacentHTML('beforeend', basinItemRowHtml({})); }
+function addBasinItemRow() { const c = el('basin-items'); if (c) { c.insertAdjacentHTML('beforeend', basinItemRowHtml({})); basinHbRefreshAll(); } }
 /* ★★ 2026-12-01 사용자: "세면대 발주 내역에 폽업이랑 트랩 추가할 수 있게 해줘" → 결정: «출고 때 재고도 차감»
    · 발주 상세에 «폽업 · 트랩» 칸 — 기타형 재고 품목(GABO 등)에서 골라 수량을 넣는다 → b.parts [{ itemId, name, qty }]
    · 「출고 처리」 때 그 수량만큼 재고에서 빠지고 출고 기록(transactions · shipId = b.partsShipId)이 남는다.
@@ -23142,7 +23372,7 @@ function collectBasinItems() {
   [...document.querySelectorAll('#basin-items .bi-row')].forEach(r => {
     const g = sel => { const e2 = r.querySelector(sel); return e2 ? (e2.value || '').trim() : ''; };
     const stone = g('.bi-stone'), spec = g('.bi-spec'), qty = g('.bi-qty');
-    if (stone || spec || qty) items.push({ stone, spec, qty, orderNo: g('.bi-order'), quoteNo: g('.bi-quote'), priceCny: g('.bi-cny'), priceKrw: g('.bi-krw') });
+    if (stone || spec || qty) items.push(Object.assign({ stone, spec, qty, orderNo: g('.bi-order'), quoteNo: g('.bi-quote'), priceCny: g('.bi-cny'), priceKrw: g('.bi-krw') }, basinHbCollect(r)));
   });
   return items;
 }
@@ -23186,6 +23416,7 @@ function openBasinForm(id, pre) {
       : `<button class="btn btn-block" style="background:#0a5b46;color:#fff;border-color:#0a5b46" onclick="basinSlipFromForm('${b.id}')"><i class="ti ti-truck-delivery"></i>출고 처리 · 출고증 인쇄</button>`}</div>` : ''}
     <div class="frm-foot">${b ? `<button class="btn" style="color:var(--red-t);border-color:#e6a9a9" onclick="deleteBasin('${b.id}')"><i class="ti ti-trash"></i></button>` : ''}<button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="submitBasin('${b ? b.id : ''}')"><i class="ti ti-check"></i>${b ? '저장' : '등록'}</button></div>`);
   basinLenHint();
+  basinHbRefreshAll();
 }
 /* 발주 상세 팝업에서 출고증 — 팝업을 먼저 닫고(인쇄창이 뒤에 가리지 않게) 처리 */
 /* 발주 화면 맨 위 «해외 / 국내·동양 / 국내·거봉» 고르기 */
@@ -23218,6 +23449,7 @@ function basinMadePick(k) {
   const w = el('b-made-warn'); if (w) w.remove();
   const st = el('b-stage');
   if (st && wasNatl !== nowNatl) { const cur = st.value; st.innerHTML = basinStageOptsHtml(nowNatl, basinStageMap(cur, nowNatl)); }
+  basinHbRefreshAll();
 }
 function basinSlipFromForm(id) {
   const b = (state.basins || []).find(x => x.id === id); if (!b) return;
@@ -23255,6 +23487,8 @@ async function submitBasin(id) {
   if (!_mv) { toast('발주 구분을 골라 주세요 — 해외발주 / 국내·동양 / 국내·거봉'); return; }
   if (_mv === 'natl:') { toast('국내발주 공장을 골라 주세요 — 동양 / 거봉'); return; }
   const _natl = _mv.indexOf('natl') === 0, _fac = _natl ? _mv.slice(5) : '';
+  if (!_natl) items.forEach(it => { delete it.hb; });
+  if (_natl && !(await basinHbConfirm(items, id))) return;
   let stage = el('b-stage').value || (_natl ? '발주' : '견적');
   if ((_natl ? BASIN_STAGES_NATL : BASIN_STAGES).indexOf(stage) < 0) stage = basinStageMap(stage, _natl);
   const cur = id ? (state.basins || []).find(x => x.id === id) : null;
@@ -23276,15 +23510,21 @@ async function submitBasin(id) {
   // 견적서에서 그려 온 도면 — 이 발주에 아직 도면이 없을 때만 옮겨 붙인다(덮어쓰지 않는다)
   if (_basinCarryDraws && !basinDrawsOf(cur).length) obj.draws = _basinCarryDraws;
   await ensureClient(vendor);   // 신규 거래처 자동 등록
+  let _bid = id;
   if (id) await Store.update('basins', id, obj);
-  else await Store.add('basins', obj);
+  else _bid = await Store.add('basins', obj);
+  /* ★ 12-11 국내제작 — 고른 반제품을 재고에서 바로 뺀다 (고친 거면 예전에 뺀 걸 되돌리고 다시) */
+  try { const _hm = await basinHbApply(_bid, Object.assign({ id: _bid }, cur || {}, obj)); if (_hm) toast(_hm); } catch (e) { toast('반제품 재고 반영 중 오류 — 재고를 확인하세요'); }
   if (_basinFromQuote) { try { await Store.update('quotes', _basinFromQuote, { basinDone: true, basinDoneAt: Date.now() }); } catch (e) { } _basinFromQuote = ''; }
   _basinCarryDraws = null;
   closeModal();
   toast(id ? '수정되었습니다' : '세면대 발주가 등록되었습니다');
 }
 async function deleteBasin(id) {
-  if (!guardDelete('이 발주 건을 삭제할까요?')) return;
+  const _b = (state.basins || []).find(x => x.id === id);
+  const _hbn = _b ? basinHbTx(_b).length : 0;
+  if (!guardDelete('이 발주 건을 삭제할까요?' + (_hbn ? '\n(이 발주로 뺀 반제품 재고는 되돌아갑니다)' : ''))) return;
+  if (_hbn) { try { await basinHbUndo(_b); } catch (e) { toast('반제품 재고 되돌리기 오류 — 재고를 확인하세요'); } }
   await Store.remove('basins', id);
   closeModal(); toast('삭제되었습니다');
 }
