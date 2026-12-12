@@ -27259,12 +27259,21 @@ function impLineKey(x) { return String(x.name || '').replace(/\s+/g, '') + '|' +
 function impInvMatch(x, d) {
   const mp = d && d.invMap && d.invMap[impLineKey(x)];
   if (mp) { const it = (state.inventory || []).find(i => i.id === mp); if (it) return it; }
-  const k = s => String(s || '').replace(/\s+/g, '').replace(/깔라까타/g, '칼라카타').toLowerCase();
-  const nk = k(x.name), T = String(x.t), sz = [x.w, x.l].sort((a, b) => a - b).join('x');
-  const inv = (state.inventory || []);
-  const cand = inv.filter(i => k(i.name).indexOf(nk) === 0 && (new RegExp(T + 'T', 'i').test(i.name) || String(i.spec || '').indexOf(T) >= 0));
-  const bySize = cand.filter(i => { const m = String(i.spec || '').match(/(\d+)\D+(\d+)\D+(\d+)/); return m && [+m[1], +m[2], +m[3]].filter(v => v >= 500).sort((a, b) => a - b).join('x') === sz; });
-  return (bySize[0] || cand[0] || inv.find(i => k(i.name) === nk) || null);
+  /* 이름 앞부분이 같은 재고 품목 중에서: 두께가 다르면 빼고 · 마감(레더·몰드매트…)이 이름에 있으면 우선 · 이름이 딱 같으면 그다음 */
+  const norm = s => String(s || '').replace(/\s+/g, '').replace(/깔라까타/g, '칼라카타').toLowerCase();
+  const base = s => norm(String(s || '').replace(/\([^)]*\)/g, '').replace(/\d+(\.\d+)?\s*T\b/ig, ''));
+  const nk = norm(x.name), fin = norm(x.fin).replace(/[()]/g, ''), T = +x.t || 0;
+  const sz = [x.w, x.l].sort((a, b) => a - b).join('x');
+  const thick = i => { const m = String(i.name || '').match(/(\d+(?:\.\d+)?)\s*T\b/i); if (m) return +m[1]; const n = String(i.spec || '').match(/\d+(?:\.\d+)?/g); return n && n.length >= 3 ? +n[n.length - 1] : 0; };
+  let best = null, bs = -1;
+  (state.inventory || []).forEach(i => {
+    if (norm(i.name).indexOf(nk) !== 0) return;
+    const th = thick(i); if (T && th && th !== T) return;
+    const n = (String(i.spec || '').match(/\d+/g) || []).map(Number).filter(v => v >= 500).sort((a, b) => a - b).join('x');
+    const sc = (fin && norm(i.name).replace(/[()]/g, '').indexOf(fin) >= 0 ? 4 : 0) + (base(i.name) === nk ? 3 : 0) + (th === T ? 1 : 0) + (n && n === sz ? 1 : 0);
+    if (sc > bs) { bs = sc; best = i; }
+  });
+  return best;
 }
 function impDwStockIn(id) {
   const d = impDoc(id); if (!d) return;
