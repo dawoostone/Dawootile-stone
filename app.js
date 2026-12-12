@@ -1082,7 +1082,8 @@ function go(t) {
   if (t !== 'quote') { filters.quoteEdit = ''; filters.quoteSettings = false; filters.taxEdit = ''; filters.cutSim = false; filters.bankList = false; filters.billEdit = false; _billEdit = null; }   // 견적 화면 상태 초기화
   if (t !== 'clients') { filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
   if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }
-  if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; }   // 매입 검색은 정산 화면을 떠나면 초기화
+  if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; }
+  if (t !== 'stock') filters.ordPlan = false;   // 매입 검색은 정산 화면을 떠나면 초기화
   tab = t;
   try { const _wr = document.querySelector('.wrap'); if (_wr) _wr.style.maxWidth = ''; } catch (e) { }   // 원장에서 넓힌 화면 폭 되돌리기
   /* ★★ 2026-09-30 — 메뉴를 눌렀는데 «하얀 화면»이 뜨던 문제
@@ -4558,6 +4559,8 @@ async function downloadInXls() {
 }
 function renderStock() {
   keepScrolls();
+  if (filters.ordPlan) { renderOrdPlan(); return; }   // ★ 12-12 세라믹 주문 추천
+  try { const _w = el('pg-stock').closest('.wrap'); if (_w) _w.style.maxWidth = ''; } catch (e) { }
   const f = filters.stock;
   const list = stockBaseList();
   const ins = state.transactions.filter(t => t.type === 'in').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8);
@@ -4573,6 +4576,7 @@ function renderStock() {
       <button class="btn" style="flex:1" onclick="openDepotManage()"><i class="ti ti-building-warehouse"></i>창고 관리</button>
       <button class="btn" style="flex:1" onclick="openCustVisibility()" title="고객 재고 조회에 보일 품목 고르기"><i class="ti ti-eye-cog"></i>고객 노출</button>
     </div>
+    ${(() => { const n = ordBadgeN(); return `<button class="btn btn-block" style="margin-bottom:12px;border-color:${n ? '#e8a99f' : 'var(--bd2)'};color:${n ? '#c0341d' : 'var(--t2)'};font-weight:700" onclick="filters.ordPlan=true;renderStock()"><i class="ti ti-shopping-cart"></i>세라믹 주문 추천 (수요일 주문용)${n ? ` · 주문 필요 <b>${n}</b>품목` : ' · 이번 주 주문할 품목 없음'}</button>`; })()}
     ${depotSummaryHtml()}
     <div class="search-box">
       <i class="ti ti-search"></i>
@@ -27319,7 +27323,11 @@ async function impRestockSync(d) {
     const ex = mine.find(r => r.itemId === g.it.id);
     const data = { itemName: g.it.name, itemId: g.it.id, spec: g.it.spec || '', jang: g.qty, expectedDate: date, note: note, done: false, impId: d.id };
     if (ex) { if (+ex.jang !== g.qty || ex.expectedDate !== date || ex.note !== note || ex.itemName !== g.it.name) { await Store.update('restocks', ex.id, data); n++; } }
-    else { await Store.add('restocks', Object.assign({ createdAt: Date.now(), by: (me && me.name) || '' }, data)); n++; }
+    else {
+      await Store.add('restocks', Object.assign({ createdAt: Date.now(), by: (me && me.name) || '' }, data)); n++;
+      /* 주문 추천에서 «주문함»으로 잡아 둔 예정 입고는 인보이스가 오면 이걸로 바뀐다 */
+      for (const o of (state.restocks || []).filter(r => !r.done && r.ordPlan && r.itemId === g.it.id)) { try { await Store.remove('restocks', o.id); } catch (e) { } }
+    }
     names.add(g.it.name);
   }
   for (const r of mine) if (!plan.some(g => g.it.id === r.itemId)) { await Store.remove('restocks', r.id); names.add(r.itemName); n++; }
@@ -27359,3 +27367,160 @@ async function impDwDone(id) {
   for (const n of names) { try { await syncItemRestock(n); } catch (e) { } }
   toast('예정 입고 ' + mine.length + '건을 지웠습니다'); renderImp();
 }
+
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-12 세라믹 주문 추천 (매주 수요일 주문용) — 재고·입고 화면 «주문 추천»
+   사용자: "지금까지의 세라믹 출고 내역을 계산한 안전 재고를 산출 · 안전재고와 예정 입고를 바탕으로
+            직접 매주 화요일까지 주문할 자재 리스트를 뽑아서 알려줬으면 함
+            12티는 한 파렛트에 22장씩 · 보통 11장씩 주문 (북매치인 경우는 5/6) · 6티는 한파렛트 56장씩
+            재고가 너무 많이 쌓이면 부담되니 면밀하게 체크할 수 있어야 함"
+           "보통 매주 수요일에 자재 주문하고 그 다음주 주중에 입고 됨"
+   (질문 답) 최대 재고 4주치 · 6T 는 28장(반 파렛트) 단위도 가능 · 북매치는 재고 품목에 표시 (bookMatch)
+   ── 계산 (품목마다)
+     주평균 = 최근 12주 출고 ÷ 12 · 들쭉날쭉(표준편차)도 같이 본다
+     주문점(안전재고) = 주평균 × 2주 + 표준편차   ← 수요일 주문 → 다음 주 입고 + 다음 주문까지 1주
+     최대 = 주평균 × 4주
+     보유 = 가용(재고 − 홀딩) + 예정 입고 (수입 인보이스·주문 등록분)
+     보유 < 주문점 → 최대까지 채우는 수량을 주문 단위로 올림 (12T 11장 · 북매치 5/6장 조합 · 6T 28장)
+     보유 > 최대 → «과다» (몇 주치인지) · 12주 동안 안 나간 재고 → «안 나감»
+   ══════════════════════════════════════════════════════════ */
+const ORD_DEF = { weeks: 12, cover: 2, maxWeeks: 4, sdK: 1 };
+function ordCfgDoc() { return (state.appmeta || []).find(m => m.key === 'ordPlan') || null; }
+function ordCfg() { const d = ordCfgDoc(); return Object.assign({}, ORD_DEF, (d && d.cfg) || {}); }
+async function ordCfgSet(k, v) {
+  const c = ordCfg(); c[k] = Math.max(k === 'sdK' ? 0 : 1, +v || ORD_DEF[k]);
+  const d = ordCfgDoc();
+  if (d) await Store.update('appmeta', d.id, { cfg: c }); else await Store.add('appmeta', { key: 'ordPlan', cfg: c, createdAt: Date.now() });
+  renderStock();
+}
+function ordThick(i) { const m = String(i.name || '').match(/(\d+(?:\.\d+)?)\s*T\b/i); if (m) return +m[1]; const n = String(i.spec || '').match(/\d+(?:\.\d+)?/g); return n && n.length >= 3 ? +n[n.length - 1] : 0; }
+/* 북매치 — 품목에 직접 켠 값 우선, 없으면 예전 입고가 5·6장이었던 품목을 북매치로 추정 */
+function ordBookMatch(i, inQ) {
+  if (i.bookMatch === true || i.bookMatch === false) return { on: i.bookMatch, guess: false };
+  const q = inQ || [];
+  return { on: q.length > 0 && q.some(x => x === 5 || x === 6) && !q.some(x => x % 11 === 0), guess: true };
+}
+function ordUnit(i, bm) { const t = ordThick(i); if (t && t <= 6.5) return 28; if (t > 13) return 1; return bm ? 'bm' : 11; }
+function ordRound(need, unit) {
+  if (need <= 0) return 0;
+  if (unit === 'bm') { for (let n = need; n < need + 12; n++) { for (let a = 0; a * 5 <= n; a++) if ((n - a * 5) % 6 === 0) return n; } return need; }
+  return Math.ceil(need / unit) * unit;
+}
+function ordUnitTxt(u) { return u === 'bm' ? '5/6' : String(u); }
+function ordNextWed() { const d = new Date(todayStr() + 'T00:00:00'); const add = (3 - d.getDay() + 7) % 7; d.setDate(d.getDate() + add); return _ymd(d); }
+function ordRows() {
+  const C = ordCfg(), W = C.weeks;
+  const t0 = new Date(todayStr() + 'T00:00:00').getTime(), DAY = 86400000;
+  const outW = new Map(), inQ = new Map(), lastOut = new Map();
+  (state.transactions || []).forEach(t => {
+    const k = stockKeyTx(t); if (!k) return;
+    if (t.type === 'in') { const a = inQ.get(k) || []; a.push(+t.jang || 0); inQ.set(k, a); return; }
+    if (t.type !== 'out' || !t.date) return;
+    const dd = String(t.date).slice(0, 10), w = Math.floor((t0 - new Date(dd + 'T00:00:00').getTime()) / (7 * DAY));
+    if (!(lastOut.get(k) > dd)) lastOut.set(k, dd);
+    if (w < 0 || w >= W) return;
+    let a = outW.get(k); if (!a) { a = new Array(W).fill(0); outW.set(k, a); }
+    a[w] += (+t.jang || 0);
+  });
+  return (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i)) && !isHalfMat(i.name) && !/샘플|SAMPLE/i.test(i.name)).map(i => {
+    const k = stockKeyOf(i), ws = outW.get(k) || new Array(W).fill(0);
+    const tot = ws.reduce((a, b) => a + b, 0), avg = tot / W, sd = Math.sqrt(ws.reduce((a, b) => a + (b - avg) * (b - avg), 0) / W);
+    const avail = availJang(i), plan = plannedJangFor(i.name), pos = avail + plan;
+    const bm = ordBookMatch(i, inQ.get(k)), unit = ordUnit(i, bm.on);
+    const rop = avg > 0 ? Math.ceil(avg * C.cover + C.sdK * sd) : 0, mx = avg > 0 ? Math.ceil(avg * C.maxWeeks) : 0;
+    let st = '충분', rec = 0;
+    if (avg <= 0) st = (+i.jang || 0) > 0 ? '안 나감' : '-';
+    else if (pos < rop) { st = '주문'; rec = ordRound(Math.max(mx - pos, rop - pos), unit); }
+    else if (pos > mx) st = '과다';
+    return { i, k, ws, tot, avg, sd, max: Math.max.apply(null, ws), avail, plan, planD: restockDateForItem(i.name), pos, bm, unit, rop, mx, st, rec,
+      cover: avg > 0 ? pos / avg : null, last: lastOut.get(k) || '', thick: ordThick(i) };
+  });
+}
+const ORD_ORDER = { '주문': 0, '과다': 1, '충분': 2, '안 나감': 3, '-': 4 };
+function renderOrdPlan() {
+  const pg = el('pg-stock'); if (!pg) return;
+  try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1500px'; } catch (e) { }
+  const C = ordCfg(), all = ordRows();
+  const f = filters.ordF || '주문', q = String(filters.ordQ || '').trim().toLowerCase();
+  const cnt = s => all.filter(r => r.st === s).length;
+  let list = all.filter(r => (f === '전체' ? r.st !== '-' : r.st === f) && (!q || (r.i.name + ' ' + (r.i.spec || '')).toLowerCase().indexOf(q) >= 0));
+  list.sort((a, b) => (ORD_ORDER[a.st] - ORD_ORDER[b.st]) || (f === '과다' ? (b.cover || 0) - (a.cover || 0) : (a.cover == null ? 1e9 : a.cover) - (b.cover == null ? 1e9 : b.cover)) || b.tot - a.tot);
+  const ordList = all.filter(r => r.st === '주문');
+  const sumBy = fn => ordList.filter(fn).reduce((a, r) => a + r.rec, 0);
+  const t12 = sumBy(r => r.thick > 6.5 && r.thick <= 13), t6 = sumBy(r => r.thick && r.thick <= 6.5), tOth = sumBy(r => !(r.thick > 6.5 && r.thick <= 13) && !(r.thick && r.thick <= 6.5));
+  const over = all.filter(r => r.st === '과다'), overQ = over.reduce((a, r) => a + Math.max(0, r.pos - r.mx), 0);
+  const dead = all.filter(r => r.st === '안 나감'), deadQ = dead.reduce((a, r) => a + (+r.i.jang || 0), 0);
+  const wed = ordNextWed(), wt = wed.split('-');
+  const num = (k, v, w) => `<input value="${v}" onchange="ordCfgSet('${k}',this.value)" style="width:${w || 38}px;font-size:12.5px;padding:2px 4px;border:1px solid var(--bd2);border-radius:5px;text-align:center">`;
+  const fmtW = v => v == null ? '-' : (v >= 20 ? '20+' : v.toFixed(1));
+  const spark = ws => { const m = Math.max(1, Math.max.apply(null, ws)); return `<span style="display:inline-flex;gap:1px;align-items:flex-end;height:16px;vertical-align:middle">${ws.slice().reverse().map(v => `<i style="display:inline-block;width:3px;height:${Math.max(1, Math.round(v / m * 16))}px;background:${v ? '#7aa7e8' : '#e3e7ee'}"></i>`).join('')}</span>`; };
+  const stCol = { '주문': ['#c0341d', '#fdecea'], '과다': ['#8a5a00', '#fff4d6'], '충분': ['#0F6E56', '#e8f6ef'], '안 나감': ['#5b6472', '#eef1f5'], '-': ['#5b6472', '#eef1f5'] };
+  const rows = list.slice(0, 400).map(r => {
+    const c = stCol[r.st] || stCol['-'];
+    return `<tr class="${r.st === '주문' ? '' : ''}">
+      <td class="nw"><a href="javascript:void 0" onclick="openItemForm('${r.i.id}')" style="font-weight:700;color:var(--t1)">${esc(r.i.name)}</a></td><td class="nw" style="font-size:11.5px;color:var(--t2)">${esc(r.i.spec || '')}</td>
+      <td class="c">${r.thick ? r.thick + 'T' : ''}</td>
+      <td class="c">${r.thick > 6.5 && r.thick <= 13 ? `<label style="font-size:11px;white-space:nowrap"><input type="checkbox" ${r.bm.on ? 'checked' : ''} onchange="ordBmSet('${r.i.id}',this.checked)">${r.bm.guess && r.bm.on ? '<span style="color:var(--t3)">추정</span>' : ''}</label>` : ''}</td>
+      <td class="r">${+r.i.jang || 0}</td><td class="r" style="color:var(--t3)">${(+r.i.jang || 0) - r.avail || ''}</td><td class="r" style="font-weight:700;color:${r.avail <= 0 ? '#c0341d' : 'var(--t1)'}">${r.avail}</td>
+      <td class="r" style="color:#2f6fed">${r.plan ? r.plan + (r.planD ? ` <span style="font-size:10.5px">(${+r.planD.slice(5, 7)}/${+r.planD.slice(8)})</span>` : '') : ''}</td>
+      <td class="c">${spark(r.ws)}</td><td class="r">${r.tot || ''}</td><td class="r" style="font-weight:700">${r.avg ? r.avg.toFixed(1) : ''}</td><td class="r" style="color:var(--t3)">${r.avg ? r.sd.toFixed(1) : ''}</td>
+      <td class="r" style="font-weight:700;color:${r.cover == null ? 'var(--t3)' : (r.cover < C.cover ? '#c0341d' : (r.cover > C.maxWeeks ? '#8a5a00' : '#0F6E56'))}">${fmtW(r.cover)}</td>
+      <td class="r">${r.rop || ''}${r.i.safeJang ? `<div style="font-size:10px;color:var(--t3)">지금 ${r.i.safeJang}</div>` : ''}</td><td class="r">${r.mx || ''}</td>
+      <td class="c" style="color:var(--t3);font-size:11.5px">${ordUnitTxt(r.unit)}</td>
+      <td class="c">${r.st === '주문' ? `<input class="ord-q" data-id="${r.i.id}" inputmode="numeric" value="${r.rec}" style="width:52px;font-size:13px;font-weight:800;padding:2px 4px;border:1.5px solid #c0341d;border-radius:6px;text-align:center;color:#c0341d">` : (r.st === '과다' ? `<span style="font-size:11.5px;color:#8a5a00">+${r.pos - r.mx}</span>` : '')}</td>
+      <td class="c"><span class="st" style="background:${c[1]};color:${c[0]}">${r.st}</span>${r.st === '안 나감' && r.last ? `<div style="font-size:10px;color:var(--t3)">마지막 ${esc(r.last.slice(2))}</div>` : ''}</td></tr>`;
+  }).join('');
+  pg.innerHTML = `${IMP_CSS.replace(/#pg-imp/g, '#pg-stock')}
+    <div class="ph"><div><h2><i class="ti ti-shopping-cart"></i>세라믹 주문 추천</h2><p>최근 출고로 계산한 안전재고 · 가용 + 예정 입고 · 매주 수요일 주문용</p></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="filters.ordPlan=false;renderStock()"><i class="ti ti-arrow-left"></i>재고</button>
+      <button class="btn btn-sm" onclick="ordXls()"><i class="ti ti-file-spreadsheet"></i>엑셀</button>
+      <button class="btn btn-pri btn-sm" onclick="ordRegister()"><i class="ti ti-truck-delivery"></i>주문함 → 예정 입고 등록</button></div></div>
+    <div class="iw"><table class="it"><tbody><tr>
+      <td style="background:#fdecea;width:25%"><div style="font-size:11.5px;color:#c0341d;font-weight:700">${+wt[1]}/${+wt[2]} (수) 주문 추천</div><div style="font-size:20px;font-weight:800;color:#c0341d">${ordList.length}품목</div><div style="font-size:12px">12T ${t12}장 (${(t12 / 22).toFixed(1)}파렛트)${t6 ? ` · 6T ${t6}장 (${(t6 / 56).toFixed(1)}파렛트)` : ''}${tOth ? ` · 기타 ${tOth}장` : ''}</div></td>
+      <td style="background:#fff4d6;width:25%"><div style="font-size:11.5px;color:#8a5a00;font-weight:700">과다 (최대 ${C.maxWeeks}주치 초과)</div><div style="font-size:20px;font-weight:800;color:#8a5a00">${over.length}품목</div><div style="font-size:12px">넘는 양 ${fmtWon(overQ)}장</div></td>
+      <td style="background:#eef1f5;width:25%"><div style="font-size:11.5px;color:#5b6472;font-weight:700">안 나감 (${C.weeks}주 출고 0)</div><div style="font-size:20px;font-weight:800;color:#5b6472">${dead.length}품목</div><div style="font-size:12px">재고 ${fmtWon(deadQ)}장</div></td>
+      <td style="width:25%;font-size:12px;line-height:1.9">계산 기간 최근 ${num('weeks', C.weeks)}주<br>주문점 = 주평균 × ${num('cover', C.cover)}주 + 표준편차 × ${num('sdK', C.sdK)}<br>최대 = 주평균 × ${num('maxWeeks', C.maxWeeks)}주</td>
+    </tr></tbody></table></div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      ${['주문', '과다', '충분', '안 나감', '전체'].map(s => `<button class="chip ${f === s ? 'active' : ''}" onclick="filters.ordF='${s}';renderStock()">${s === '주문' ? '주문 필요' : s} <b style="opacity:.7">${s === '전체' ? all.filter(r => r.st !== '-').length : cnt(s)}</b></button>`).join('')}
+      <input placeholder="품목 검색" value="${esc(filters.ordQ || '')}" onchange="filters.ordQ=this.value;renderStock()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:200px">
+    </div>
+    <div class="iw" style="max-height:calc(100vh - 300px)"><table class="it"><thead><tr><th>품목</th><th>규격</th><th>두께</th><th>북매치</th><th>재고</th><th>홀딩</th><th>가용</th><th>예정 입고</th><th>${C.weeks}주 흐름</th><th>${C.weeks}주 출고</th><th>주평균</th><th>편차</th><th>버티는 주</th><th>주문점</th><th>최대</th><th>단위</th><th>주문 수량</th><th>상태</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="18" class="c" style="color:var(--t3);padding:14px">${f === '주문' ? '이번 주는 주문할 품목이 없습니다' : '해당 품목이 없습니다'}</td></tr>`}</tbody></table></div>
+    <div style="font-size:11.5px;color:var(--t3);line-height:1.7;margin:4px 0 20px">· 버티는 주 = (가용 + 예정 입고) ÷ 주평균 · 빨강 = ${C.cover}주 미만(주문), 노랑 = ${C.maxWeeks}주 초과(과다)<br>
+      · 주문 수량은 최대(${C.maxWeeks}주치)까지 채우는 양을 단위로 올린 값입니다 (12T 11장 · 북매치 5/6장 · 6T 28장) — 칸에서 바로 고칠 수 있고, 엑셀·예정 입고 등록에 고친 값이 들어갑니다<br>
+      · «주문함 → 예정 입고 등록»을 누르면 다음 주 수요일 입고 예정으로 잡혀서 다음 주 추천에서 빠집니다. 수입 인보이스가 올라오면 그 예정 입고로 바뀝니다</div>`;
+}
+async function ordBmSet(id, on) { try { await Store.update('inventory', id, { bookMatch: !!on }); const it = (state.inventory || []).find(i => i.id === id); if (it) it.bookMatch = !!on; } catch (e) { toast('저장 실패'); } renderStock(); }
+function _ordPicked() {
+  const rows = ordRows(), by = {}; rows.forEach(r => { by[r.i.id] = r; });
+  const out = [];
+  document.querySelectorAll('#pg-stock .ord-q').forEach(inp => { const r = by[inp.dataset.id], n = parseInt(String(inp.value).replace(/[^\d]/g, ''), 10) || 0; if (r && n > 0) out.push({ r, n }); });
+  return out;
+}
+function ordXls() {
+  if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
+  const P = _ordPicked(); if (!P.length) { toast('주문할 품목이 없습니다'); return; }
+  const aoa = [['품목', '규격', '두께', '북매치', '주문 수량', '가용', '예정 입고', '주평균', '버티는 주']].concat(P.map(({ r, n }) => [r.i.name, r.i.spec || '', r.thick ? r.thick + 'T' : '', r.bm.on ? 'O' : '', n, r.avail, r.plan || '', +r.avg.toFixed(1), r.cover == null ? '' : +r.cover.toFixed(1)]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 26 }, { wch: 16 }, { wch: 6 }, { wch: 6 }, { wch: 9 }, { wch: 7 }, { wch: 9 }, { wch: 7 }, { wch: 9 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '주문');
+  XLSX.writeFile(wb, '세라믹주문_' + ordNextWed() + '.xlsx');
+}
+async function ordRegister() {
+  if (_busy) return;
+  const P = _ordPicked(); if (!P.length) { toast('주문할 품목이 없습니다'); return; }
+  const date = impAddDays(ordNextWed(), 7);
+  if (!confirm(`${P.length}품목 · ${P.reduce((a, x) => a + x.n, 0)}장을 «주문함»으로 예정 입고(${date} 입고 예정)에 등록할까요?\n\n` + P.slice(0, 25).map(({ r, n }) => `· ${r.i.name} ${n}장`).join('\n') + (P.length > 25 ? `\n… 외 ${P.length - 25}품목` : ''))) return;
+  _busy = true;
+  try {
+    const names = new Set();
+    for (const { r, n } of P) {
+      await Store.add('restocks', { itemName: r.i.name, itemId: r.i.id, spec: r.i.spec || '', jang: n, expectedDate: date, note: '주문 ' + ordNextWed().slice(5), done: false, ordPlan: true, createdAt: Date.now(), by: (me && me.name) || '' });
+      names.add(r.i.name);
+    }
+    for (const nm of names) { try { await syncItemRestock(nm); } catch (e) { } }
+    toast(`예정 입고 ${P.length}건 등록`); renderStock();
+  } catch (e) { toast('실패: ' + ((e && e.message) || e)); }
+  finally { setTimeout(() => { _busy = false; }, 600); }
+}
+function ordBadgeN() { try { return ordRows().filter(r => r.st === '주문').length; } catch (e) { return 0; } }
