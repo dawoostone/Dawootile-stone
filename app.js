@@ -27430,13 +27430,17 @@ function ordRows() {
     const rop = avg > 0 ? Math.ceil(avg * C.cover + C.sdK * sd) : 0, mx = avg > 0 ? Math.ceil(avg * C.maxWeeks) : 0;
     let st = '충분', rec = 0;
     if (avg <= 0) st = (+i.jang || 0) > 0 ? '안 나감' : '-';
-    else if (pos < rop) { st = '주문'; rec = ordRound(Math.max(mx - pos, rop - pos), unit); }
+    else if (pos < rop) {
+      st = '주문'; rec = ordRound(Math.max(mx - pos, rop - pos), unit);
+      /* 조금씩 나가는 품목은 단위(11장·28장)로 사면 몇 달치가 된다 → 바로 주문하지 않고 «검토» */
+      if (rec > 0 && (pos + rec) / avg > C.maxWeeks * 2) st = '검토';
+    }
     else if (pos > mx) st = '과다';
     return { i, k, ws, tot, avg, sd, max: Math.max.apply(null, ws), avail, plan, planD: restockDateForItem(i.name), pos, bm, unit, rop, mx, st, rec,
       cover: avg > 0 ? pos / avg : null, last: lastOut.get(k) || '', thick: ordThick(i) };
   });
 }
-const ORD_ORDER = { '주문': 0, '과다': 1, '충분': 2, '안 나감': 3, '-': 4 };
+const ORD_ORDER = { '주문': 0, '검토': 1, '과다': 2, '충분': 3, '안 나감': 4, '-': 5 };
 function renderOrdPlan() {
   const pg = el('pg-stock'); if (!pg) return;
   try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1500px'; } catch (e) { }
@@ -27454,7 +27458,7 @@ function renderOrdPlan() {
   const num = (k, v, w) => `<input value="${v}" onchange="ordCfgSet('${k}',this.value)" style="width:${w || 38}px;font-size:12.5px;padding:2px 4px;border:1px solid var(--bd2);border-radius:5px;text-align:center">`;
   const fmtW = v => v == null ? '-' : (v >= 20 ? '20+' : v.toFixed(1));
   const spark = ws => { const m = Math.max(1, Math.max.apply(null, ws)); return `<span style="display:inline-flex;gap:1px;align-items:flex-end;height:16px;vertical-align:middle">${ws.slice().reverse().map(v => `<i style="display:inline-block;width:3px;height:${Math.max(1, Math.round(v / m * 16))}px;background:${v ? '#7aa7e8' : '#e3e7ee'}"></i>`).join('')}</span>`; };
-  const stCol = { '주문': ['#c0341d', '#fdecea'], '과다': ['#8a5a00', '#fff4d6'], '충분': ['#0F6E56', '#e8f6ef'], '안 나감': ['#5b6472', '#eef1f5'], '-': ['#5b6472', '#eef1f5'] };
+  const stCol = { '주문': ['#c0341d', '#fdecea'], '검토': ['#7c3aed', '#f3ecff'], '과다': ['#8a5a00', '#fff4d6'], '충분': ['#0F6E56', '#e8f6ef'], '안 나감': ['#5b6472', '#eef1f5'], '-': ['#5b6472', '#eef1f5'] };
   const rows = list.slice(0, 400).map(r => {
     const c = stCol[r.st] || stCol['-'];
     return `<tr class="${r.st === '주문' ? '' : ''}">
@@ -27467,7 +27471,7 @@ function renderOrdPlan() {
       <td class="r" style="font-weight:700;color:${r.cover == null ? 'var(--t3)' : (r.cover < C.cover ? '#c0341d' : (r.cover > C.maxWeeks ? '#8a5a00' : '#0F6E56'))}">${fmtW(r.cover)}</td>
       <td class="r">${r.rop || ''}${r.i.safeJang ? `<div style="font-size:10px;color:var(--t3)">지금 ${r.i.safeJang}</div>` : ''}</td><td class="r">${r.mx || ''}</td>
       <td class="c" style="color:var(--t3);font-size:11.5px">${ordUnitTxt(r.unit)}</td>
-      <td class="c">${r.st === '주문' ? `<input class="ord-q" data-id="${r.i.id}" inputmode="numeric" value="${r.rec}" style="width:52px;font-size:13px;font-weight:800;padding:2px 4px;border:1.5px solid #c0341d;border-radius:6px;text-align:center;color:#c0341d">` : (r.st === '과다' ? `<span style="font-size:11.5px;color:#8a5a00">+${r.pos - r.mx}</span>` : '')}</td>
+      <td class="c">${r.st === '주문' ? `<input class="ord-q" data-id="${r.i.id}" inputmode="numeric" value="${r.rec}" style="width:52px;font-size:13px;font-weight:800;padding:2px 4px;border:1.5px solid #c0341d;border-radius:6px;text-align:center;color:#c0341d">` : (r.st === '검토' ? `<input class="ord-q" data-id="${r.i.id}" inputmode="numeric" value="" placeholder="${r.rec}" title="단위대로 ${r.rec}장 사면 ${((r.pos + r.rec) / r.avg).toFixed(0)}주치" style="width:52px;font-size:12.5px;padding:2px 4px;border:1px dashed #7c3aed;border-radius:6px;text-align:center"><div style="font-size:10px;color:#7c3aed">${r.rec}장=${((r.pos + r.rec) / r.avg).toFixed(0)}주치</div>` : (r.st === '과다' ? `<span style="font-size:11.5px;color:#8a5a00">+${r.pos - r.mx}</span>` : ''))}</td>
       <td class="c"><span class="st" style="background:${c[1]};color:${c[0]}">${r.st}</span>${r.st === '안 나감' && r.last ? `<div style="font-size:10px;color:var(--t3)">마지막 ${esc(r.last.slice(2))}</div>` : ''}</td></tr>`;
   }).join('');
   pg.innerHTML = `${IMP_CSS.replace(/#pg-imp/g, '#pg-stock')}
@@ -27482,13 +27486,14 @@ function renderOrdPlan() {
       <td style="width:25%;font-size:12px;line-height:1.9">계산 기간 최근 ${num('weeks', C.weeks)}주<br>주문점 = 주평균 × ${num('cover', C.cover)}주 + 표준편차 × ${num('sdK', C.sdK)}<br>최대 = 주평균 × ${num('maxWeeks', C.maxWeeks)}주</td>
     </tr></tbody></table></div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
-      ${['주문', '과다', '충분', '안 나감', '전체'].map(s => `<button class="chip ${f === s ? 'active' : ''}" onclick="filters.ordF='${s}';renderStock()">${s === '주문' ? '주문 필요' : s} <b style="opacity:.7">${s === '전체' ? all.filter(r => r.st !== '-').length : cnt(s)}</b></button>`).join('')}
+      ${['주문', '검토', '과다', '충분', '안 나감', '전체'].map(s => `<button class="chip ${f === s ? 'active' : ''}" onclick="filters.ordF='${s}';renderStock()">${s === '주문' ? '주문 필요' : s} <b style="opacity:.7">${s === '전체' ? all.filter(r => r.st !== '-').length : cnt(s)}</b></button>`).join('')}
       <input placeholder="품목 검색" value="${esc(filters.ordQ || '')}" onchange="filters.ordQ=this.value;renderStock()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:200px">
     </div>
     <div class="iw" style="max-height:calc(100vh - 300px)"><table class="it"><thead><tr><th>품목</th><th>규격</th><th>두께</th><th>북매치</th><th>재고</th><th>홀딩</th><th>가용</th><th>예정 입고</th><th>${C.weeks}주 흐름</th><th>${C.weeks}주 출고</th><th>주평균</th><th>편차</th><th>버티는 주</th><th>주문점</th><th>최대</th><th>단위</th><th>주문 수량</th><th>상태</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="18" class="c" style="color:var(--t3);padding:14px">${f === '주문' ? '이번 주는 주문할 품목이 없습니다' : '해당 품목이 없습니다'}</td></tr>`}</tbody></table></div>
     <div style="font-size:11.5px;color:var(--t3);line-height:1.7;margin:4px 0 20px">· 버티는 주 = (가용 + 예정 입고) ÷ 주평균 · 빨강 = ${C.cover}주 미만(주문), 노랑 = ${C.maxWeeks}주 초과(과다)<br>
       · 주문 수량은 최대(${C.maxWeeks}주치)까지 채우는 양을 단위로 올린 값입니다 (12T 11장 · 북매치 5/6장 · 6T 28장) — 칸에서 바로 고칠 수 있고, 엑셀·예정 입고 등록에 고친 값이 들어갑니다<br>
+      · 검토 = 조금씩 나가는 품목이라 주문 단위대로 사면 ${C.maxWeeks * 2}주치가 넘는 경우 — 수량 칸이 비어 있고, 필요하면 직접 넣으세요<br>
       · «주문함 → 예정 입고 등록»을 누르면 다음 주 수요일 입고 예정으로 잡혀서 다음 주 추천에서 빠집니다. 수입 인보이스가 올라오면 그 예정 입고로 바뀝니다</div>`;
 }
 async function ordBmSet(id, on) { try { await Store.update('inventory', id, { bookMatch: !!on }); const it = (state.inventory || []).find(i => i.id === id); if (it) it.bookMatch = !!on; } catch (e) { toast('저장 실패'); } renderStock(); }
