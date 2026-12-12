@@ -380,10 +380,10 @@ function custChromeCss() {
 function isCrewRole() { return me && me.role === 'crew'; }  // 시공팀 — 자기 시공 스케줄만
 function isRestrictedRole() { return isCustomerRole() || isCrewRole(); }
 /* ===== 메뉴 접근 권한 (직원별) ===== */
-const TAB_LABELS = { home: '홈', sites: '현장', stock: '재고·입고', ship: '출고', chulgo: '출고관리', hold: '홀딩', basin: '세면대 발주', quote: '견적서', clients: '거래처', archive: '자료실', leave: '연차', settle: '정산', settings: '설정' };
-const TAB_ICONS = { sites: 'ti-building-community', stock: 'ti-packages', ship: 'ti-truck-delivery', chulgo: 'ti-clipboard-list', hold: 'ti-lock-square-rounded', basin: 'ti-bath', quote: 'ti-file-invoice', clients: 'ti-users', archive: 'ti-folder', leave: 'ti-calendar-event', settle: 'ti-report-money' };
+const TAB_LABELS = { home: '홈', sites: '현장', stock: '재고·입고', ship: '출고', chulgo: '출고관리', hold: '홀딩', basin: '세면대 발주', imp: '수입·통관', quote: '견적서', clients: '거래처', archive: '자료실', leave: '연차', settle: '정산', settings: '설정' };
+const TAB_ICONS = { sites: 'ti-building-community', stock: 'ti-packages', ship: 'ti-truck-delivery', chulgo: 'ti-clipboard-list', hold: 'ti-lock-square-rounded', basin: 'ti-bath', imp: 'ti-ship', quote: 'ti-file-invoice', clients: 'ti-users', archive: 'ti-folder', leave: 'ti-calendar-event', settle: 'ti-report-money' };
 function menuPermAll(on) { document.querySelectorAll('.m-menu').forEach(c => { c.checked = !!on; }); }
-const ALL_TABS = ['home', 'sites', 'stock', 'ship', 'chulgo', 'hold', 'basin', 'quote', 'clients', 'archive', 'leave', 'settle', 'settings'];
+const ALL_TABS = ['home', 'sites', 'stock', 'ship', 'chulgo', 'hold', 'basin', 'imp', 'quote', 'clients', 'archive', 'leave', 'settle', 'settings'];
 const ALWAYS_TABS = ['home', 'settings', 'leave'];   // ★ 연차 탭은 직원 누구나 (2026-11-26)
 const RESTRICTED_TABS = ['settle'];
 function liveMe() { if (!me) return null; return (state.members || []).find(x => (x.email || '').toLowerCase() === (me.email || '').toLowerCase()) || me; }
@@ -1081,7 +1081,8 @@ function go(t) {
   if (t !== 'quote' && filters.quoteBundle) { filters.quoteBundle = false; try { _qSel.clear(); } catch (e) { } _qSelClient = ''; }
   if (t !== 'quote') { filters.quoteEdit = ''; filters.quoteSettings = false; filters.taxEdit = ''; filters.cutSim = false; filters.bankList = false; filters.billEdit = false; _billEdit = null; }   // 견적 화면 상태 초기화
   if (t !== 'clients') { filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
-  if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }   // 매입 검색은 정산 화면을 떠나면 초기화
+  if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }
+  if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; }   // 매입 검색은 정산 화면을 떠나면 초기화
   tab = t;
   try { const _wr = document.querySelector('.wrap'); if (_wr) _wr.style.maxWidth = ''; } catch (e) { }   // 원장에서 넓힌 화면 폭 되돌리기
   /* ★★ 2026-09-30 — 메뉴를 눌렀는데 «하얀 화면»이 뜨던 문제
@@ -1574,6 +1575,7 @@ function render() {
   else if (tab === 'ship') renderShip();
   else if (tab === 'hold') renderHold();
   else if (tab === 'basin') renderBasin();
+  else if (tab === 'imp') renderImp();
   else if (tab === 'chulgo') renderChulgo();
   else if (tab === 'quote') renderQuote();
   else if (tab === 'clients') renderClients();
@@ -5217,7 +5219,7 @@ function restockCardHtml() {
    =================================================================== */
 let _bulkRows = [];
 function bulkInOpen() {
-  _bulkRows = [];
+  _bulkRows = []; _impDwAfter = '';
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-file-spreadsheet"></i>엑셀 일괄 입고</h3><button class="x" onclick="closeModal()">×</button></div>
     <div class="banner info"><i class="ti ti-info-circle"></i><span>엑셀(.xlsx)·CSV로 여러 자재를 한 번에 입고합니다. <b>① 양식 다운로드 → ② 채우기 → ③ 파일 선택 → ④ 미리보기 확인 후 등록.</b><br>열 순서: <b>자재명 · 규격 · 패턴 · 장수 · 롯트 · 입고일 · 발주처 · 메모</b><br><b style="color:var(--gd)">자재명이 같으면 새로 안 만들고 기존 재고에 합산</b>됩니다. <b>장수를 비우면 재고 0인 품목으로만 등록</b>(제품정보만)됩니다. 패턴이 여러 개면 행을 나눠 적으세요.</span></div>
@@ -5346,6 +5348,7 @@ async function bulkInSubmit() {
     let convN = 0;
     for (const nm in affected) { await clearRestocksOnIn(nm); convN += await activatePlannedHolds(nm, affected[nm]); }
     const newCnt = Object.keys(newByName).length, inCnt = ok.filter(r => r.jang > 0).length;
+    if (_impDwAfter) { try { await Store.update('appmeta', _impDwAfter, { dwIn: { at: todayStr(), by: (me && me.name) || '' } }); } catch (e) { } _impDwAfter = ''; }   // ★ 수입·통관 다우 물건 입고
     toast(`완료 · 신규품목 ${newCnt}종 · 입고 ${inCnt}건` + (convN ? ` · 예정홀딩 ${convN}건 활성화` : '')); closeModal();
   } finally { _busy = false; }
 }
@@ -26351,6 +26354,7 @@ function lvRange(l) { const t = LV_TYPES[l.type] || LV_TYPES.annual; return (t.h
 /* ── 메뉴 · 화면 자리 (index.html 을 고치지 않고 앱이 직접 붙인다) ── */
 function leaveNavEnsure() {
   if (isRestrictedRole && isRestrictedRole()) return;
+  try { impNavEnsure(); } catch (e) { }   // ★ 12-12 수입·통관 메뉴
   const add = (sel, cls, fn) => {
     if (document.querySelector('.' + cls + '[data-tab="leave"]')) return;
     const ref = document.querySelector('.' + cls + '[data-tab="settle"]') || document.querySelector('.' + cls + '[data-tab="settings"]');
@@ -26635,4 +26639,701 @@ function lvRetire(mid) {
       ${c ? `1일 통상임금 ${fmtWon(c.day)}원 × ${lvFmtD(s.remain)}일 = <b style="font-size:17px;color:var(--gd)">${fmtWon(c.amt)}원</b>` : '<span style="color:var(--t3)">월 통상임금을 넣으면 금액이 계산됩니다</span>'}
       ${s.prevCalc && s.prevCalc.remain > 0 ? `<br><span style="font-size:12px;color:var(--t3)">※ 직전 기간(${esc(s.prev.end)} 소멸) 남은 ${lvFmtD(s.prevCalc.remain)}일은 따로 확인하세요</span>` : ''}
       <div style="font-size:11.5px;color:var(--t3);margin-top:8px">참고용 계산입니다 — 실제 지급은 노무사·세무사와 확인하세요.</div></div>`);
+}
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-12 수입·통관 — 선적 건(2026-106) · 컨테이너 · 업체(약자) · 파렛트 관리 + 혼적 통관 자금 청구
+   사용자: "인보이스 받아서 그 파일 올리면 자동으로 몇번파렛트에 어떤 물건이 포장되어있고 어떤 컨테이너가 언제 출항해서
+            언제 입항 예정인지 체크해서 전산 안에서 관리 / 물건마다 앞에 어느 업체 물건인지 적어놓거든 그것도 다 구분"
+           "포워딩사에서 통관 자금 결제 요청을 하는데 혼적 건인 경우 우리가 그 통관 자금을 분할 해서 청구함"
+           "포워딩사가 정함 우리는 검토만" · "xd는 현대스톤 … 추가할 수 있게"
+           "석재는 현장명 · 비용 청구할 연락처가 비고로" · "2026-1 이런식으로 순서대로 넘버링해서 포워딩사와 소통
+            (2026-105번 컨테이너의 몇번 파렛트 출고해주셔도 됩니다 = 결제받았다는 뜻)"
+           "출항 - 입항 - 창고로 컨테이너 이동 - 까대기 해서 각 출고지로 운송됨"
+           "모두 카드형식보단 엑셀 방식으로 보는 걸 편해 함 / 한 화면에 한눈에"
+   (질문 답) 석재 청구 = 물품 금액(위안) × (주간환율 + 3원, 업체마다 고칠 수 있음) + 포워딩사 업체 시트 합계 · 부가세 10%
+             (12/10 견적 7건으로 원 단위까지 확인) · 세라믹은 포워딩사 금액만 넣고 자재값은 직접
+             다우 물건(DW)은 까대기 뒤 «엑셀 일괄 입고» 미리보기로 연결 · 번호는 B/L 1건당 1개 (포워딩사 요청서 번호)
+   ── 저장: appmeta { key:'imp' } 한 장 = 선적 건(B/L) 하나 · 약자표 appmeta { key:'impMarks', map }
+   ── 흐름: 출항 → 입항 (배) → 창고 이동 → 까대기 (컨테이너마다) → 청구 → 입금 → 출고 허가 → 운송 완료 (업체마다)
+   ══════════════════════════════════════════════════════════ */
+const IMP_MARKS_DEFAULT = {
+  'DW': '', 'DW-XD': '주식회사 현대스톤', 'DW-DT': '(주)대전석재', 'DW-DCC': '동천건설', 'TMS': '동양석재', 'L&C': '현대엘앤씨', 'SS': '신성그룹',
+  'KLK': '엘케이테크', 'MRN': '미리내(주)', 'HZ': '금암', 'KG': '주식회사 기광건설', 'CY': '주식회사 비앤디건설', 'TNC': '주식회사 티앤씨', 'MH-A': '송림석재'
+};
+const IMP_RATE_ADD = 3;
+function impNormMark(s) { return String(s == null ? '' : s).replace(/＆/g, '&').replace(/[–—]/g, '-').replace(/\s+/g, '').toUpperCase(); }
+function impMarksDoc() { return (state.appmeta || []).find(m => m.key === 'impMarks') || null; }
+function impMarkMap() { const d = impMarksDoc(); return Object.assign({}, IMP_MARKS_DEFAULT, (d && d.map) || {}); }
+function impClientOf(doc, mk) { const own = doc && doc.markClient && doc.markClient[mk]; return (own != null && own !== '') ? own : (impMarkMap()[mk] || ''); }
+function impList() { return (state.appmeta || []).filter(m => m.key === 'imp').sort((a, b) => impNoKey(b.no) - impNoKey(a.no) || String(b.etd || '').localeCompare(String(a.etd || ''))); }
+function impNoKey(no) { const m = String(no || '').match(/(\d{4})\D+(\d+)/); return m ? (+m[1]) * 100000 + (+m[2]) : 0; }
+function impNormNo(s) { const m = String(s || '').match(/(\d{4})\s*-\s*#?\s*(\d{1,4})/) || String(s || '').match(/#\s*(\d{4})\s*-\s*(\d{1,4})/); return m ? `${m[1]}-${+m[2]}` : ''; }
+function impNextNo() { const y = todayStr().slice(0, 4); let mx = 0; impList().forEach(d => { const m = String(d.no || '').match(/^(\d{4})-(\d+)$/); if (m && m[1] === y) mx = Math.max(mx, +m[2]); }); return mx ? `${y}-${mx + 1}` : ''; }
+function impDoc(id) { return (state.appmeta || []).find(m => m.id === id && m.key === 'imp') || null; }
+function _impDate(v) {
+  if (v instanceof Date && !isNaN(v)) return _ymd(v);
+  if (typeof v === 'number' && v > 30000 && v < 80000) return _ymd(new Date(Math.round((v - 25569) * 86400000)));
+  const s = String(v == null ? '' : v).trim(), m = s.match(/(\d{4})[.\-\/년\s]+(\d{1,2})[.\-\/월\s]+(\d{1,2})/);
+  if (m) return `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+  const e = s.match(/([A-Z]{3})\.?\s*(\d{1,2}),?\s*(\d{4})/i);
+  if (e) { const mo = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'].indexOf(e[1].toUpperCase()); if (mo >= 0) return `${e[3]}-${String(mo + 1).padStart(2, '0')}-${String(e[2]).padStart(2, '0')}`; }
+  return '';
+}
+function _impNum(v) { if (typeof v === 'number') return v; const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; }
+function _impStr(v) { return String(v == null ? '' : (v instanceof Date ? _ymd(v) : v)).replace(/\s+/g, ' ').trim(); }
+function impAddDays(d, n) { if (!d) return ''; const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return _ymd(x); }
+function _impCont(s) { return String(s || '').replace(/\s+/g, '').toUpperCase(); }
+function _impSheets(wb) { return wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }) })); }
+function _impLabel(rows, re) {
+  for (const r of rows) for (let i = 0; i < r.length; i++) {
+    if (typeof r[i] === 'string' && re.test(r[i])) { for (let j = i + 1; j < r.length; j++) if (r[j] !== '' && r[j] != null) return r[j]; }
+  }
+  return '';
+}
+/* 파일 종류: 포워딩사 «통관 예상 견적서» 인가 */
+function impIsFwd(sheets) { return sheets.some(s => s.rows.slice(0, 8).some(r => r.some(c => /통관\s*예상\s*견적서|통관예상견적서/.test(String(c))))); }
+
+/* ── ① 인보이스·패킹리스트 ──────────────────────────────── */
+function impParseInvoice(sheets) {
+  const all = sheets.flatMap(s => s.rows);
+  const out = {
+    invNo: _impStr(_impLabel(all, /INVOICE\s*NO/i)), blNo: _impStr(_impLabel(all, /B\s*\/\s*L/i)).replace(/\s+/g, ''),
+    etd: _impDate(_impLabel(all, /SHIPMENT/i)) || _impDate(_impLabel(all, /INVOICE\s*DATE/i)),
+    route: _impStr(_impLabel(all, /FROM/i)), product: '', lines: [], marks: {}, containers: [], totals: { crates: 0, amt: 0, gw: 0 }, warn: []
+  };
+  let firstMark = '';
+  /* 상업 인보이스: 업체 · 파렛트 수 · 금액 · 현장 · 연락처 메모 */
+  for (const sh of sheets) {
+    const rows = sh.rows;
+    const hi = rows.findIndex(r => r.some(c => /Mark|唛头/i.test(String(c))) && r.some(c => /Description/i.test(String(c))) && r.some(c => /Amount|总\s*价/i.test(String(c))));
+    if (hi < 0) continue;
+    const H = rows[hi].map(c => String(c));
+    const cM = H.findIndex(c => /Mark|唛头/i.test(c)), cCr = H.findIndex(c => /Package|件\s*数/i.test(c)), cSite = H.findIndex(c => /工地|현장/.test(c));
+    const cD = H.findIndex(c => /Description/i.test(c)), cQ = H.findIndex(c => /Quantity|数\s*量/i.test(c)), cA = H.findIndex(c => /Amount|总\s*价/i.test(c));
+    out.product = _impStr((rows[hi + 1] || [])[cD]);
+    let mk = '';
+    for (let i = hi + 1; i < rows.length; i++) {
+      const r = rows[i], a = _impStr(r[cM]);
+      if (/TOTAL/i.test(a)) { out.totals.crates = _impNum(r[cCr]); out.totals.amt = _impNum(r[cA]); break; }
+      if (a) { mk = impNormMark(a); if (!firstMark) firstMark = mk; }
+      if (!mk) continue;
+      const M = out.marks[mk] = out.marks[mk] || { crates: 0, amt: 0, sub: null, sites: [], note: '' };
+      const desc = _impStr(r[cD]), amt = _impNum(r[cA]), cr = _impNum(r[cCr]), site = cSite >= 0 ? _impStr(r[cSite]) : '';
+      if (!desc && amt) {   // 업체 소계 줄 — 현장 칸에 «연락처·자재값 받아주세요» 메모가 적힌다
+        M.sub = M.sub || { cr: 0, amt: 0 }; M.sub.cr += cr; M.sub.amt += amt;
+        if (site) M.note = M.note ? M.note + ' / ' + site : site;
+        continue;
+      }
+      if (!desc || !(_impNum(r[cQ]) || amt)) continue;
+      M.crates += cr; M.amt += amt;
+      if (site && site !== '***' && M.sites.indexOf(site) < 0) M.sites.push(site);
+    }
+    /* 같은 시트 PACKING LIST 부분 — 총중량 */
+    const wi = rows.findIndex((r, i) => i > hi && r.some(c => /G\.?\s*W/i.test(String(c))));
+    if (wi > 0) {
+      const cGW = rows[wi].findIndex(c => /G\.?\s*W/i.test(String(c)));
+      for (let i = wi + 1; i < rows.length; i++) if (/TOTAL/i.test(_impStr(rows[i][cM]))) { out.totals.gw = _impNum(rows[i][cGW]); break; }
+    }
+    break;
+  }
+  Object.keys(out.marks).forEach(k => { const M = out.marks[k]; if (M.sub) { M.amt = M.sub.amt; M.crates = M.sub.cr; } delete M.sub; M.amt = Math.round(M.amt * 100) / 100; });
+  /* 패킹리스트: 컨테이너마다 머리줄이 다시 나온다 · 업체 줄(«KLK 엘케이») · 파렛트 번호는 업체마다 모양이 다르다 */
+  let cont = '', col = null, mk = firstMark || 'DW', pal = '', prevDesc = false, contOrder = [];
+  const ph = sheets.find(sh => sh.rows.some(r => r.some(c => /^\s*파렛트|PALLET/i.test(String(c)))));
+  if (ph) {
+    for (const r of ph.rows) {
+      const cells = r.map(c => _impStr(c));
+      const ci = cells.findIndex(c => /Cont\s*ainer\s*No/i.test(c));
+      if (ci >= 0) { const v = cells.slice(ci + 1).find(x => x); cont = _impCont(v || ''); if (cont && contOrder.indexOf(cont) < 0) contOrder.push(cont); pal = ''; continue; }
+      if (cells.some(c => /^파렛트|^PALLET/i.test(c)) && cells.some(c => /석종|DESCRIPTION|品名/i.test(c))) {
+        const f = re => cells.findIndex(c => re.test(c));
+        col = { p: f(/^파렛트|^PALLET/i), site: f(/^현장/), part: f(/^부위/), st: f(/석종|DESCRIPTION|品名/i), fin: f(/^마감/), t: f(/^두께/), w: f(/^폭/), l: f(/^길이/), q: f(/^수량/), m2: f(/^물량|㎡|^M2/i), lot: f(/로트|LOT/i), gk: cells.map((c, i) => /^가공/.test(c) ? i : -1).filter(i => i >= 0) };
+        continue;
+      }
+      if (!col) continue;
+      const a = cells[col.p] || '', stone = cells[col.st] || '';
+      const filled = cells.filter(x => x).length;
+      if (a && !stone && filled <= 2 && !/TOTAL|합계/i.test(a)) {   // 업체 줄
+        const tok = a.split(/\s+/); mk = impNormMark(tok[0]);
+        const M = out.marks[mk] = out.marks[mk] || { crates: 0, amt: 0, sites: [], note: '' };
+        if (tok.length > 1 && !M.label) M.label = tok.slice(1).join(' ');
+        pal = ''; prevDesc = false; continue;
+      }
+      if (!stone) continue;
+      let desc = '';
+      if (col.part >= 0 && col.part + 1 < col.st) desc = [cells[col.part], cells[col.part + 1]].filter(x => x && x !== stone).join(' ');
+      if (a) pal = a; else if (desc && /[一-鿿]/.test(desc) && !prevDesc) pal = '';
+      prevDesc = !!desc && /[一-鿿]/.test(desc);
+      const part = col.part >= 0 && col.part + 1 >= col.st ? cells[col.part] : (col.part >= 0 && col.part + 1 < col.st ? '' : '');
+      const gk = (col.gk || []).map(i => cells[i]).filter(x => x && !/^\d+(\.\d+)?$/.test(x)).join(' ');
+      out.lines.push({ mark: mk, cont: cont, pallet: pal, site: col.site >= 0 ? cells[col.site] : '', part: part || (col.part >= 0 && desc && !/[一-鿿]/.test(desc) ? desc : ''), name: stone,
+        fin: col.fin >= 0 ? cells[col.fin] : '', t: _impNum(cells[col.t]), w: _impNum(cells[col.w]), l: _impNum(cells[col.l]), qty: _impNum(cells[col.q]), m2: +(_impNum(cells[col.m2]).toFixed(3)),
+        lot: col.lot >= 0 ? cells[col.lot] : '', gk: gk, desc: /[一-鿿]/.test(desc) ? desc : '' });
+    }
+  }
+  if (!contOrder.length) { const c1 = _impCont(_impLabel(all, /Cont\s*ainer|CONTAINER\s*NO/i)); if (c1) { contOrder.push(c1); out.lines.forEach(x => { if (!x.cont) x.cont = c1; }); } }
+  out.containers = contOrder.map(no => ({ no: no }));
+  if (!out.lines.length) out.warn.push('패킹리스트(파렛트·석종 표)를 찾지 못했습니다 — 업체·금액만 읽었습니다');
+  if (!out.blNo) out.warn.push('B/L 번호를 찾지 못했습니다');
+  return out;
+}
+
+/* ── ② 포워딩사 «통관 예상 견적서» ─────────────────────────── */
+function impParseFwd(sheets, fileName) {
+  const out = { no: '', blNo: '', date: '', vessel: '', arrDate: '', cy: '', rate: 0, total: null, marks: {}, fileName: fileName || '' };
+  sheets.forEach(sh => {
+    const rows = sh.rows;
+    const title = rows.slice(0, 8).flat().map(c => String(c)).find(c => /견적서/.test(c)) || '';
+    if (!/견적서/.test(title)) return;
+    const lab = re => _impLabel(rows, re);
+    const num = re => { for (const r of rows) for (let i = 0; i < r.length; i++) if (typeof r[i] === 'string' && re.test(r[i])) { for (let j = i + 1; j < r.length; j++) if (typeof r[j] === 'number' || /^[\d,.\s]+$/.test(String(r[j]).trim()) && String(r[j]).trim()) return _impNum(r[j]); } return 0; };
+    const to = _impStr(lab(/^\s*TO\b/i));
+    const sheet = {
+      no: impNormNo(title), to: to, vessel: _impStr(lab(/선\s*명/)), arrDate: _impDate(lab(/입\s*항\s*일/)), blNo: _impStr(lab(/B\s*\/\s*L/i)).replace(/\s+/g, ''),
+      cy: _impStr(lab(/운송사|CY/)), rate: num(/주\s*간\s*환\s*율/), qty: num(/수\s*량/), kg: num(/중\s*량/), cont: _impStr(lab(/CON.?T\s*수량/i)),
+      amt: num(/^\s*AMOUNT/i), assessed: num(/감\s*정\s*가\s*격/), date: '', lines: [], supply: 0, vat: 0
+    };
+    rows.slice(0, 8).forEach(r => r.forEach(c => { if (!sheet.date && c instanceof Date) sheet.date = _ymd(c); }));
+    const si = rows.findIndex(r => r.some(c => /적\s*요/.test(String(c))));
+    if (si >= 0) {
+      const H = rows[si].map(c => String(c));
+      const cS = H.findIndex(c => /공\s*급/.test(c)), cV = H.findIndex(c => /부\s*가\s*세/.test(c)), cN = H.findIndex(c => /비\s*고/.test(c));
+      for (let i = si + 1; i < rows.length; i++) {
+        const r = rows[i], nm = _impStr(r[0]).replace(/\s+/g, '');
+        if (/^합계|^총합계|미결재|전도금/.test(nm)) break;
+        const s = Math.round(_impNum(r[cS])), v = Math.round(_impNum(r[cV]));
+        if (nm && (s || v)) { sheet.lines.push({ name: nm, supply: s, vat: v, note: cN >= 0 ? _impStr(r[cN]) : '' }); sheet.supply += s; sheet.vat += v; }
+        else if (nm && cN >= 0 && _impStr(r[cN]) && /관세/.test(nm)) sheet.lines.push({ name: nm, supply: 0, vat: 0, note: _impStr(r[cN]) });
+      }
+    }
+    const tm = to.match(/다우[^-–]*[-–]\s*(.+)$/);
+    if (!tm) { out.total = sheet; }
+    else {
+      const rest = tm[1].trim(), pm = rest.match(/\(\s*([\d.]+)\s*%\s*\)/);
+      const body = rest.replace(/\(\s*[\d.]+\s*%\s*\)/, '').trim();
+      const tok = body.split(/\s+/), code = impNormMark(tok[0]);
+      sheet.pct = pm ? +pm[1] : null; sheet.label = tok.slice(1).join(' ');
+      out.marks[code] = sheet;
+    }
+    if (sheet.no && !out.no) out.no = sheet.no;
+    ['blNo', 'vessel', 'arrDate', 'cy', 'date'].forEach(k => { if (sheet[k] && !out[k]) out[k] = sheet[k]; });
+    if (sheet.rate && !out.rate) out.rate = sheet.rate;
+  });
+  return out;
+}
+
+/* ── 업체별 계산 ─────────────────────────────────────────── */
+function impMarkOrder(d) {
+  const seen = [];
+  (d.lines || []).forEach(x => { if (seen.indexOf(x.mark) < 0) seen.push(x.mark); });
+  Object.keys(d.marks || {}).forEach(k => { if (seen.indexOf(k) < 0) seen.push(k); });
+  Object.keys((d.fwd && d.fwd.marks) || {}).forEach(k => { if (seen.indexOf(k) < 0) seen.push(k); });
+  return seen;
+}
+function impIsStone(d) { return /STONE/i.test(String(d.product || '')) || /STONE/i.test(String((d.fwd && d.fwd.total && d.fwd.total.product) || '')); }
+function impRows(d) {
+  const fw = (d.fwd && d.fwd.marks) || {}, baseRate = +((d.fwd && d.fwd.rate) || 0);
+  return impMarkOrder(d).map(mk => {
+    const L = (d.lines || []).filter(x => x.mark === mk), M = (d.marks || {})[mk] || {}, F = fw[mk] || null;
+    const pals = []; L.forEach(x => { if (x.pallet && pals.indexOf(x.pallet) < 0) pals.push(x.pallet); });
+    const conts = []; L.forEach(x => { if (x.cont && conts.indexOf(x.cont) < 0) conts.push(x.cont); });
+    const sites = (M.sites && M.sites.length) ? M.sites : [...new Set(L.map(x => x.site).filter(s => s && s !== '***'))];
+    const matOn = (d.matOn && d.matOn[mk] != null) ? !!d.matOn[mk] : impIsStone(d);
+    const add = (d.rateAdd && d.rateAdd[mk] != null && d.rateAdd[mk] !== '') ? +d.rateAdd[mk] : IMP_RATE_ADD;
+    const rate = baseRate ? baseRate + add : 0;
+    const amtCny = F && F.amt ? F.amt : (+M.amt || 0);
+    const fwdTot = F ? Math.round((F.supply || 0) + (F.vat || 0)) : 0;
+    const mat = (F && matOn && rate) ? Math.round(amtCny * rate) : 0;
+    const supply = F ? mat + fwdTot : 0;
+    const qid = d.bills && d.bills[mk], q = qid ? (state.quotes || []).find(z => z.id === qid) : null;
+    let paidSt = '';
+    if (q) { try { const t = quoteNetTotal(q), p = quotePaid(q); paidSt = t > 0 && p >= t ? 'paid' : (p > 0 ? 'part' : 'none'); } catch (e) { paidSt = ''; } }
+    return { mk, label: M.label || (F && F.label) || '', client: impClientOf(d, mk), lines: L.length, pals, conts, sites, note: M.note || '', crates: +M.crates || pals.length,
+      amtInv: +M.amt || 0, amtCny, F, fwdTot, matOn, add, rate, mat, supply, vat: Math.round(supply * 0.1), q, paidSt,
+      rel: d.release && d.release[mk], done: d.done && d.done[mk], self: !F };
+  });
+}
+/* 단계 */
+function impStage(d) {
+  const t = todayStr(), cs = d.containers || [];
+  const rows = impRows(d).filter(r => !r.self), nDone = rows.filter(r => r.done).length;
+  const moved = cs.length && cs.every(c => c.moveDate), devan = cs.length && cs.every(c => c.devanDate);
+  if (rows.length && nDone === rows.length && devan) return { k: '완료', c: '#0F6E56', bg: '#e8f6ef' };
+  if (devan) return { k: '출고중', c: '#7c3aed', bg: '#f3ecff' };
+  if (cs.some(c => c.devanDate)) return { k: '까대기', c: '#7c3aed', bg: '#f3ecff' };
+  if (moved || cs.some(c => c.moveDate)) return { k: '창고 이동', c: '#1b4fb0', bg: '#eaf1ff' };
+  if (d.arrDate && t >= d.arrDate) return { k: '입항', c: '#b5730a', bg: '#fdf3e3' };
+  if (d.etd && t >= d.etd) return { k: '운항중', c: '#0e7490', bg: '#e6f6f9' };
+  return { k: '선적 예정', c: '#5b6472', bg: '#eef1f5' };
+}
+function impDday(d) {
+  if (!d.arrDate) return '';
+  const n = Math.round((new Date(d.arrDate + 'T00:00:00') - new Date(todayStr() + 'T00:00:00')) / 86400000);
+  return n > 0 ? `D-${n}` : '';
+}
+
+/* ── 메뉴 자리 ───────────────────────────────────────────── */
+function impNavEnsure() {
+  if (isRestrictedRole && isRestrictedRole()) return;
+  const add = (cls, fn) => {
+    if (document.querySelector('.' + cls + '[data-tab="imp"]')) return;
+    const ref = document.querySelector('.' + cls + '[data-tab="basin"]'); if (!ref) return;
+    const b = document.createElement('button'); b.className = cls; b.dataset.tab = 'imp';
+    b.setAttribute('onclick', fn + "('imp')"); b.innerHTML = '<i class="ti ti-ship"></i>수입·통관';
+    ref.parentNode.insertBefore(b, ref.nextSibling);
+  };
+  add('side-i', 'go'); add('drawer-i', 'goD');
+  if (!el('pg-imp')) { const a = el('pg-basin'); if (a) { const d = document.createElement('div'); d.className = 'page'; d.id = 'pg-imp'; a.parentNode.insertBefore(d, a.nextSibling); } }
+}
+
+/* ── 화면 공통 (엑셀처럼 — 한 화면에 한눈에) ──────────────────── */
+const IMP_CSS = `<style>
+#pg-imp .it{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff}
+#pg-imp .it th{position:sticky;top:0;background:#f3f5f8;color:var(--t2);font-weight:700;padding:6px 7px;border:1px solid #dfe3ea;white-space:nowrap;text-align:center;z-index:1}
+#pg-imp .it td{padding:5px 7px;border:1px solid #e6e9ef;vertical-align:middle}
+#pg-imp .it tr:hover td{background:#fafcff}
+#pg-imp .it .r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#pg-imp .it .c{text-align:center;white-space:nowrap}
+#pg-imp .it .nw{white-space:nowrap}
+#pg-imp .it tfoot td{background:#f7f8fa;font-weight:800}
+#pg-imp .iw{overflow:auto;border:1px solid #dfe3ea;border-radius:8px;margin-bottom:12px}
+#pg-imp .ih{font-weight:800;font-size:14px;margin:14px 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#pg-imp .ok{color:#0F6E56;font-weight:700} #pg-imp .wn{background:#fff7d6!important} #pg-imp .bad{color:#c0341d;font-weight:700}
+#pg-imp .di{font-size:12px;padding:3px 4px;border:1px solid var(--bd2);border-radius:6px;width:118px}
+#pg-imp .mi{font-size:12px;padding:3px 5px;border:1px solid var(--bd2);border-radius:6px;width:100%;min-width:110px}
+#pg-imp .sb{font-size:11.5px;padding:2px 8px;border-radius:6px;border:1px solid var(--bd2);background:#fff;cursor:pointer;white-space:nowrap}
+#pg-imp .sb.g{background:#0F6E56;color:#fff;border-color:#0F6E56} #pg-imp .sb.b{background:#1b4fb0;color:#fff;border-color:#1b4fb0}
+#pg-imp .st{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11.5px;font-weight:800;white-space:nowrap}
+</style>`;
+function _impSt(s) { return `<span class="st" style="background:${s.bg};color:${s.c}">${s.k}</span>`; }
+
+/* ── 목록 (엑셀형) ───────────────────────────────────────── */
+function renderImp() {
+  const pg = el('pg-imp'); if (!pg) return;
+  if (filters.impOpen) { const d = impDoc(filters.impOpen); if (d) { renderImpDetail(d); return; } filters.impOpen = ''; }
+  try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = ''; } catch (e) { }
+  const all = impList(), f = filters.impAll ? 'all' : 'open';
+  const q = String(filters.impQ || '').trim().toLowerCase();
+  let list = all.filter(d => f === 'all' || impStage(d).k !== '완료');
+  if (q) list = list.filter(d => [d.no, d.blNo, d.invNo, d.vessel].concat((d.containers || []).map(c => c.no)).concat(impRows(d).map(r => r.mk + ' ' + r.client + ' ' + r.label)).join(' ').toLowerCase().indexOf(q) >= 0);
+  const rowsHtml = list.map(d => {
+    const st = impStage(d), R = impRows(d), O = R.filter(r => !r.self), cs = d.containers || [];
+    const n = k => O.filter(k).length;
+    const cnt = (a, b) => `<span class="${b && a === b ? 'ok' : ''}">${a}/${b}</span>`;
+    return `<tr style="cursor:pointer" onclick="filters.impOpen='${d.id}';renderImp()">
+      <td class="c" style="font-weight:800;color:#1b4fb0">${esc(d.no || '-')}</td><td class="c">${_impSt(st)}</td>
+      <td class="nw">${esc(d.blNo || '')}</td><td class="nw">${esc(d.vessel || '')}</td><td class="nw">${esc((d.route || '').replace(/，|,/g, ' ').replace(/\s+/g, ' ').replace(/CHINA|KOREA/g, '').trim())}</td>
+      <td class="c">${esc((d.etd || '').slice(5))}</td><td class="c">${esc((d.arrDate || '').slice(5))}${impDday(d) ? ` <b style="color:#b5730a">${impDday(d)}</b>` : ''}</td>
+      <td class="c">${cs.length}</td><td class="c">${cnt(cs.filter(c => c.moveDate).length, cs.length)}</td><td class="c">${cnt(cs.filter(c => c.devanDate).length, cs.length)}</td>
+      <td class="nw" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(R.map(r => r.mk).join(', '))}">${R.map(r => `<b style="color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}</b>`).join(' ')}</td>
+      <td class="c">${cnt(n(r => r.q), O.length)}</td><td class="c">${cnt(n(r => r.paidSt === 'paid'), O.length)}</td><td class="c">${cnt(n(r => r.rel), O.length)}</td><td class="c">${cnt(n(r => r.done), O.length)}</td>
+      <td class="r">${d.fwd && d.fwd.total ? fmtWon((d.fwd.total.supply || 0) + (d.fwd.total.vat || 0)) : '<span style="color:var(--t3)">요청서 없음</span>'}</td></tr>`;
+  }).join('');
+  pg.innerHTML = `${IMP_CSS}<div class="ph"><div><h2><i class="ti ti-ship"></i>수입·통관</h2><p>출항 → 입항 → 창고 이동 → 까대기 → 업체별 청구·입금·출고 허가·운송</p></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="impMarksEdit()"><i class="ti ti-tags"></i>업체 약자표</button><button class="btn btn-pri btn-sm" onclick="impUpload()"><i class="ti ti-file-upload"></i>파일 올리기</button></div></div>
+    <div style="font-size:12px;color:var(--t2);background:var(--soft);border-radius:9px;padding:8px 11px;margin-bottom:10px;line-height:1.6"><i class="ti ti-info-circle"></i> <b>인보이스(엑셀)</b>를 올리면 선적 건이 생기고, <b>포워딩사 통관 예상 견적서(엑셀)</b>를 올리면 번호(2026-106)·입항일·업체별 금액이 같은 건에 붙습니다. 어느 파일이든 같은 «파일 올리기»로 올리면 됩니다.</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <button class="chip ${f === 'open' ? 'active' : ''}" onclick="filters.impAll=false;renderImp()">진행중 <b style="opacity:.7">${all.filter(d => impStage(d).k !== '완료').length}</b></button>
+      <button class="chip ${f === 'all' ? 'active' : ''}" onclick="filters.impAll=true;renderImp()">전체 <b style="opacity:.7">${all.length}</b></button>
+      <input placeholder="번호·B/L·컨테이너·업체 검색" value="${esc(filters.impQ || '')}" onchange="filters.impQ=this.value;renderImp()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:220px">
+    </div>
+    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L</th><th>선명</th><th>구간</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>까대기</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+      : `<div class="empty"><i class="ti ti-ship"></i>${all.length ? '조건에 맞는 선적 건이 없습니다' : '아직 올린 파일이 없습니다 — «파일 올리기»로 인보이스 엑셀을 올려 주세요'}</div>`}
+    <div style="font-size:11.5px;color:var(--t3)">청구·입금·출고 허가·운송 완료 = 포워딩사가 따로 나눠 준 업체 수 기준 (다우 몫 제외)</div>`;
+}
+
+/* ── 상세 (엑셀형 · 넓은 화면) ───────────────────────────── */
+function renderImpDetail(d) {
+  const pg = el('pg-imp');
+  try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1500px'; } catch (e) { }
+  const st = impStage(d), R = impRows(d), cs = d.containers || [], F = d.fwd || {};
+  const names = [...new Set((state.clients || []).map(c => c.value).filter(Boolean))].sort();
+  const dt = (k, v, extra) => `<input type="date" class="di" value="${esc(v || '')}" onchange="impSetField('${d.id}','${k}',this.value${extra || ''})">`;
+  const today = (k, extra) => `<button class="sb" onclick="impSetField('${d.id}','${k}',todayStr()${extra || ''})">오늘</button>`;
+  /* 컨테이너 표 */
+  const contRows = cs.map((c, i) => {
+    const L = (d.lines || []).filter(x => x.cont === c.no);
+    const by = {}; L.forEach(x => { (by[x.mark] = by[x.mark] || new Set()).add(x.pallet || '-'); });
+    const comp = Object.keys(by).map(m => `<b>${esc(m)}</b> ${by[m].size}`).join(' · ');
+    const ex = `,${i}`;
+    return `<tr><td class="c">${i + 1}</td><td class="nw" style="font-weight:800">${esc(c.no)}</td><td>${comp || '-'}</td><td class="c">${Object.values(by).reduce((a, s) => a + s.size, 0)}</td>
+      <td class="nw">${dt('cmove', c.moveDate, ex)} ${c.moveDate ? '' : today('cmove', ex)}</td><td class="nw">${dt('cdevan', c.devanDate, ex)} ${c.devanDate ? '' : today('cdevan', ex)}</td>
+      <td><input class="mi" value="${esc(c.wh || '')}" placeholder="창고·CY" onchange="impSetField('${d.id}','cwh',this.value${ex})"></td></tr>`;
+  }).join('');
+  /* 업체 표 — 메인 */
+  const O = R.filter(r => !r.self);
+  const sum = k => O.reduce((a, r) => a + (+r[k] || 0), 0);
+  const markRows = R.map(r => {
+    const pst = r.paidSt === 'paid' ? '<span class="ok">입금 완료</span>' : (r.paidSt === 'part' ? '<span style="color:#b5730a;font-weight:700">일부 입금</span>' : (r.q ? '<span class="bad">미입금</span>' : ''));
+    const rel = r.rel ? `<span class="ok">${esc(String(r.rel.at || '').slice(5))}</span> <button class="sb" title="포워딩사에 보낼 문구 복사" onclick="impRelMsg('${d.id}','${esc(r.mk)}')"><i class="ti ti-copy"></i></button>`
+      : `<button class="sb ${r.paidSt === 'paid' ? 'g' : ''}" onclick="impRelease('${d.id}','${esc(r.mk)}')">출고 허가</button>`;
+    const done = r.done ? `<span class="ok">${esc(String(r.done.at || '').slice(5))}</span> <button class="sb" onclick="impUndo('${d.id}','done','${esc(r.mk)}')">취소</button>` : (r.rel ? `<button class="sb" onclick="impDone('${d.id}','${esc(r.mk)}')">운송 완료</button>` : '');
+    const warnPaidNoRel = r.paidSt === 'paid' && !r.rel, warnDevanUnpaid = !r.self && cs.length && cs.every(c => c.devanDate) && r.paidSt !== 'paid';
+    return `<tr class="${warnPaidNoRel || warnDevanUnpaid ? 'wn' : ''}">
+      <td class="nw" style="font-weight:800;color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}${r.label ? ` <span style="font-weight:500;color:var(--t3)">${esc(r.label)}</span>` : ''}</td>
+      <td>${r.mk === 'DW' ? '<span class="ok">다우</span>' : `<input class="mi" list="imp-cl" value="${esc(r.client)}" placeholder="거래처" onchange="impSetField('${d.id}','client',this.value,'${esc(r.mk)}')">`}</td>
+      <td class="nw" style="font-size:11.5px">${r.conts.map(c => esc(c.slice(-7))).join('<br>')}</td>
+      <td class="c"><a href="javascript:void 0" onclick="filters.impMk='${esc(r.mk)}';impScrollPal()">${r.pals.length || r.crates}</a></td>
+      <td style="font-size:11.5px;max-width:220px">${esc(r.sites.slice(0, 3).join(', '))}${r.note ? `<div style="color:#8a5a00">${esc(r.note)}</div>` : ''}</td>
+      <td class="r">${r.amtCny ? '¥' + fmtWon(r.amtCny) : '-'}${r.F && r.amtInv && Math.abs(r.F.amt - r.amtInv) > 1 ? `<div class="bad" style="font-size:10.5px">인보이스 ¥${fmtWon(r.amtInv)}</div>` : ''}</td>
+      ${r.self ? `<td colspan="5" class="c" style="color:var(--t3)">포워딩사 업체 시트 없음 → 다우 몫</td>` : `
+      <td class="r">${fmtWon(r.fwdTot)}${r.F.pct != null ? `<div style="font-size:10.5px;color:var(--t3)">${r.F.pct}% · ${fmtWon(r.F.kg)}kg · ${r.F.qty}PLT</div>` : ''}</td>
+      <td class="c nw"><label style="font-size:11.5px"><input type="checkbox" ${r.matOn ? 'checked' : ''} onchange="impSetField('${d.id}','matOn',this.checked,'${esc(r.mk)}')"> 자재값</label>${r.matOn ? `<div style="font-size:11px">${fmtWon(F.rate || 0)}+<input value="${r.add}" onchange="impSetField('${d.id}','rateAdd',this.value,'${esc(r.mk)}')" style="width:30px;font-size:11px;padding:1px 3px;border:1px solid var(--bd2);border-radius:4px;text-align:center"></div>` : '<div style="font-size:10.5px;color:#a2560f">직접 넣기</div>'}</td>
+      <td class="r">${r.mat ? fmtWon(r.mat) : '-'}</td>
+      <td class="r" style="font-weight:800">${fmtWon(r.supply)}<div style="font-size:10.5px;color:var(--t3);font-weight:500">+VAT ${fmtWon(r.vat)}</div></td>
+      <td class="c nw">${r.q ? `<a href="javascript:void 0" onclick="go('quote');setTimeout(()=>openQuoteView('${r.q.id}'),150)">${esc(r.q.docNo || '견적')}</a>${Math.abs((+r.q.supply || 0) - r.supply) > 1 && r.matOn ? `<div class="bad" style="font-size:10.5px">견적 ${fmtWon(r.q.supply)}</div>` : ''}` : '<span style="color:var(--t3)">-</span>'}</td>`}
+      <td class="c">${r.self ? '' : pst}</td><td class="c nw">${r.self ? '' : rel}</td><td class="c nw">${r.self ? '' : done}</td></tr>`;
+  }).join('');
+  /* 포워딩사 요청서 검토 */
+  let rev = '';
+  if (F.total) {
+    const T = F.total, mks = Object.keys(F.marks || {});
+    const names2 = [...new Set(T.lines.map(l => l.name).concat(mks.flatMap(m => F.marks[m].lines.map(l => l.name))))];
+    const val = (sh, n) => { const l = (sh.lines || []).find(x => x.name === n); return l ? (l.supply || 0) + (l.vat || 0) : 0; };
+    const totAll = (T.supply || 0) + (T.vat || 0), totMk = mks.reduce((a, m) => a + Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)), 0);
+    const chk = [];
+    mks.forEach(m => { const r = R.find(x => x.mk === m); if (r && r.amtInv && Math.abs(F.marks[m].amt - r.amtInv) > 1) chk.push(`${m}: 요청서 물품 금액 ¥${fmtWon(F.marks[m].amt)} ≠ 인보이스 ¥${fmtWon(r.amtInv)}`); if (r && F.marks[m].qty && r.pals.length && F.marks[m].qty !== r.crates) chk.push(`${m}: 요청서 ${F.marks[m].qty}파렛트 / 인보이스 ${r.crates}`); });
+    const dut = T.lines.find(l => /관세/.test(l.name));
+    if (dut && dut.supply && T.assessed) mks.forEach(m => { const ml = F.marks[m].lines.find(l => /관세/.test(l.name)); if (ml && ml.supply && F.marks[m].assessed) { const a = ml.supply / dut.supply, b = F.marks[m].assessed / T.assessed; if (Math.abs(a - b) > 0.02 && !/%/.test(ml.note || '')) chk.push(`${m}: 관세 비율 ${(a * 100).toFixed(1)}% · 감정가격 비율 ${(b * 100).toFixed(1)}%`); } });
+    rev = `<div class="ih"><i class="ti ti-file-search"></i>포워딩사 요청서 검토 <span style="font-weight:500;font-size:12px;color:var(--t3)">${esc(F.fileName || '')} · ${esc(F.date || '')} · 환율 ${F.rate || '-'}</span></div>
+      <div class="iw"><table class="it"><thead><tr><th>항목</th><th>전체</th>${mks.map(m => `<th>${esc(m)}</th>`).join('')}<th>다우 몫</th></tr></thead><tbody>
+      ${names2.map(n => { const a = val(T, n), s = mks.reduce((x, m) => x + val(F.marks[m], n), 0); return `<tr><td class="nw">${esc(n)}</td><td class="r">${a ? fmtWon(a) : ''}</td>${mks.map(m => { const v = val(F.marks[m], n), note = ((F.marks[m].lines.find(x => x.name === n) || {}).note) || ''; return `<td class="r">${v ? fmtWon(v) : (note ? `<span style="font-size:11px;color:var(--t3)">${esc(note)}</span>` : '')}${v && a ? `<div style="font-size:10px;color:var(--t3)">${(v / a * 100).toFixed(1)}%</div>` : ''}</td>`; }).join('')}<td class="r" style="color:#0F6E56">${a - s ? fmtWon(a - s) : ''}</td></tr>`; }).join('')}
+      </tbody><tfoot><tr><td>합계</td><td class="r">${fmtWon(totAll)}</td>${mks.map(m => `<td class="r">${fmtWon(Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)))}</td>`).join('')}<td class="r" style="color:#0F6E56">${fmtWon(totAll - totMk)}</td></tr></tfoot></table></div>
+      <div style="font-size:12px;margin:-4px 0 10px;line-height:1.7">${chk.length ? chk.map(c => `<div class="bad" style="background:#fff7d6;border-radius:6px;padding:2px 8px;margin-bottom:3px;font-weight:600"><i class="ti ti-alert-triangle"></i> ${esc(c)}</div>`).join('') : '<span class="ok"><i class="ti ti-circle-check"></i> 업체 금액·파렛트 수가 인보이스와 맞습니다</span>'}</div>`;
+  }
+  /* 파렛트 표 */
+  const mkF = filters.impMk || '', cF = filters.impCont || '';
+  const PL = (d.lines || []).filter(x => (!mkF || x.mark === mkF) && (!cF || x.cont === cF));
+  const basinNo = s => { const m = String(s || '').match(/P-\d{4}-\d+-\d+/); return m ? m[0] : ''; };
+  const palRows = PL.slice(0, 600).map((x, i) => {
+    const prev = PL[i - 1], same = prev && prev.pallet === x.pallet && prev.mark === x.mark && prev.cont === x.cont;
+    const bn = basinNo(x.part);
+    return `<tr><td class="nw" style="font-size:11px;color:var(--t3)">${same ? '' : esc(x.cont.slice(-7))}</td><td class="nw" style="font-weight:700;color:#1b4fb0">${same ? '' : esc(x.mark)}</td><td class="nw" style="font-weight:800">${same ? '' : esc(x.pallet || '번호 없음')}</td>
+      <td style="font-size:11.5px">${esc(x.site || '')}</td><td style="font-size:11.5px">${esc(x.part || '')}${bn && (state.basins || []).some(b => basinItems(b).some(it => it.orderNo === bn)) ? ' <span class="st" style="background:#e6f6f9;color:#0e7490">세면대 발주</span>' : ''}</td>
+      <td class="nw">${esc(x.name)}${x.desc ? `<span style="font-size:11px;color:var(--t3)"> ${esc(x.desc)}</span>` : ''}</td><td class="nw">${esc(x.fin || '')}</td><td class="nw">${x.t ? esc(x.t + '*' + x.w + '*' + x.l) : ''}</td>
+      <td class="r">${x.qty || ''}</td><td class="r">${x.m2 || ''}</td><td class="nw" style="font-size:11px">${esc(x.lot || '')}</td><td style="font-size:11px;color:var(--t2)">${esc(x.gk || '')}</td></tr>`;
+  }).join('');
+  const dwLines = impDwStockLines(d);
+  pg.innerHTML = `${IMP_CSS}
+    <div class="ph"><div><h2><i class="ti ti-ship"></i>${esc(d.no || '번호 없음')} ${_impSt(st)}</h2><p>B/L ${esc(d.blNo || '-')} · ${esc(d.vessel || '')} · ${esc(d.route || '')} · 인보이스 ${esc(d.invNo || '-')}</p></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-sm" onclick="filters.impOpen='';filters.impMk='';filters.impCont='';renderImp()"><i class="ti ti-arrow-left"></i>목록</button>
+      <button class="btn btn-sm" onclick="impUpload()"><i class="ti ti-file-upload"></i>파일 올리기</button>
+      <button class="btn btn-sm" style="color:var(--red-t);border-color:#e6a9a9" onclick="impDelete('${d.id}')"><i class="ti ti-trash"></i></button></div></div>
+    <div class="iw"><table class="it"><thead><tr><th>번호</th><th>출항 (ETD)</th><th>입항</th><th>선명</th><th>CY / 운송사</th><th>컨테이너</th><th>파렛트</th><th>총중량</th><th>물품 금액</th><th>통관 자금 (요청)</th></tr></thead><tbody><tr>
+      <td class="c"><input class="mi" style="width:90px;min-width:0;font-weight:800" value="${esc(d.no || '')}" placeholder="2026-000" onchange="impSetField('${d.id}','no',this.value)"></td>
+      <td class="c">${dt('etd', d.etd)}</td><td class="c">${dt('arrDate', d.arrDate)}${impDday(d) ? ` <b style="color:#b5730a">${impDday(d)}</b>` : ''}</td>
+      <td class="nw">${esc(d.vessel || '')}</td><td class="nw">${esc(F.cy || '')}</td><td class="c">${cs.length}대</td><td class="c">${d.totals && d.totals.crates || '-'}</td>
+      <td class="r">${d.totals && d.totals.gw ? fmtWon(d.totals.gw) + 'kg' : (F.total && F.total.kg ? fmtWon(F.total.kg) + 'kg' : '-')}</td><td class="r">${d.totals && d.totals.amt ? '¥' + fmtWon(Math.round(d.totals.amt)) : '-'}</td>
+      <td class="r" style="font-weight:800">${F.total ? fmtWon((F.total.supply || 0) + (F.total.vat || 0)) : '<span style="color:#a2560f">요청서 미등록</span>'}</td></tr></tbody></table></div>
+
+    <div class="ih"><i class="ti ti-container"></i>컨테이너 <span style="font-weight:500;font-size:12px;color:var(--t3)">입항 후 창고 이동 → 까대기 날짜를 넣으면 단계가 넘어갑니다</span></div>
+    <div class="iw"><table class="it"><thead><tr><th>#</th><th>컨테이너</th><th>업체 · 파렛트 수</th><th>파렛트</th><th>창고 이동</th><th>까대기</th><th>창고 / 메모</th></tr></thead><tbody>${contRows || '<tr><td colspan="7" class="c" style="color:var(--t3)">인보이스를 올리면 나옵니다</td></tr>'}</tbody></table></div>
+
+    <div class="ih"><i class="ti ti-users"></i>업체별 청구 · 출고
+      ${O.some(r => !r.q && r.client) ? `<button class="sb b" onclick="impMakeBills('${d.id}')"><i class="ti ti-file-plus"></i> 통관비 견적서 만들기 (${O.filter(r => !r.q).length}건)</button>` : ''}
+      ${O.some(r => r.q && r.matOn && Math.abs((+r.q.supply || 0) - r.supply) > 1) ? `<button class="sb" onclick="impMakeBills('${d.id}',true)">금액 다시 맞추기</button>` : ''}
+      ${O.some(r => r.paidSt === 'paid' && !r.rel) ? `<button class="sb g" onclick="impRelMsg('${d.id}','*')"><i class="ti ti-copy"></i> 입금 완료 업체 출고 문구</button>` : ''}
+      <span style="font-weight:500;font-size:11.5px;color:var(--t3)">노란 줄 = 입금됐는데 출고 허가 전 · 까대기 끝났는데 미입금</span></div>
+    <datalist id="imp-cl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <div class="iw"><table class="it"><thead><tr><th>약자</th><th style="min-width:130px">청구 거래처</th><th>컨테이너</th><th>파렛트</th><th>현장 · 연락처 메모</th><th>물품 금액</th><th>포워딩사 금액</th><th>자재값 (환율)</th><th>자재값</th><th>청구 공급가</th><th>견적서</th><th>입금</th><th>출고 허가</th><th>운송 완료</th></tr></thead>
+      <tbody>${markRows || '<tr><td colspan="14" class="c" style="color:var(--t3)">업체 정보가 없습니다</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="5">다른 업체 ${O.length}곳</td><td class="r">¥${fmtWon(Math.round(O.reduce((a, r) => a + r.amtCny, 0) * 100) / 100)}</td><td class="r">${fmtWon(sum('fwdTot'))}</td><td></td><td class="r">${fmtWon(sum('mat'))}</td><td class="r">${fmtWon(sum('supply'))}</td><td colspan="4"></td></tr></tfoot></table></div>
+    ${rev}
+    ${impRestockHtml(d)}
+    <div class="ih" id="imp-pal"><i class="ti ti-packages"></i>파렛트별 물건 <span style="font-weight:500;font-size:12px;color:var(--t3)">${PL.length}줄</span>
+      <select onchange="filters.impMk=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">업체 전체</option>${R.map(r => `<option ${mkF === r.mk ? 'selected' : ''}>${esc(r.mk)}</option>`).join('')}</select>
+      <select onchange="filters.impCont=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">컨테이너 전체</option>${cs.map(c => `<option ${cF === c.no ? 'selected' : ''}>${esc(c.no)}</option>`).join('')}</select>
+      ${dwLines.length ? `<button class="sb ${cs.length && cs.every(c => c.devanDate) ? 'g' : ''}" style="margin-left:auto" onclick="impDwStockIn('${d.id}')"><i class="ti ti-package-import"></i> 다우 물건 재고 입고 (${dwLines.length}줄)${d.dwIn ? ' · ' + esc(String(d.dwIn.at || '').slice(5)) + ' 처리' : ''}</button>` : ''}</div>
+    <div class="iw" style="max-height:520px"><table class="it"><thead><tr><th>컨테이너</th><th>업체</th><th>파렛트</th><th>현장</th><th>부위 · 주문번호</th><th>석종 · 품목</th><th>마감</th><th>규격</th><th>수량</th><th>㎡</th><th>로트</th><th>가공</th></tr></thead><tbody>${palRows || '<tr><td colspan="12" class="c" style="color:var(--t3)">-</td></tr>'}</tbody></table></div>
+    ${PL.length > 600 ? `<div style="font-size:11.5px;color:var(--t3)">처음 600줄만 보입니다 — 업체·컨테이너로 걸러 보세요</div>` : ''}
+    <div style="font-size:11px;color:var(--t3);margin:6px 0 20px">인보이스: ${esc(d.fileName || '-')} · ${esc(d.uploadedBy || '')} / 요청서: ${esc(F.fileName || '-')}</div>`;
+}
+function impScrollPal() { renderImp(); setTimeout(() => { const e = el('imp-pal'); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60); }
+
+/* ── 값 바꾸기 (바로 저장) ───────────────────────────────── */
+async function impSetField(id, k, v, sub) {
+  const d = impDoc(id); if (!d) return;
+  let patch = {};
+  if (k === 'cmove' || k === 'cdevan' || k === 'cwh') {
+    const cs = (d.containers || []).map(c => Object.assign({}, c)); const c = cs[+sub]; if (!c) return;
+    c[k === 'cmove' ? 'moveDate' : k === 'cdevan' ? 'devanDate' : 'wh'] = v || ''; patch.containers = cs;
+  } else if (k === 'client' || k === 'matOn' || k === 'rateAdd') {
+    const key = k === 'client' ? 'markClient' : k;
+    const o = Object.assign({}, d[key] || {}); o[sub] = k === 'rateAdd' ? _impNum(v) : v; patch[key] = o;
+    if (k === 'client' && v && !impMarkMap()[sub]) { try { await impMarksSave(Object.assign({}, (impMarksDoc() || {}).map || {}, { [sub]: v })); } catch (e) { } }
+  } else if (k === 'no') {
+    const no = impNormNo(v) || String(v || '').trim();
+    if (no && impList().some(x => x.id !== id && x.no === no)) { toast('이미 쓰는 번호입니다 — ' + no); renderImp(); return; }
+    patch.no = no;
+  } else patch[k] = v || '';
+  try { await Store.update('appmeta', id, patch); Object.assign(d, patch); } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); }
+  if (k === 'arrDate' || k === 'etd' || k === 'no') { try { await impRestockSync(d); } catch (e) { } }
+  renderImp();
+}
+async function impUndo(id, kind, mk) {
+  const d = impDoc(id); if (!d) return;
+  if (!confirm((kind === 'done' ? '운송 완료' : '출고 허가') + '를 취소할까요?')) return;
+  const o = Object.assign({}, d[kind] || {}); delete o[mk];
+  await Store.update('appmeta', id, { [kind]: o }); d[kind] = o; renderImp();
+}
+async function impRelease(id, mk) {
+  const d = impDoc(id); if (!d) return;
+  const r = impRows(d).find(x => x.mk === mk); if (!r) return;
+  if (r.paidSt !== 'paid' && !confirm(`${mk} ${r.client || ''}\n${r.q ? '아직 입금이 다 확인되지 않았습니다' : '청구 견적서가 없습니다'}.\n그래도 출고 허가할까요?`)) return;
+  const o = Object.assign({}, d.release || {}); o[mk] = { at: todayStr(), by: (me && me.name) || '', unpaid: r.paidSt !== 'paid' };
+  await Store.update('appmeta', id, { release: o }); d.release = o;
+  impRelMsg(id, mk); renderImp();
+}
+async function impDone(id, mk) {
+  const d = impDoc(id); if (!d) return;
+  const o = Object.assign({}, d.done || {}); o[mk] = { at: todayStr(), by: (me && me.name) || '' };
+  await Store.update('appmeta', id, { done: o }); d.done = o; renderImp();
+}
+/* 포워딩사에 보낼 출고 허가 문구 — «2026-106 MH-A(효명) ZN-441#, … 파렛트 출고해 주셔도 됩니다» */
+function impRelMsg(id, mk) {
+  const d = impDoc(id); if (!d) return;
+  const R = impRows(d).filter(r => mk === '*' ? (r.paidSt === 'paid' && !r.self) : r.mk === mk);
+  if (!R.length) { toast('보낼 업체가 없습니다'); return; }
+  const txt = R.map(r => `${d.no || d.blNo} ${r.mk}${r.label ? '(' + r.label + ')' : ''} ${r.pals.length ? r.pals.join(', ') + ' (' + r.pals.length + '파렛트)' : r.crates + '파렛트'} 출고해 주셔도 됩니다.`).join('\n');
+  const done = () => toast('복사했습니다 — 카톡에 붙여 넣으세요');
+  try { navigator.clipboard.writeText(txt).then(done, () => prompt('복사해서 보내세요', txt)); } catch (e) { prompt('복사해서 보내세요', txt); }
+}
+
+/* ── 파일 올리기 (인보이스 / 포워딩사 요청서 자동 구분) ──────── */
+let _impPending = null;
+function impUpload() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls';
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
+    const rd = new FileReader();
+    rd.onload = e => {
+      try {
+        const sheets = _impSheets(XLSX.read(e.target.result, { type: 'array', cellDates: true }));
+        if (impIsFwd(sheets)) { _impPending = { kind: 'fwd', p: impParseFwd(sheets, f.name) }; impPreviewFwd(); }
+        else { const p = impParseInvoice(sheets); p.fileName = f.name; _impPending = { kind: 'inv', p: p }; impPreviewInv(); }
+      } catch (err) { toast('파일을 읽지 못했습니다: ' + ((err && err.message) || err)); }
+    };
+    rd.readAsArrayBuffer(f);
+  };
+  inp.click();
+}
+function _impFindFor(no, bl) { return impList().find(d => (no && d.no === no) || (bl && d.blNo === bl)) || null; }
+function impPreviewInv() {
+  const p = _impPending && _impPending.p; if (!p) return;
+  const dup = _impFindFor('', p.blNo);
+  const by = {}; p.lines.forEach(x => { const k = x.mark; by[k] = by[k] || { pal: new Set(), n: 0 }; if (x.pallet) by[k].pal.add(x.pallet); by[k].n++; });
+  const mks = [...new Set(Object.keys(p.marks).concat(Object.keys(by)))];
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-file-upload"></i>인보이스 확인</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12.5px;color:var(--t3);margin-bottom:8px">${esc(p.fileName || '')}</div>
+    ${dup ? `<div style="background:#fff7e6;border:1px solid #f0c060;border-radius:9px;padding:8px 10px;font-size:12.5px;color:#8a5a00;margin-bottom:10px"><i class="ti ti-alert-circle"></i> 이미 있는 선적 건(${esc(dup.no || dup.blNo)})입니다 — 저장하면 <b>물건 목록만 새 파일로 바꾸고</b> 날짜·청구·출고 기록은 그대로 둡니다.</div>` : ''}
+    ${p.warn.map(w => `<div style="font-size:12px;color:#c0341d;margin-bottom:4px"><i class="ti ti-alert-triangle"></i> ${esc(w)}</div>`).join('')}
+    <table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:8px"><tbody>
+      <tr><td style="padding:4px;color:var(--t3);width:110px">B/L</td><td style="padding:4px"><b>${esc(p.blNo || '-')}</b></td><td style="padding:4px;color:var(--t3)">출항</td><td style="padding:4px"><b>${esc(p.etd || '-')}</b></td></tr>
+      <tr><td style="padding:4px;color:var(--t3)">인보이스</td><td style="padding:4px">${esc(p.invNo || '-')}</td><td style="padding:4px;color:var(--t3)">구간</td><td style="padding:4px">${esc(p.route || '-')}</td></tr>
+      <tr><td style="padding:4px;color:var(--t3)">컨테이너</td><td style="padding:4px" colspan="3">${p.containers.map(c => esc(c.no)).join(' · ') || '-'}</td></tr>
+      ${dup ? '' : `<tr><td style="padding:4px;color:var(--t3)">번호</td><td style="padding:4px" colspan="3"><input id="ip-no" value="${esc(impNextNo())}" placeholder="예: 2026-107" style="font-size:14px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px;width:130px"> <span style="font-size:11px;color:var(--t3)">포워딩사 요청서를 올리면 그 번호로 맞춰집니다</span></td></tr>`}
+    </tbody></table>
+    <div style="overflow:auto;max-height:300px;border:1px solid var(--bd2);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:var(--soft)"><th style="padding:6px;text-align:left">업체</th><th style="padding:6px;text-align:left">청구 거래처 (약자표)</th><th style="padding:6px;text-align:right">파렛트</th><th style="padding:6px;text-align:right">줄</th><th style="padding:6px;text-align:right">물품 금액</th><th style="padding:6px;text-align:left">현장 · 메모</th></tr></thead>
+    <tbody>${mks.map(k => { const M = p.marks[k] || {}; const cl = impMarkMap()[k]; return `<tr style="border-top:1px solid var(--bd)"><td style="padding:6px"><b>${esc(k)}</b> <span style="color:var(--t3)">${esc(M.label || '')}</span></td><td style="padding:6px">${k === 'DW' ? '다우' : (cl ? esc(cl) : '<span style="color:#a2560f">약자표에 없음 — 상세에서 고르기</span>')}</td><td style="padding:6px;text-align:right">${by[k] ? by[k].pal.size : (M.crates || '-')}</td><td style="padding:6px;text-align:right">${by[k] ? by[k].n : '-'}</td><td style="padding:6px;text-align:right">${M.amt ? '¥' + fmtWon(M.amt) : '-'}</td><td style="padding:6px;font-size:11.5px">${esc((M.sites || []).slice(0, 2).join(', '))}${M.note ? `<div style="color:#8a5a00">${esc(M.note)}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+    <div style="font-size:12px;color:var(--t2);margin:8px 0">합계 ${p.totals.crates || '-'}파렛트 · ¥${fmtWon(Math.round(p.totals.amt || 0))} · ${p.totals.gw ? fmtWon(p.totals.gw) + 'kg' : ''} · ${esc(p.product || '')}</div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="impSaveInv()"><i class="ti ti-check"></i>저장</button></div>`);
+}
+async function impSaveInv() {
+  const p = _impPending && _impPending.p; if (!p || _busy) return;
+  const dup = _impFindFor('', p.blNo);
+  const base = { key: 'imp', blNo: p.blNo, invNo: p.invNo, route: p.route, etd: p.etd, product: p.product, lines: p.lines, marks: p.marks, totals: p.totals,
+    fileName: p.fileName || '', uploadedAt: Date.now(), uploadedBy: (me && me.name) || '' };
+  if (dup) { const old = {}; (dup.containers || []).forEach(c => { old[c.no] = c; }); base.containers = p.containers.map(c => Object.assign({}, old[c.no] || {}, c)); if (dup.etd) delete base.etd; }
+  else {
+    base.containers = p.containers; base.createdAt = Date.now();
+    const no = impNormNo(el('ip-no') && el('ip-no').value) || String((el('ip-no') && el('ip-no').value) || '').trim();
+    if (no && impList().some(x => x.no === no)) { toast('이미 쓰는 번호입니다 — ' + no); return; }
+    base.no = no;
+  }
+  _busy = true;
+  try {
+    let id = dup && dup.id;
+    if (dup) await Store.update('appmeta', dup.id, base); else id = await Store.add('appmeta', base);
+    let rn = 0; try { rn = await impRestockSync(Object.assign({}, dup || {}, base, { id: id })); } catch (e) { }
+    _impPending = null; closeModal(); toast((dup ? '물건 목록을 새 파일로 바꿨습니다' : '선적 건을 등록했습니다') + (rn ? ` · 다우 물건 예정 입고 ${rn}건` : ''));
+    if (id) filters.impOpen = id;
+    if (tab !== 'imp') go('imp'); else renderImp();
+  } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); }
+  finally { setTimeout(() => { _busy = false; }, 600); }
+}
+function impPreviewFwd() {
+  const f = _impPending && _impPending.p; if (!f) return;
+  const tgt = _impFindFor(f.no, f.blNo);
+  const mks = Object.keys(f.marks);
+  const tot = f.total ? f.total.supply + f.total.vat : 0;
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-receipt"></i>포워딩사 요청서 확인</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12.5px;color:var(--t3);margin-bottom:8px">${esc(f.fileName || '')}</div>
+    <div style="font-size:13px;line-height:1.8;margin-bottom:8px">번호 <b>${esc(f.no || '-')}</b> · B/L <b>${esc(f.blNo || '-')}</b> · 선명 ${esc(f.vessel || '-')} · 입항일 <b>${esc(f.arrDate || '-')}</b> · 환율 ${f.rate || '-'} · ${esc(f.cy || '')}</div>
+    <div style="padding:8px 10px;border-radius:9px;margin-bottom:10px;font-size:12.5px;${tgt ? 'background:#e8f6ef;color:#0F6E56' : 'background:#fff7e6;color:#8a5a00'}">${tgt ? `<i class="ti ti-link"></i> 선적 건 <b>${esc(tgt.no || tgt.blNo)}</b>에 붙입니다${tgt.fwd ? ' (이미 올린 요청서를 이 파일로 바꿉니다 · 만든 견적서는 그대로)' : ''}` : '<i class="ti ti-alert-circle"></i> 같은 번호·B/L의 인보이스가 아직 없습니다 — 요청서만으로 새 선적 건을 만듭니다 (인보이스는 나중에 올려도 붙습니다)'}</div>
+    <div style="overflow:auto;border:1px solid var(--bd2);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:var(--soft)"><th style="padding:6px;text-align:left">받는 곳</th><th style="padding:6px;text-align:right">파렛트</th><th style="padding:6px;text-align:right">중량</th><th style="padding:6px;text-align:right">물품 금액</th><th style="padding:6px;text-align:right">합계</th></tr></thead><tbody>
+      ${f.total ? `<tr style="border-top:1px solid var(--bd);font-weight:800"><td style="padding:6px">전체</td><td style="padding:6px;text-align:right">${f.total.qty || ''}</td><td style="padding:6px;text-align:right">${fmtWon(f.total.kg || 0)}</td><td style="padding:6px;text-align:right">¥${fmtWon(f.total.amt || 0)}</td><td style="padding:6px;text-align:right">${fmtWon(tot)}</td></tr>` : ''}
+      ${mks.map(m => { const s = f.marks[m]; return `<tr style="border-top:1px solid var(--bd)"><td style="padding:6px"><b>${esc(m)}</b> ${esc(s.label || '')}${s.pct != null ? ` <span style="color:var(--t3)">(${s.pct}%)</span>` : ''}</td><td style="padding:6px;text-align:right">${s.qty || ''}</td><td style="padding:6px;text-align:right">${fmtWon(s.kg || 0)}</td><td style="padding:6px;text-align:right">¥${fmtWon(s.amt || 0)}</td><td style="padding:6px;text-align:right">${fmtWon(Math.round(s.supply + s.vat))}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="impSaveFwd()"><i class="ti ti-check"></i>저장</button></div>`);
+}
+async function impSaveFwd() {
+  const f = _impPending && _impPending.p; if (!f || _busy) return;
+  const tgt = _impFindFor(f.no, f.blNo);
+  const patch = { fwd: f, updatedAt: Date.now() };
+  if (f.no) patch.no = f.no;
+  if (f.arrDate) patch.arrDate = f.arrDate;
+  if (f.vessel) patch.vessel = f.vessel;
+  if (f.blNo && !(tgt && tgt.blNo)) patch.blNo = f.blNo;
+  if (f.no && impList().some(x => x.no === f.no && (!tgt || x.id !== tgt.id))) delete patch.no;
+  _busy = true;
+  try {
+    let id = tgt && tgt.id;
+    if (tgt) await Store.update('appmeta', tgt.id, patch);
+    else id = await Store.add('appmeta', Object.assign({ key: 'imp', createdAt: Date.now(), containers: [], lines: [], marks: {}, totals: {} }, patch));
+    try { if (tgt) await impRestockSync(Object.assign({}, tgt, patch, { id: id })); } catch (e) { }
+    _impPending = null; closeModal(); toast('포워딩사 요청서를 붙였습니다');
+    if (id) filters.impOpen = id;
+    if (tab !== 'imp') go('imp'); else renderImp();
+  } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); }
+  finally { setTimeout(() => { _busy = false; }, 600); }
+}
+
+/* ── 청구 견적서 ─────────────────────────────────────────── */
+/* 석재 = 물품 금액 × (주간환율 + 3원) + 포워딩사 업체 시트 합계 (12/10 견적 7건과 같은 계산) · 세라믹은 포워딩사 금액만
+   이미 손으로 만든 견적(같은 거래처 · 같은 금액 · 통관비용 · 최근 40일)이 있으면 새로 만들지 않고 그 견적에 잇는다 */
+async function impMakeBills(id, refit) {
+  if (_busy) return;
+  const d = impDoc(id); if (!d) return;
+  const R = impRows(d).filter(r => !r.self && r.client);
+  const targets = refit ? R.filter(r => r.q && r.matOn && Math.abs((+r.q.supply || 0) - r.supply) > 1) : R.filter(r => !r.q);
+  if (!targets.length) { toast(refit ? '맞출 견적이 없습니다' : '만들 견적이 없습니다 (거래처를 먼저 고르세요)'); return; }
+  const bills = Object.assign({}, d.bills || {});
+  const since = impAddDays(d.arrDate || d.etd || todayStr(), -40);
+  const linked = new Set(impList().flatMap(x => Object.values(x.bills || {})));
+  const plan = targets.map(r => {
+    let ex = null;
+    if (!refit) ex = (state.quotes || []).find(q => q.category === '통관비용' && !linked.has(q.id) && _normName(q.client) === _normName(r.client) && String(q.date || '') >= since && Math.abs((+q.supply || 0) - r.supply) <= 1);
+    return { r, ex };
+  });
+  const msg = plan.map(({ r, ex }) => `· ${r.mk} ${r.client} : 공급가 ${fmtWon(r.supply)}원${r.matOn ? '' : ' (자재값 직접)'}${ex ? ` → 이미 있는 견적 ${ex.docNo}에 연결` : (refit ? ' (기존 견적 금액 고침)' : '')}`).join('\n');
+  if (!confirm((refit ? '견적 금액을 다시 맞춥니다' : '업체별 통관비 견적서를 만듭니다') + '\n\n' + msg + '\n\n진행할까요?')) return;
+  _busy = true;
+  try {
+    const pre = 'Q' + todayStr().replace(/-/g, '') + '-';
+    let n = parseInt(String(quoteNextDocNo()).slice(pre.length), 10) || 1;
+    const used = new Set((state.quotes || []).map(q => q.docNo));
+    const arr = d.arrDate ? (() => { const t = d.arrDate.split('-'); return `${+t[1]}월 ${+t[2]}일`; })() : '';
+    const port = (String(d.route || '').match(/TO\s+([A-Z]+)/i) || [])[1] || '';
+    let made = 0, link = 0;
+    for (const { r, ex } of plan) {
+      if (ex) { bills[r.mk] = ex.id; link++; continue; }
+      const stones = [...new Set((d.lines || []).filter(x => x.mark === r.mk).map(x => x.name))].slice(0, 2).join(',');
+      const nm = `${r.sites[0] ? r.sites[0] + ' - ' : ''}${stones || '수입'}${r.matOn ? '' : ' 통관비'}`.slice(0, 60);
+      const items = [{ name: nm, supply: r.supply, vat: r.vat, note: '', amt: r.supply + r.vat }];
+      const customs = { vessel: d.vessel || '', arriveDate: arr, blNo: d.blNo || '', product: d.product || '', port: port, invoiceAmt: r.amtCny ? '¥' + fmtWon(r.amtCny) : '', exRate: r.rate ? '@' + r.rate : '', assessedPrice: r.F && r.F.assessed ? fmtWon(Math.round(r.F.assessed)) : '',
+        qty: (r.F && r.F.qty ? r.F.qty : r.crates) + ' PLT', weight: r.F && r.F.kg ? fmtWon(r.F.kg) + ' KG' : '', container: d.no || '' };
+      const data = { client: r.client, category: '통관비용', customs: customs, ctype: '대리점', items: items, supply: r.supply, vat: r.vat, total: r.supply + r.vat,
+        memo: '※ 상기 금액은 예상 청구 금액이며 환율변동과 세관검사시 합계 금액이 변경될 수 있습니다.', impId: d.id, impMark: r.mk, updatedAt: Date.now() };
+      await ensureClient(r.client);
+      if (refit && r.q) { await Store.update('quotes', r.q.id, { items: items, supply: r.supply, vat: r.vat, total: r.supply + r.vat, customs: customs, updatedAt: Date.now() }); made++; continue; }
+      while (used.has(pre + n)) n++;
+      const docNo = pre + n; used.add(docNo); n++;
+      const nid = await Store.add('quotes', Object.assign({ docNo: docNo, date: todayStr(), by: (me && me.name) || '', createdAt: Date.now(), ordered: true, orderedAt: Date.now() }, data));
+      if (nid) { bills[r.mk] = nid; made++; }
+    }
+    await Store.update('appmeta', id, { bills: bills }); d.bills = bills;
+    toast((made ? `견적서 ${made}건 ${refit ? '고침' : '만듦'}` : '') + (link ? (made ? ' · ' : '') + `기존 견적 ${link}건 연결` : ''));
+    renderImp();
+  } catch (e) { toast('실패: ' + ((e && e.message) || e)); }
+  finally { setTimeout(() => { _busy = false; }, 600); }
+}
+
+/* ── 다우 물건 → 재고 입고 (엑셀 일괄 입고 미리보기로) ───────── */
+function impDwStockLines(d) {
+  return (d.lines || []).filter(x => x.mark === 'DW' && x.qty > 0 && x.t > 0 && x.t <= 30 && x.w >= 500 && x.l >= 500 && !/샘플|SAMPLE/i.test(x.name) && !/^P-\d/.test(x.part || ''));
+}
+function impLineKey(x) { return String(x.name || '').replace(/\s+/g, '') + '|' + (x.t || ''); }
+function impInvMatch(x, d) {
+  const mp = d && d.invMap && d.invMap[impLineKey(x)];
+  if (mp) { const it = (state.inventory || []).find(i => i.id === mp); if (it) return it; }
+  const k = s => String(s || '').replace(/\s+/g, '').replace(/깔라까타/g, '칼라카타').toLowerCase();
+  const nk = k(x.name), T = String(x.t), sz = [x.w, x.l].sort((a, b) => a - b).join('x');
+  const inv = (state.inventory || []);
+  const cand = inv.filter(i => k(i.name).indexOf(nk) === 0 && (new RegExp(T + 'T', 'i').test(i.name) || String(i.spec || '').indexOf(T) >= 0));
+  const bySize = cand.filter(i => { const m = String(i.spec || '').match(/(\d+)\D+(\d+)\D+(\d+)/); return m && [+m[1], +m[2], +m[3]].filter(v => v >= 500).sort((a, b) => a - b).join('x') === sz; });
+  return (bySize[0] || cand[0] || inv.find(i => k(i.name) === nk) || null);
+}
+function impDwStockIn(id) {
+  const d = impDoc(id); if (!d) return;
+  const L = impDwStockLines(d); if (!L.length) { toast('입고할 다우 판재가 없습니다'); return; }
+  const rows = L.map(x => { const it = impInvMatch(x, d); const sp = `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`;
+    return { '자재명': it ? it.name : x.name, '규격': it ? (it.spec || sp) : sp, '패턴': '', '장수': x.qty, '롯트': x.lot || '', '입고일': todayStr(), '발주처': '다우세라믹앤석재', '메모': `${d.no || d.blNo} ${x.pallet || ''} ${x.fin || ''}`.trim() }; });
+  bulkInOpen();
+  setTimeout(() => {
+    bulkInBuild(rows);
+    const pv = el('bulk-preview');
+    if (pv) pv.insertAdjacentHTML('afterbegin', `<div style="background:#eaf1ff;color:#1b4fb0;border-radius:9px;padding:8px 10px;font-size:12.5px;margin:8px 0;line-height:1.6"><i class="ti ti-ship"></i> <b>${esc(d.no || d.blNo)}</b> 다우 파렛트 ${L.length}줄 — 재고 품목 이름과 맞춰 두었습니다. <b>«신규»로 나온 줄은 재고에 없는 이름</b>이라 새 품목이 생기니 확인하세요.</div>`);
+    _impDwAfter = d.id;
+  }, 60);
+}
+let _impDwAfter = '';
+
+/* ── 다우 물건(DW) → 예정 입고 ─────────────────────────────
+   사용자: "세라믹 중에서 dw라고 되어 있는 것과 안적혀있는 건 보통 우리 물건 이기 때문에 예정 입고로 바로 띄워줬으면 함
+            재고 화면에서 이 물건이 언제 입고 예정이니 다음 컨테이너 준비할 때 이 물건을 주문할필요가없다는 걸 알아야 함"
+   · 인보이스를 올리면 다우 판재를 재고 품목에 맞춰 «예정 입고»(restocks)를 바로 만든다 (impId 로 이 선적 건과 잇는다)
+   · 예정일 = 입항일 (모르면 출항 +7일 «입항 예상») · 입항일이 바뀌면 같이 바뀐다
+   · 재고 이름과 안 맞는 품목은 상세 화면에서 재고 품목을 골라 잇는다 (d.invMap)
+   · 실제 입고(엑셀 일괄 입고)를 하면 기존 규칙대로 예정 입고가 완료 처리된다 */
+function impEta(d) { return d.arrDate || (d.etd ? impAddDays(d.etd, 7) : ''); }
+function impRestockPlan(d) {
+  const m = {};
+  impDwStockLines(d).forEach(x => {
+    const it = impInvMatch(x, d), key = it ? it.id : '?' + impLineKey(x);
+    const g = m[key] = m[key] || { it: it, key: impLineKey(x), name: x.name, t: x.t, spec: `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`, qty: 0 };
+    g.qty += x.qty;
+  });
+  return Object.values(m);
+}
+async function impRestockSync(d) {
+  if (!d || !d.id || d.dwIn) return 0;
+  const date = impEta(d); if (!date) return 0;
+  const plan = impRestockPlan(d).filter(g => g.it);
+  const all = (state.restocks || []).filter(r => r.impId === d.id), mine = all.filter(r => !r.done);
+  const names = new Set(); let n = 0;
+  const note = `수입 ${d.no || d.blNo || ''}${d.arrDate ? '' : ' (입항 예상)'}`.trim();
+  for (const g of plan) {
+    if (all.some(r => r.done && r.itemId === g.it.id)) continue;   // 이미 입고 처리된 것
+    const ex = mine.find(r => r.itemId === g.it.id);
+    const data = { itemName: g.it.name, itemId: g.it.id, spec: g.it.spec || '', jang: g.qty, expectedDate: date, note: note, done: false, impId: d.id };
+    if (ex) { if (+ex.jang !== g.qty || ex.expectedDate !== date || ex.note !== note || ex.itemName !== g.it.name) { await Store.update('restocks', ex.id, data); n++; } }
+    else { await Store.add('restocks', Object.assign({ createdAt: Date.now(), by: (me && me.name) || '' }, data)); n++; }
+    names.add(g.it.name);
+  }
+  for (const r of mine) if (!plan.some(g => g.it.id === r.itemId)) { await Store.remove('restocks', r.id); names.add(r.itemName); n++; }
+  for (const nm of names) { try { await syncItemRestock(nm); } catch (e) { } }
+  return n;
+}
+async function impMapInv(id, key, val) {
+  const d = impDoc(id); if (!d) return;
+  const it = (state.inventory || []).find(i => invLabel(i) === val || i.name === val);
+  if (val && !it) { toast('재고에 없는 품목입니다 — 목록에서 고르세요'); return; }
+  const mp = Object.assign({}, d.invMap || {}); if (it) mp[key] = it.id; else delete mp[key];
+  await Store.update('appmeta', id, { invMap: mp }); d.invMap = mp;
+  try { await impRestockSync(d); } catch (e) { }
+  renderImp();
+}
+function impRestockHtml(d) {
+  const plan = impRestockPlan(d); if (!plan.length) return '';
+  const rs = (state.restocks || []).filter(r => r.impId === d.id);
+  const opts = (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i))).map(i => `<option value="${esc(invLabel(i))}">`).join('');
+  return `<div class="ih"><i class="ti ti-truck-delivery"></i>다우 물건 → 예정 입고 <span style="font-weight:500;font-size:12px;color:var(--t3)">재고 화면에 «입고 예정 n장 (날짜)»로 보입니다 · 예정일 ${esc(impEta(d) || '-')}${d.arrDate ? '' : ' (입항 예상)'}</span></div>
+    <datalist id="imp-inv">${opts}</datalist>
+    <div class="iw"><table class="it"><thead><tr><th>인보이스 품목</th><th>규격</th><th>장수</th><th style="min-width:220px">재고 품목</th><th>지금 재고</th><th>예정 입고</th></tr></thead><tbody>
+    ${plan.map(g => { const r = g.it && rs.find(x => x.itemId === g.it.id); return `<tr class="${g.it ? '' : 'wn'}"><td class="nw">${esc(g.name)}</td><td class="nw">${esc(g.spec)}</td><td class="r">${g.qty}장</td>
+      <td><input class="mi" list="imp-inv" value="${g.it ? esc(invLabel(g.it)) : ''}" placeholder="재고에 없는 이름 — 품목 고르기" onchange="impMapInv('${d.id}','${esc(g.key)}',this.value)"></td>
+      <td class="r">${g.it ? (+g.it.jang || 0) + '장' : '-'}</td>
+      <td class="c">${r ? (r.done ? '<span class="ok">입고 완료</span>' : `<span style="color:#2f6fed;font-weight:700">${esc(String(r.expectedDate || '').slice(5))} 예정</span>`) : (g.it ? (d.dwIn ? '<span class="ok">입고 처리</span>' : '<span style="color:var(--t3)">-</span>') : '<span class="bad">품목을 골라야 뜹니다</span>')}</td></tr>`; }).join('')}
+    </tbody></table></div>`;
 }
