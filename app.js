@@ -26682,6 +26682,7 @@ function _impDate(v) {
 function _impNum(v) { if (typeof v === 'number') return v; const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; }
 function _impStr(v) { return String(v == null ? '' : (v instanceof Date ? _ymd(v) : v)).replace(/\s+/g, ' ').trim(); }
 function impAddDays(d, n) { if (!d) return ''; const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return _ymd(x); }
+function _impY(n) { return '¥' + (+n || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 }); }
 function _impCont(s) { return String(s || '').replace(/\s+/g, '').toUpperCase(); }
 function _impSheets(wb) { return wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }) })); }
 function _impLabel(rows, re) {
@@ -26911,7 +26912,7 @@ function _impSt(s) { return `<span class="st" style="background:${s.bg};color:${
 function renderImp() {
   const pg = el('pg-imp'); if (!pg) return;
   if (filters.impOpen) { const d = impDoc(filters.impOpen); if (d) { renderImpDetail(d); return; } filters.impOpen = ''; }
-  try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = ''; } catch (e) { }
+  try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1500px'; } catch (e) { }
   const all = impList(), f = filters.impAll ? 'all' : 'open';
   const q = String(filters.impQ || '').trim().toLowerCase();
   let list = all.filter(d => f === 'all' || impStage(d).k !== '완료');
@@ -26922,7 +26923,7 @@ function renderImp() {
     const cnt = (a, b) => `<span class="${b && a === b ? 'ok' : ''}">${a}/${b}</span>`;
     return `<tr style="cursor:pointer" onclick="filters.impOpen='${d.id}';renderImp()">
       <td class="c" style="font-weight:800;color:#1b4fb0">${esc(d.no || '-')}</td><td class="c">${_impSt(st)}</td>
-      <td class="nw">${esc(d.blNo || '')}</td><td class="nw">${esc(d.vessel || '')}</td><td class="nw">${esc((d.route || '').replace(/，|,/g, ' ').replace(/\s+/g, ' ').replace(/CHINA|KOREA/g, '').trim())}</td>
+      <td class="nw">${esc(d.blNo || '')}<div style="font-size:11px;color:var(--t3)">${esc(d.vessel || '')} · ${esc((d.route || '').replace(/，|,/g, ' ').replace(/CHINA|KOREA/g, '').replace(/\s+/g, ' ').trim())}</div></td>
       <td class="c">${esc((d.etd || '').slice(5))}</td><td class="c">${esc((d.arrDate || '').slice(5))}${impDday(d) ? ` <b style="color:#b5730a">${impDday(d)}</b>` : ''}</td>
       <td class="c">${cs.length}</td><td class="c">${cnt(cs.filter(c => c.moveDate).length, cs.length)}</td><td class="c">${cnt(cs.filter(c => c.devanDate).length, cs.length)}</td>
       <td class="nw" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(R.map(r => r.mk).join(', '))}">${R.map(r => `<b style="color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}</b>`).join(' ')}</td>
@@ -26937,7 +26938,7 @@ function renderImp() {
       <button class="chip ${f === 'all' ? 'active' : ''}" onclick="filters.impAll=true;renderImp()">전체 <b style="opacity:.7">${all.length}</b></button>
       <input placeholder="번호·B/L·컨테이너·업체 검색" value="${esc(filters.impQ || '')}" onchange="filters.impQ=this.value;renderImp()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:220px">
     </div>
-    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L</th><th>선명</th><th>구간</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>까대기</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>까대기</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
       : `<div class="empty"><i class="ti ti-ship"></i>${all.length ? '조건에 맞는 선적 건이 없습니다' : '아직 올린 파일이 없습니다 — «파일 올리기»로 인보이스 엑셀을 올려 주세요'}</div>`}
     <div style="font-size:11.5px;color:var(--t3)">청구·입금·출고 허가·운송 완료 = 포워딩사가 따로 나눠 준 업체 수 기준 (다우 몫 제외)</div>`;
 }
@@ -26975,10 +26976,10 @@ function renderImpDetail(d) {
       <td class="nw" style="font-size:11.5px">${r.conts.map(c => esc(c.slice(-7))).join('<br>')}</td>
       <td class="c"><a href="javascript:void 0" onclick="filters.impMk='${esc(r.mk)}';impScrollPal()">${r.pals.length || r.crates}</a></td>
       <td style="font-size:11.5px;max-width:220px">${esc(r.sites.slice(0, 3).join(', '))}${r.note ? `<div style="color:#8a5a00">${esc(r.note)}</div>` : ''}</td>
-      <td class="r">${r.amtCny ? '¥' + fmtWon(r.amtCny) : '-'}${r.F && r.amtInv && Math.abs(r.F.amt - r.amtInv) > 1 ? `<div class="bad" style="font-size:10.5px">인보이스 ¥${fmtWon(r.amtInv)}</div>` : ''}</td>
+      <td class="r">${r.amtCny ? _impY(r.amtCny) : '-'}${r.F && r.amtInv && Math.abs(r.F.amt - r.amtInv) > 1 ? `<div class="bad" style="font-size:10.5px">인보이스 ${_impY(r.amtInv)}</div>` : ''}</td>
       ${r.self ? `<td colspan="5" class="c" style="color:var(--t3)">포워딩사 업체 시트 없음 → 다우 몫</td>` : `
       <td class="r">${fmtWon(r.fwdTot)}${r.F.pct != null ? `<div style="font-size:10.5px;color:var(--t3)">${r.F.pct}% · ${fmtWon(r.F.kg)}kg · ${r.F.qty}PLT</div>` : ''}</td>
-      <td class="c nw"><label style="font-size:11.5px"><input type="checkbox" ${r.matOn ? 'checked' : ''} onchange="impSetField('${d.id}','matOn',this.checked,'${esc(r.mk)}')"> 자재값</label>${r.matOn ? `<div style="font-size:11px">${fmtWon(F.rate || 0)}+<input value="${r.add}" onchange="impSetField('${d.id}','rateAdd',this.value,'${esc(r.mk)}')" style="width:30px;font-size:11px;padding:1px 3px;border:1px solid var(--bd2);border-radius:4px;text-align:center"></div>` : '<div style="font-size:10.5px;color:#a2560f">직접 넣기</div>'}</td>
+      <td class="c nw"><label style="font-size:11.5px"><input type="checkbox" ${r.matOn ? 'checked' : ''} onchange="impSetField('${d.id}','matOn',this.checked,'${esc(r.mk)}')"> 자재값</label>${r.matOn ? `<div style="font-size:11px">${F.rate || 0}+<input value="${r.add}" onchange="impSetField('${d.id}','rateAdd',this.value,'${esc(r.mk)}')" style="width:30px;font-size:11px;padding:1px 3px;border:1px solid var(--bd2);border-radius:4px;text-align:center"></div>` : '<div style="font-size:10.5px;color:#a2560f">직접 넣기</div>'}</td>
       <td class="r">${r.mat ? fmtWon(r.mat) : '-'}</td>
       <td class="r" style="font-weight:800">${fmtWon(r.supply)}<div style="font-size:10.5px;color:var(--t3);font-weight:500">+VAT ${fmtWon(r.vat)}</div></td>
       <td class="c nw">${r.q ? `<a href="javascript:void 0" onclick="go('quote');setTimeout(()=>openQuoteView('${r.q.id}'),150)">${esc(r.q.docNo || '견적')}</a>${Math.abs((+r.q.supply || 0) - r.supply) > 1 && r.matOn ? `<div class="bad" style="font-size:10.5px">견적 ${fmtWon(r.q.supply)}</div>` : ''}` : '<span style="color:var(--t3)">-</span>'}</td>`}
@@ -26993,11 +26994,12 @@ function renderImpDetail(d) {
     const totAll = (T.supply || 0) + (T.vat || 0), totMk = mks.reduce((a, m) => a + Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)), 0);
     const chk = [];
     mks.forEach(m => { const r = R.find(x => x.mk === m); if (r && r.amtInv && Math.abs(F.marks[m].amt - r.amtInv) > 1) chk.push(`${m}: 요청서 물품 금액 ¥${fmtWon(F.marks[m].amt)} ≠ 인보이스 ¥${fmtWon(r.amtInv)}`); if (r && F.marks[m].qty && r.pals.length && F.marks[m].qty !== r.crates) chk.push(`${m}: 요청서 ${F.marks[m].qty}파렛트 / 인보이스 ${r.crates}`); });
+    names2.forEach(n => { const a = val(T, n), s2 = mks.reduce((x, m) => x + val(F.marks[m], n), 0); if (s2 > a + 1) chk.push(`${n}: 업체 몫 합계 ${fmtWon(s2)} > 전체 ${fmtWon(a)} (${fmtWon(s2 - a)} 더 많음)`); });
     const dut = T.lines.find(l => /관세/.test(l.name));
     if (dut && dut.supply && T.assessed) mks.forEach(m => { const ml = F.marks[m].lines.find(l => /관세/.test(l.name)); if (ml && ml.supply && F.marks[m].assessed) { const a = ml.supply / dut.supply, b = F.marks[m].assessed / T.assessed; if (Math.abs(a - b) > 0.02 && !/%/.test(ml.note || '')) chk.push(`${m}: 관세 비율 ${(a * 100).toFixed(1)}% · 감정가격 비율 ${(b * 100).toFixed(1)}%`); } });
     rev = `<div class="ih"><i class="ti ti-file-search"></i>포워딩사 요청서 검토 <span style="font-weight:500;font-size:12px;color:var(--t3)">${esc(F.fileName || '')} · ${esc(F.date || '')} · 환율 ${F.rate || '-'}</span></div>
       <div class="iw"><table class="it"><thead><tr><th>항목</th><th>전체</th>${mks.map(m => `<th>${esc(m)}</th>`).join('')}<th>다우 몫</th></tr></thead><tbody>
-      ${names2.map(n => { const a = val(T, n), s = mks.reduce((x, m) => x + val(F.marks[m], n), 0); return `<tr><td class="nw">${esc(n)}</td><td class="r">${a ? fmtWon(a) : ''}</td>${mks.map(m => { const v = val(F.marks[m], n), note = ((F.marks[m].lines.find(x => x.name === n) || {}).note) || ''; return `<td class="r">${v ? fmtWon(v) : (note ? `<span style="font-size:11px;color:var(--t3)">${esc(note)}</span>` : '')}${v && a ? `<div style="font-size:10px;color:var(--t3)">${(v / a * 100).toFixed(1)}%</div>` : ''}</td>`; }).join('')}<td class="r" style="color:#0F6E56">${a - s ? fmtWon(a - s) : ''}</td></tr>`; }).join('')}
+      ${names2.map(n => { const a = val(T, n), s = mks.reduce((x, m) => x + val(F.marks[m], n), 0); return `<tr><td class="nw">${esc(n)}</td><td class="r">${a ? fmtWon(a) : ''}</td>${mks.map(m => { const v = val(F.marks[m], n), note = ((F.marks[m].lines.find(x => x.name === n) || {}).note) || ''; return `<td class="r">${v ? fmtWon(v) : (note ? `<span style="font-size:11px;color:var(--t3)">${esc(note)}</span>` : '')}${v && a ? `<div style="font-size:10px;color:var(--t3)">${(v / a * 100).toFixed(1)}%</div>` : ''}</td>`; }).join('')}<td class="r" style="color:${a - s < 0 ? '#c0341d;font-weight:800' : '#0F6E56'}">${a - s ? fmtWon(a - s) : ''}</td></tr>`; }).join('')}
       </tbody><tfoot><tr><td>합계</td><td class="r">${fmtWon(totAll)}</td>${mks.map(m => `<td class="r">${fmtWon(Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)))}</td>`).join('')}<td class="r" style="color:#0F6E56">${fmtWon(totAll - totMk)}</td></tr></tfoot></table></div>
       <div style="font-size:12px;margin:-4px 0 10px;line-height:1.7">${chk.length ? chk.map(c => `<div class="bad" style="background:#fff7d6;border-radius:6px;padding:2px 8px;margin-bottom:3px;font-weight:600"><i class="ti ti-alert-triangle"></i> ${esc(c)}</div>`).join('') : '<span class="ok"><i class="ti ti-circle-check"></i> 업체 금액·파렛트 수가 인보이스와 맞습니다</span>'}</div>`;
   }
@@ -27037,7 +27039,7 @@ function renderImpDetail(d) {
     <datalist id="imp-cl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="iw"><table class="it"><thead><tr><th>약자</th><th style="min-width:130px">청구 거래처</th><th>컨테이너</th><th>파렛트</th><th>현장 · 연락처 메모</th><th>물품 금액</th><th>포워딩사 금액</th><th>자재값 (환율)</th><th>자재값</th><th>청구 공급가</th><th>견적서</th><th>입금</th><th>출고 허가</th><th>운송 완료</th></tr></thead>
       <tbody>${markRows || '<tr><td colspan="14" class="c" style="color:var(--t3)">업체 정보가 없습니다</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="5">다른 업체 ${O.length}곳</td><td class="r">¥${fmtWon(Math.round(O.reduce((a, r) => a + r.amtCny, 0) * 100) / 100)}</td><td class="r">${fmtWon(sum('fwdTot'))}</td><td></td><td class="r">${fmtWon(sum('mat'))}</td><td class="r">${fmtWon(sum('supply'))}</td><td colspan="4"></td></tr></tfoot></table></div>
+      <tfoot><tr><td colspan="5">다른 업체 ${O.length}곳</td><td class="r">${_impY(Math.round(O.reduce((a, r) => a + r.amtCny, 0) * 100) / 100)}</td><td class="r">${fmtWon(sum('fwdTot'))}</td><td></td><td class="r">${fmtWon(sum('mat'))}</td><td class="r">${fmtWon(sum('supply'))}</td><td colspan="4"></td></tr></tfoot></table></div>
     ${rev}
     ${impRestockHtml(d)}
     <div class="ih" id="imp-pal"><i class="ti ti-packages"></i>파렛트별 물건 <span style="font-weight:500;font-size:12px;color:var(--t3)">${PL.length}줄</span>
@@ -27328,7 +27330,8 @@ function impRestockHtml(d) {
   const plan = impRestockPlan(d); if (!plan.length) return '';
   const rs = (state.restocks || []).filter(r => r.impId === d.id);
   const opts = (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i))).map(i => `<option value="${esc(invLabel(i))}">`).join('');
-  return `<div class="ih"><i class="ti ti-truck-delivery"></i>다우 물건 → 예정 입고 <span style="font-weight:500;font-size:12px;color:var(--t3)">재고 화면에 «입고 예정 n장 (날짜)»로 보입니다 · 예정일 ${esc(impEta(d) || '-')}${d.arrDate ? '' : ' (입항 예상)'}</span></div>
+  return `<div class="ih"><i class="ti ti-truck-delivery"></i>다우 물건 → 예정 입고 <span style="font-weight:500;font-size:12px;color:var(--t3)">재고 화면에 «입고 예정 n장 (날짜)»로 보입니다 · 예정일 ${esc(impEta(d) || '-')}${d.arrDate ? '' : ' (입항 예상)'}</span>
+    ${d.dwIn ? `<span class="ok" style="font-size:12px">입고 처리됨 ${esc(String(d.dwIn.at || '').slice(5))}</span>` : `<button class="sb" style="margin-left:auto" onclick="impDwDone('${d.id}')">이미 입고함 (예정 입고 지우기)</button>`}</div>
     <datalist id="imp-inv">${opts}</datalist>
     <div class="iw"><table class="it"><thead><tr><th>인보이스 품목</th><th>규격</th><th>장수</th><th style="min-width:220px">재고 품목</th><th>지금 재고</th><th>예정 입고</th></tr></thead><tbody>
     ${plan.map(g => { const r = g.it && rs.find(x => x.itemId === g.it.id); return `<tr class="${g.it ? '' : 'wn'}"><td class="nw">${esc(g.name)}</td><td class="nw">${esc(g.spec)}</td><td class="r">${g.qty}장</td>
@@ -27336,4 +27339,14 @@ function impRestockHtml(d) {
       <td class="r">${g.it ? (+g.it.jang || 0) + '장' : '-'}</td>
       <td class="c">${r ? (r.done ? '<span class="ok">입고 완료</span>' : `<span style="color:#2f6fed;font-weight:700">${esc(String(r.expectedDate || '').slice(5))} 예정</span>`) : (g.it ? (d.dwIn ? '<span class="ok">입고 처리</span>' : '<span style="color:var(--t3)">-</span>') : '<span class="bad">품목을 골라야 뜹니다</span>')}</td></tr>`; }).join('')}
     </tbody></table></div>`;
+}
+/* 이미 손으로 입고한 선적 건 — 예정 입고를 지우고 «입고 처리됨»으로 둔다 */
+async function impDwDone(id) {
+  const d = impDoc(id); if (!d) return;
+  if (!confirm('이 선적 건의 다우 물건을 «이미 입고함»으로 표시하고 예정 입고를 지울까요?\n(재고 수량은 바뀌지 않습니다)')) return;
+  const mine = (state.restocks || []).filter(r => r.impId === d.id && !r.done), names = new Set();
+  for (const r of mine) { await Store.remove('restocks', r.id); names.add(r.itemName); }
+  await Store.update('appmeta', id, { dwIn: { at: todayStr(), by: (me && me.name) || '', manual: true } }); d.dwIn = { at: todayStr() };
+  for (const n of names) { try { await syncItemRestock(n); } catch (e) { } }
+  toast('예정 입고 ' + mine.length + '건을 지웠습니다'); renderImp();
 }
