@@ -26882,13 +26882,11 @@ function impRows(d) {
 function impStage(d) {
   const t = todayStr(), cs = d.containers || [];
   const rows = impRows(d).filter(r => !r.self), nDone = rows.filter(r => r.done).length;
-  const moved = cs.length && cs.every(c => c.moveDate), devan = cs.length && cs.every(c => c.devanDate);
+  const moved = cs.length && cs.every(c => c.moveDate);   // ★ 12-14 «까대기» 단계는 뺐다 (사용자: "까대기에 대한 내용은 빼고")
   const pc = impPalCount(d);
   if (pc.n && pc.wait === 0) return { k: '완료', c: '#0F6E56', bg: '#e8f6ef' };
-  if (rows.length && nDone === rows.length && devan) return { k: '완료', c: '#0F6E56', bg: '#e8f6ef' };
+  if (rows.length && nDone === rows.length && moved) return { k: '완료', c: '#0F6E56', bg: '#e8f6ef' };
   if (pc.inn || pc.out) return { k: '출고중', c: '#7c3aed', bg: '#f3ecff' };
-  if (devan) return { k: '출고중', c: '#7c3aed', bg: '#f3ecff' };
-  if (cs.some(c => c.devanDate)) return { k: '까대기', c: '#7c3aed', bg: '#f3ecff' };
   if (moved || cs.some(c => c.moveDate)) return { k: '창고 이동', c: '#1b4fb0', bg: '#eaf1ff' };
   if (d.arrDate && t >= d.arrDate) return { k: '입항', c: '#b5730a', bg: '#fdf3e3' };
   if (d.etd && t >= d.etd) return { k: '운항중', c: '#0e7490', bg: '#e6f6f9' };
@@ -26952,13 +26950,13 @@ function renderImp() {
       <td class="c" style="font-weight:800;color:#1b4fb0">${esc(d.no || '-')}</td><td class="c">${_impSt(st)}</td>
       <td class="nw">${esc(d.blNo || '')}<div style="font-size:11px;color:var(--t3)">${esc(d.vessel || '')} · ${esc((d.route || '').replace(/，|,/g, ' ').replace(/CHINA|KOREA/g, '').replace(/\s+/g, ' ').trim())}</div></td>
       <td class="c">${esc((d.etd || '').slice(5))}</td><td class="c">${esc((d.arrDate || '').slice(5))}${impDday(d) ? ` <b style="color:#b5730a">${impDday(d)}</b>` : ''}</td>
-      <td class="c">${cs.length}</td><td class="c">${cnt(cs.filter(c => c.moveDate).length, cs.length)}</td><td class="c">${cnt(cs.filter(c => c.devanDate).length, cs.length)}</td>
+      <td class="c">${cs.length}</td><td class="c">${cnt(cs.filter(c => c.moveDate).length, cs.length)}</td>
       <td class="nw" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(R.map(r => r.mk).join(', '))}">${R.map(r => `<b style="color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}</b>`).join(' ')}</td>
       <td class="c">${cnt(n(r => r.q), O.length)}</td><td class="c">${cnt(n(r => r.paidSt === 'paid'), O.length)}</td><td class="c">${cnt(n(r => r.rel), O.length)}</td><td class="c">${cnt(n(r => r.done), O.length)}</td>
       <td class="c nw">${(() => { const pc = impPalCount(d); return pc.n ? `<span style="color:${pc.wait ? '#5b6472' : '#0F6E56'};font-weight:700">${pc.wait}</span> · <span class="ok">${pc.inn}</span> · <span style="color:#1b4fb0;font-weight:700">${pc.out}</span>` : '-'; })()}</td>
       <td class="r">${d.fwd && d.fwd.total ? fmtWon((d.fwd.total.supply || 0) + (d.fwd.total.vat || 0)) : '<span style="color:var(--t3)">요청서 없음</span>'}</td></tr>`;
   }).join('');
-  pg.innerHTML = `${IMP_CSS}<div class="ph"><div><h2><i class="ti ti-ship"></i>수입·통관</h2><p>출항 → 입항 → 창고 이동 → 까대기 → 업체별 청구·입금·출고 허가·운송</p></div>
+  pg.innerHTML = `${IMP_CSS}<div class="ph"><div><h2><i class="ti ti-ship"></i>수입·통관</h2><p>출항 → 입항 → 창고 이동 → 업체별 청구·입금·출고 허가·운송</p></div>
       <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="impMarksEdit()"><i class="ti ti-tags"></i>업체 약자표</button><button class="btn btn-pri btn-sm" onclick="impUpload()"><i class="ti ti-file-upload"></i>파일 올리기</button></div></div>
     <div style="font-size:12px;color:var(--t2);background:var(--soft);border-radius:9px;padding:8px 11px;margin-bottom:10px;line-height:1.6"><i class="ti ti-info-circle"></i> <b>인보이스(엑셀)</b>를 올리면 선적 건이 생기고, <b>포워딩사 통관 예상 견적서(엑셀)</b>를 올리면 번호(2026-106)·입항일·업체별 금액이 같은 건에 붙습니다. 어느 파일이든 같은 «파일 올리기»로 올리면 됩니다.</div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -26966,7 +26964,7 @@ function renderImp() {
       <button class="chip ${f === 'all' ? 'active' : ''}" onclick="filters.impAll=true;renderImp()">전체 <b style="opacity:.7">${all.length}</b></button>
       <input placeholder="번호·B/L·컨테이너·업체 검색" value="${esc(filters.impQ || '')}" onchange="filters.impQ=this.value;renderImp()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:220px">
     </div>
-    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>까대기</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>파렛트 (대기·입고·출고)</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>파렛트 (대기·입고·출고)</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
       : `<div class="empty"><i class="ti ti-ship"></i>${all.length ? '조건에 맞는 선적 건이 없습니다' : '아직 올린 파일이 없습니다 — «파일 올리기»로 인보이스 엑셀을 올려 주세요'}</div>`}
     <div style="font-size:11.5px;color:var(--t3)">청구·입금·출고 허가·운송 완료 = 포워딩사가 따로 나눠 준 업체 수 기준 (다우 몫 제외)</div>`;
 }
@@ -26986,7 +26984,7 @@ function renderImpDetail(d) {
     const comp = Object.keys(by).map(m => `<b>${esc(m)}</b> ${by[m].size}`).join(' · ');
     const ex = `,${i}`;
     return `<tr><td class="c">${i + 1}</td><td class="nw" style="font-weight:800">${esc(c.no)}</td><td>${comp || '-'}</td><td class="c">${Object.values(by).reduce((a, s) => a + s.size, 0)}</td>
-      <td class="nw">${dt('cmove', c.moveDate, ex)} ${c.moveDate ? '' : today('cmove', ex)}</td><td class="nw">${dt('cdevan', c.devanDate, ex)} ${c.devanDate ? '' : today('cdevan', ex)}</td>
+      <td class="nw">${dt('cmove', c.moveDate, ex)} ${c.moveDate ? '' : today('cmove', ex)}</td>
       <td><input class="mi" value="${esc(c.wh || '')}" placeholder="창고·CY" onchange="impSetField('${d.id}','cwh',this.value${ex})"></td></tr>`;
   }).join('');
   /* 업체 표 — 메인 */
@@ -26998,7 +26996,7 @@ function renderImpDetail(d) {
       : `<button class="sb ${r.paidSt === 'paid' ? 'g' : ''}" onclick="impRelease('${d.id}','${esc(r.mk)}')">출고 허가</button>`;
     const _pc = impPalCount(d, r.mk);
     const done = (r.done ? `<span class="ok">${esc(String(r.done.at || '').slice(5))}</span> <button class="sb" onclick="impUndo('${d.id}','done','${esc(r.mk)}')">취소</button>` : (r.rel ? `<button class="sb" onclick="impDone('${d.id}','${esc(r.mk)}')">운송 완료</button>` : '')) + (_pc.n ? `<div style="font-size:10.5px;color:${_pc.out === _pc.n ? '#0F6E56' : 'var(--t3)'}">파렛트 출고 ${_pc.out}/${_pc.n}</div>` : '');
-    const warnPaidNoRel = r.paidSt === 'paid' && !r.rel, warnDevanUnpaid = !r.self && cs.length && cs.every(c => c.devanDate) && r.paidSt !== 'paid';
+    const warnPaidNoRel = r.paidSt === 'paid' && !r.rel, warnDevanUnpaid = !r.self && cs.length && cs.every(c => c.moveDate) && r.paidSt !== 'paid';
     return `<tr class="${warnPaidNoRel || warnDevanUnpaid ? 'wn' : ''}">
       <td class="nw" style="font-weight:800;color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}${r.label ? ` <span style="font-weight:500;color:var(--t3)">${esc(r.label)}</span>` : ''}</td>
       <td>${r.mk === 'DW' ? '<span class="ok">다우</span>' : `<input class="mi" list="imp-cl" value="${esc(r.client)}" placeholder="거래처" onchange="impSetField('${d.id}','client',this.value,'${esc(r.mk)}')">`}</td>
@@ -27057,14 +27055,14 @@ function renderImpDetail(d) {
       <td class="r">${d.totals && d.totals.gw ? fmtWon(d.totals.gw) + 'kg' : (F.total && F.total.kg ? fmtWon(F.total.kg) + 'kg' : '-')}</td><td class="r">${d.totals && d.totals.amt ? '¥' + fmtWon(Math.round(d.totals.amt)) : '-'}</td>
       <td class="r" style="font-weight:800">${F.total ? fmtWon((F.total.supply || 0) + (F.total.vat || 0)) : '<span style="color:#a2560f">요청서 미등록</span>'}</td></tr></tbody></table></div>
 
-    <div class="ih"><i class="ti ti-container"></i>컨테이너 <span style="font-weight:500;font-size:12px;color:var(--t3)">입항 후 창고 이동 → 까대기 날짜를 넣으면 단계가 넘어갑니다</span></div>
-    <div class="iw"><table class="it"><thead><tr><th>#</th><th>컨테이너</th><th>업체 · 파렛트 수</th><th>파렛트</th><th>창고 이동</th><th>까대기</th><th>창고 / 메모</th></tr></thead><tbody>${contRows || '<tr><td colspan="7" class="c" style="color:var(--t3)">인보이스를 올리면 나옵니다</td></tr>'}</tbody></table></div>
+    <div class="ih"><i class="ti ti-container"></i>컨테이너 <span style="font-weight:500;font-size:12px;color:var(--t3)">입항 후 창고 이동 날짜를 넣으면 단계가 넘어갑니다</span></div>
+    <div class="iw"><table class="it"><thead><tr><th>#</th><th>컨테이너</th><th>업체 · 파렛트 수</th><th>파렛트</th><th>창고 이동</th><th>창고 / 메모</th></tr></thead><tbody>${contRows || '<tr><td colspan="6" class="c" style="color:var(--t3)">인보이스를 올리면 나옵니다</td></tr>'}</tbody></table></div>
 
     <div class="ih"><i class="ti ti-users"></i>업체별 청구 · 출고
       ${O.some(r => !r.q && r.client) ? `<button class="sb b" onclick="impMakeBills('${d.id}')"><i class="ti ti-file-plus"></i> 통관비 견적서 만들기 (${O.filter(r => !r.q).length}건)</button>` : ''}
       ${O.some(r => r.q && r.matOn && Math.abs((+r.q.supply || 0) - r.supply) > 1) ? `<button class="sb" onclick="impMakeBills('${d.id}',true)">금액 다시 맞추기</button>` : ''}
       ${O.some(r => r.paidSt === 'paid' && !r.rel) ? `<button class="sb g" onclick="impRelMsg('${d.id}','*')"><i class="ti ti-copy"></i> 입금 완료 업체 출고 문구</button>` : ''}
-      <span style="font-weight:500;font-size:11.5px;color:var(--t3)">노란 줄 = 입금됐는데 출고 허가 전 · 까대기 끝났는데 미입금</span></div>
+      <span style="font-weight:500;font-size:11.5px;color:var(--t3)">노란 줄 = 입금됐는데 출고 허가 전 · 창고 이동했는데 미입금</span></div>
     <datalist id="imp-cl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="iw"><table class="it"><thead><tr><th>약자</th><th style="min-width:130px">청구 거래처</th><th>컨테이너</th><th>파렛트</th><th>현장 · 연락처 메모</th><th>물품 금액</th><th>포워딩사 금액</th><th>자재값 (환율)</th><th>자재값</th><th>청구 공급가</th><th>견적서</th><th>입금</th><th>출고 허가</th><th>운송 완료</th></tr></thead>
       <tbody>${markRows || '<tr><td colspan="14" class="c" style="color:var(--t3)">업체 정보가 없습니다</td></tr>'}</tbody>
@@ -27075,7 +27073,7 @@ function renderImpDetail(d) {
     <div class="ih" id="imp-pal"><i class="ti ti-packages"></i>파렛트별 물건 <span style="font-weight:500;font-size:12px;color:var(--t3)">${PL.length}줄</span>
       <select onchange="filters.impMk=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">업체 전체</option>${R.map(r => `<option ${mkF === r.mk ? 'selected' : ''}>${esc(r.mk)}</option>`).join('')}</select>
       <select onchange="filters.impCont=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">컨테이너 전체</option>${cs.map(c => `<option ${cF === c.no ? 'selected' : ''}>${esc(c.no)}</option>`).join('')}</select>
-      ${dwLines.length ? `<button class="sb ${cs.length && cs.every(c => c.devanDate) ? 'g' : ''}" style="margin-left:auto" onclick="impDwStockIn('${d.id}')"><i class="ti ti-package-import"></i> 다우 물건 재고 입고 (${dwLines.length}줄)${d.dwIn ? ' · ' + esc(String(d.dwIn.at || '').slice(5)) + ' 처리' : ''}</button>` : ''}</div>
+      ${dwLines.length ? `<button class="sb ${cs.length && cs.every(c => c.moveDate) ? 'g' : ''}" style="margin-left:auto" onclick="impDwStockIn('${d.id}')"><i class="ti ti-package-import"></i> 다우 물건 재고 입고 (${dwLines.length}줄)${d.dwIn ? ' · ' + esc(String(d.dwIn.at || '').slice(5)) + ' 처리' : ''}</button>` : ''}</div>
     <div class="iw" style="max-height:520px"><table class="it"><thead><tr><th>컨테이너</th><th>업체</th><th>파렛트</th><th>현장</th><th>부위 · 주문번호</th><th>석종 · 품목</th><th>마감</th><th>규격</th><th>수량</th><th>㎡</th><th>로트</th><th>가공</th></tr></thead><tbody>${palRows || '<tr><td colspan="12" class="c" style="color:var(--t3)">-</td></tr>'}</tbody></table></div>
     ${PL.length > 600 ? `<div style="font-size:11.5px;color:var(--t3)">처음 600줄만 보입니다 — 업체·컨테이너로 걸러 보세요</div>` : ''}
     <div style="font-size:11px;color:var(--t3);margin:6px 0 20px">인보이스: ${esc(d.fileName || '-')} · ${esc(d.uploadedBy || '')} / 요청서: ${esc(F.fileName || '-')}</div>`;
