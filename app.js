@@ -26774,7 +26774,7 @@ function impParseInvoice(sheets) {
       const gk = (col.gk || []).map(i => cells[i]).filter(x => x && !/^\d+(\.\d+)?$/.test(x)).join(' ');
       out.lines.push({ mark: mk, cont: cont, pallet: pal, site: col.site >= 0 ? cells[col.site] : '', part: part || (col.part >= 0 && desc && !/[一-鿿]/.test(desc) ? desc : ''), name: stone,
         fin: col.fin >= 0 ? cells[col.fin] : '', t: _impNum(cells[col.t]), w: _impNum(cells[col.w]), l: _impNum(cells[col.l]), qty: _impNum(cells[col.q]), m2: +(_impNum(cells[col.m2]).toFixed(3)),
-        lot: col.lot >= 0 ? cells[col.lot] : '', gk: gk, desc: /[一-鿿]/.test(desc) ? desc : '' });
+        lot: col.lot >= 0 ? cells[col.lot] : '', pat: col.lot >= 0 && /^\d+\s*[A-Za-z]$/.test(cells[col.lot + 1] || '') ? cells[col.lot + 1].replace(/\s+/g, '').toUpperCase() : '', gk: gk, desc: /[一-鿿]/.test(desc) ? desc : '' });
     }
   }
   if (!contOrder.length) { const c1 = _impCont(_impLabel(all, /Cont\s*ainer|CONTAINER\s*NO/i)); if (c1) { contOrder.push(c1); out.lines.forEach(x => { if (!x.cont) x.cont = c1; }); } }
@@ -27280,18 +27280,81 @@ function impInvMatch(x, d) {
   });
   return best;
 }
+/* ★★ 2026-12-14 사용자: "인보이스 업로드 할 때 기존품목이랑 품명 똑같은데 마감 종류 다르면 기존프로그램 마감 건드리지 않고 진행해줘야 하고
+            롯트 여러가지 인 경우에는 각 수량 확인하고 입고진행해야 함"
+   · 다우 물건 입고 전에 «입고 확인» 표: 품목 → 롯트별 수량(인보이스) → 실제 입고 수량(고칠 수 있음)
+   · 재고에 같은 이름 품목이 있으면 마감이 달라도 그 품목에 그대로 넣는다 (품목 이름·마감은 안 바꾼다 · 새 품목도 안 만든다)
+   · 같은 품목·같은 롯트 줄은 합쳐서 한 줄 · 롯트가 여러 개면 롯트마다 따로 입고 (입고 기록에 롯트별로 남는다)
+   · 재고에 없는 이름만 «새 품목»으로 표시 — 기본은 빼 두고, 넣을지 사람이 고른다 */
+function _impNormFin(s) { return String(s || '').replace(/[\s()]/g, '').toLowerCase(); }
+function impDwGroups(d) {
+  const G = [], by = {};
+  impDwStockLines(d).forEach(x => {
+    const it = impInvMatch(x, d), lot = String(x.lot || '').trim();
+    const key = (it ? it.id : '?' + impLineKey(x)) + '|' + lot;
+    let g = by[key];
+    if (!g) { g = by[key] = { key, it, name: x.name, fin: x.fin || '', t: x.t, spec: `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`, lot, qty: 0, pals: [], pats: [] }; G.push(g); }
+    g.qty += x.qty;
+    if (x.pallet && g.pals.indexOf(x.pallet) < 0) g.pals.push(x.pallet);
+    if (x.pat && g.pats.indexOf(x.pat) < 0) g.pats.push(x.pat);
+  });
+  const lotsOf = {}; G.forEach(g => { const k = g.it ? g.it.id : g.name; lotsOf[k] = (lotsOf[k] || 0) + 1; });
+  G.forEach(g => { g.nLots = lotsOf[g.it ? g.it.id : g.name]; const nm = g.it ? _impNormFin(g.it.name) : ''; g.finDiff = !!(g.it && g.fin && /\(/.test(g.it.name) && nm.indexOf(_impNormFin(g.fin)) < 0); });
+  G.sort((a, b) => String(a.it ? a.it.name : a.name).localeCompare(String(b.it ? b.it.name : b.name)) || a.lot.localeCompare(b.lot));
+  return G;
+}
 function impDwStockIn(id) {
   const d = impDoc(id); if (!d) return;
-  const L = impDwStockLines(d); if (!L.length) { toast('입고할 다우 판재가 없습니다'); return; }
-  const rows = L.map(x => { const it = impInvMatch(x, d); const sp = `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`;
-    return { '자재명': it ? it.name : x.name, '규격': it ? (it.spec || sp) : sp, '패턴': '', '장수': x.qty, '롯트': x.lot || '', '입고일': todayStr(), '발주처': '다우세라믹앤석재', '메모': `${d.no || d.blNo} ${x.pallet || ''} ${x.fin || ''}`.trim() }; });
+  const G = impDwGroups(d); if (!G.length) { toast('입고할 다우 판재가 없습니다'); return; }
+  window._impDwG = { id: d.id, G: G };
+  const multi = G.filter(g => g.nLots > 1).length, nNew = G.filter(g => !g.it).length;
+  const th = 'padding:6px 7px;border:1px solid #dfe3ea;background:#f3f5f8;white-space:nowrap;font-size:12px';
+  const td = 'padding:5px 7px;border:1px solid #e6e9ef;font-size:12.5px;vertical-align:middle';
+  let prevItem = '';
+  const rows = G.map((g, i) => {
+    const itemKey = g.it ? g.it.id : g.name, first = itemKey !== prevItem; prevItem = itemKey;
+    return `<tr style="${g.nLots > 1 ? 'background:#fffbea' : ''}">
+      <td style="${td};text-align:center"><input type="checkbox" class="idw-on" data-i="${i}" ${g.it ? 'checked' : ''}></td>
+      <td style="${td};white-space:nowrap;font-weight:${first ? 700 : 400};color:${first ? 'var(--t1)' : 'var(--t3)'}">${first ? esc(g.name) : '〃'}<span style="font-size:11px;color:var(--t3)"> ${esc(g.fin)}</span></td>
+      <td style="${td}">${g.it ? `${first ? `<b>${esc(g.it.name)}</b>` : '<span style="color:var(--t3)">〃</span>'}${first && g.finDiff ? `<div style="font-size:10.5px;color:#8a5a00">마감 다름 — 기존 품목 그대로 입고 (이름·마감 안 바꿈)</div>` : ''}` : '<span class="bad" style="color:#c0341d;font-weight:700">재고에 없음 → 새 품목</span>'}</td>
+      <td style="${td};white-space:nowrap">${esc(g.lot || '(롯트 없음)')}${g.nLots > 1 ? ` <span style="font-size:10.5px;color:#8a5a00;font-weight:700">롯트 ${g.nLots}개</span>` : ''}</td>
+      <td style="${td};font-size:11.5px">${esc(g.pals.join(', '))}${g.pats.length ? `<div style="color:var(--t3)">${esc(g.pats.join(' '))}</div>` : ''}</td>
+      <td style="${td};text-align:right">${g.qty}</td>
+      <td style="${td};text-align:center"><input class="idw-q" data-i="${i}" inputmode="numeric" value="${g.qty}" oninput="this.style.borderColor=(+this.value!==${g.qty})?'#c0341d':''" style="width:56px;font-size:13px;font-weight:800;text-align:center;padding:3px;border:1.5px solid var(--bd2);border-radius:6px"></td></tr>`;
+  }).join('');
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-package-import"></i>다우 물건 입고 확인 · ${esc(d.no || d.blNo || '')}</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12.5px;color:var(--t2);background:var(--soft);border-radius:9px;padding:8px 11px;margin-bottom:8px;line-height:1.7">
+      롯트마다 <b>실제 들어온 장수</b>를 확인해 주세요 — 다르면 «입고 수량»을 고치면 됩니다.<br>
+      ${multi ? `<b style="color:#8a5a00">노란 줄 = 같은 품목에 롯트가 여러 개</b> — 롯트별로 따로 입고됩니다.<br>` : ''}
+      같은 이름의 재고 품목이 있으면 <b>마감이 달라도 그 품목에 그대로</b> 넣습니다 (품목 이름·마감은 바꾸지 않음).${nNew ? `<br><b style="color:#c0341d">재고에 없는 ${nNew}줄</b>은 기본으로 빠져 있습니다 — 새 품목으로 만들려면 체크하세요 (아니면 «예정 입고» 표에서 재고 품목을 먼저 이어 주세요).` : ''}</div>
+    <div style="overflow:auto;max-height:55vh;border:1px solid #dfe3ea;border-radius:8px"><table style="width:100%;border-collapse:collapse"><thead><tr>
+      <th style="${th}">입고</th><th style="${th}">인보이스 품목 · 마감</th><th style="${th}">재고 품목</th><th style="${th}">롯트</th><th style="${th}">파렛트 · 패턴</th><th style="${th}">인보이스</th><th style="${th}">입고 수량</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div style="font-size:12px;color:var(--t2);margin:8px 0">입고일 <input type="date" id="idw-date" value="${todayStr()}" style="font-size:12.5px;padding:3px 5px;border:1px solid var(--bd2);border-radius:6px"> · ${G.length}줄 · 인보이스 합계 ${G.reduce((a, g) => a + g.qty, 0)}장</div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="impDwStockSubmit()"><i class="ti ti-check"></i>확인한 수량으로 입고</button></div>`);
+  try { el('sheet').style.maxWidth = '980px'; } catch (e) { }
+}
+async function impDwStockSubmit() {
+  const S = window._impDwG; if (!S) return;
+  const d = impDoc(S.id); if (!d) return;
+  const date = (el('idw-date') && el('idw-date').value) || todayStr();
+  const pick = [];
+  document.querySelectorAll('.idw-on').forEach(c => {
+    if (!c.checked) return; const i = +c.dataset.i, g = S.G[i]; if (!g) return;
+    const q = parseInt(String((document.querySelector('.idw-q[data-i="' + i + '"]') || {}).value || '').replace(/[^\d]/g, ''), 10) || 0;
+    if (q > 0) pick.push({ g, q });
+  });
+  if (!pick.length) { toast('입고할 줄이 없습니다'); return; }
+  const diff = pick.filter(x => x.q !== x.g.qty), nNew = pick.filter(x => !x.g.it).length;
+  if (!confirm(`${pick.length}줄 · ${pick.reduce((a, x) => a + x.q, 0)}장 입고합니다${diff.length ? `\n(인보이스와 다른 수량 ${diff.length}줄)` : ''}${nNew ? `\n새 품목 ${nNew}개가 생깁니다` : ''}\n\n진행할까요?`)) return;
+  const rows = pick.map(({ g, q }) => ({ '자재명': g.it ? g.it.name : g.name, '규격': g.it ? (g.it.spec || g.spec) : g.spec, '패턴': '', '장수': q, '롯트': g.lot || '', '입고일': date, '발주처': '다우세라믹앤석재',
+    '메모': `${d.no || d.blNo || ''} ${g.pals.join(',')} ${g.fin || ''}${g.pats.length ? ' ' + g.pats.join(' ') : ''}${q !== g.qty ? ` (인보이스 ${g.qty}장)` : ''}`.replace(/\s+/g, ' ').trim() }));
+  closeModal();
   bulkInOpen();
-  setTimeout(() => {
-    bulkInBuild(rows);
-    const pv = el('bulk-preview');
-    if (pv) pv.insertAdjacentHTML('afterbegin', `<div style="background:#eaf1ff;color:#1b4fb0;border-radius:9px;padding:8px 10px;font-size:12.5px;margin:8px 0;line-height:1.6"><i class="ti ti-ship"></i> <b>${esc(d.no || d.blNo)}</b> 다우 파렛트 ${L.length}줄 — 재고 품목 이름과 맞춰 두었습니다. <b>«신규»로 나온 줄은 재고에 없는 이름</b>이라 새 품목이 생기니 확인하세요.</div>`);
-    _impDwAfter = d.id;
-  }, 60);
+  bulkInBuild(rows);
+  _impDwAfter = d.id; _busy = false;
+  await bulkInSubmit();
+  window._impDwG = null;
+  if (tab === 'imp') renderImp();
 }
 let _impDwAfter = '';
 
