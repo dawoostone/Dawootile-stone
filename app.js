@@ -1082,7 +1082,7 @@ function go(t) {
   if (t !== 'quote') { filters.quoteEdit = ''; filters.quoteSettings = false; filters.taxEdit = ''; filters.cutSim = false; filters.bankList = false; filters.billEdit = false; _billEdit = null; }   // 견적 화면 상태 초기화
   if (t !== 'clients') { filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
   if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }
-  if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; }
+  if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; filters.impPalSt = ''; }
   if (t !== 'stock') filters.ordPlan = false;   // 매입 검색은 정산 화면을 떠나면 초기화
   tab = t;
   try { const _wr = document.querySelector('.wrap'); if (_wr) _wr.style.maxWidth = ''; } catch (e) { }   // 원장에서 넓힌 화면 폭 되돌리기
@@ -26864,7 +26864,10 @@ function impStage(d) {
   const t = todayStr(), cs = d.containers || [];
   const rows = impRows(d).filter(r => !r.self), nDone = rows.filter(r => r.done).length;
   const moved = cs.length && cs.every(c => c.moveDate), devan = cs.length && cs.every(c => c.devanDate);
+  const pc = impPalCount(d);
+  if (pc.n && pc.wait === 0) return { k: '완료', c: '#0F6E56', bg: '#e8f6ef' };
   if (rows.length && nDone === rows.length && devan) return { k: '완료', c: '#0F6E56', bg: '#e8f6ef' };
+  if (pc.inn || pc.out) return { k: '출고중', c: '#7c3aed', bg: '#f3ecff' };
   if (devan) return { k: '출고중', c: '#7c3aed', bg: '#f3ecff' };
   if (cs.some(c => c.devanDate)) return { k: '까대기', c: '#7c3aed', bg: '#f3ecff' };
   if (moved || cs.some(c => c.moveDate)) return { k: '창고 이동', c: '#1b4fb0', bg: '#eaf1ff' };
@@ -26933,6 +26936,7 @@ function renderImp() {
       <td class="c">${cs.length}</td><td class="c">${cnt(cs.filter(c => c.moveDate).length, cs.length)}</td><td class="c">${cnt(cs.filter(c => c.devanDate).length, cs.length)}</td>
       <td class="nw" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(R.map(r => r.mk).join(', '))}">${R.map(r => `<b style="color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}</b>`).join(' ')}</td>
       <td class="c">${cnt(n(r => r.q), O.length)}</td><td class="c">${cnt(n(r => r.paidSt === 'paid'), O.length)}</td><td class="c">${cnt(n(r => r.rel), O.length)}</td><td class="c">${cnt(n(r => r.done), O.length)}</td>
+      <td class="c nw">${(() => { const pc = impPalCount(d); return pc.n ? `<span style="color:${pc.wait ? '#5b6472' : '#0F6E56'};font-weight:700">${pc.wait}</span> · <span class="ok">${pc.inn}</span> · <span style="color:#1b4fb0;font-weight:700">${pc.out}</span>` : '-'; })()}</td>
       <td class="r">${d.fwd && d.fwd.total ? fmtWon((d.fwd.total.supply || 0) + (d.fwd.total.vat || 0)) : '<span style="color:var(--t3)">요청서 없음</span>'}</td></tr>`;
   }).join('');
   pg.innerHTML = `${IMP_CSS}<div class="ph"><div><h2><i class="ti ti-ship"></i>수입·통관</h2><p>출항 → 입항 → 창고 이동 → 까대기 → 업체별 청구·입금·출고 허가·운송</p></div>
@@ -26943,7 +26947,7 @@ function renderImp() {
       <button class="chip ${f === 'all' ? 'active' : ''}" onclick="filters.impAll=true;renderImp()">전체 <b style="opacity:.7">${all.length}</b></button>
       <input placeholder="번호·B/L·컨테이너·업체 검색" value="${esc(filters.impQ || '')}" onchange="filters.impQ=this.value;renderImp()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:220px">
     </div>
-    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>까대기</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>까대기</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>파렛트 (대기·입고·출고)</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
       : `<div class="empty"><i class="ti ti-ship"></i>${all.length ? '조건에 맞는 선적 건이 없습니다' : '아직 올린 파일이 없습니다 — «파일 올리기»로 인보이스 엑셀을 올려 주세요'}</div>`}
     <div style="font-size:11.5px;color:var(--t3)">청구·입금·출고 허가·운송 완료 = 포워딩사가 따로 나눠 준 업체 수 기준 (다우 몫 제외)</div>`;
 }
@@ -26973,7 +26977,8 @@ function renderImpDetail(d) {
     const pst = r.paidSt === 'paid' ? '<span class="ok">입금 완료</span>' : (r.paidSt === 'part' ? '<span style="color:#b5730a;font-weight:700">일부 입금</span>' : (r.q ? '<span class="bad">미입금</span>' : ''));
     const rel = r.rel ? `<span class="ok">${esc(String(r.rel.at || '').slice(5))}</span> <button class="sb" title="포워딩사에 보낼 문구 복사" onclick="impRelMsg('${d.id}','${esc(r.mk)}')"><i class="ti ti-copy"></i></button>`
       : `<button class="sb ${r.paidSt === 'paid' ? 'g' : ''}" onclick="impRelease('${d.id}','${esc(r.mk)}')">출고 허가</button>`;
-    const done = r.done ? `<span class="ok">${esc(String(r.done.at || '').slice(5))}</span> <button class="sb" onclick="impUndo('${d.id}','done','${esc(r.mk)}')">취소</button>` : (r.rel ? `<button class="sb" onclick="impDone('${d.id}','${esc(r.mk)}')">운송 완료</button>` : '');
+    const _pc = impPalCount(d, r.mk);
+    const done = (r.done ? `<span class="ok">${esc(String(r.done.at || '').slice(5))}</span> <button class="sb" onclick="impUndo('${d.id}','done','${esc(r.mk)}')">취소</button>` : (r.rel ? `<button class="sb" onclick="impDone('${d.id}','${esc(r.mk)}')">운송 완료</button>` : '')) + (_pc.n ? `<div style="font-size:10.5px;color:${_pc.out === _pc.n ? '#0F6E56' : 'var(--t3)'}">파렛트 출고 ${_pc.out}/${_pc.n}</div>` : '');
     const warnPaidNoRel = r.paidSt === 'paid' && !r.rel, warnDevanUnpaid = !r.self && cs.length && cs.every(c => c.devanDate) && r.paidSt !== 'paid';
     return `<tr class="${warnPaidNoRel || warnDevanUnpaid ? 'wn' : ''}">
       <td class="nw" style="font-weight:800;color:${r.self ? '#0F6E56' : '#1b4fb0'}">${esc(r.mk)}${r.label ? ` <span style="font-weight:500;color:var(--t3)">${esc(r.label)}</span>` : ''}</td>
@@ -27046,6 +27051,7 @@ function renderImpDetail(d) {
       <tbody>${markRows || '<tr><td colspan="14" class="c" style="color:var(--t3)">업체 정보가 없습니다</td></tr>'}</tbody>
       <tfoot><tr><td colspan="5">다른 업체 ${O.length}곳</td><td class="r">${_impY(Math.round(O.reduce((a, r) => a + r.amtCny, 0) * 100) / 100)}</td><td class="r">${fmtWon(sum('fwdTot'))}</td><td></td><td class="r">${fmtWon(sum('mat'))}</td><td class="r">${fmtWon(sum('supply'))}</td><td colspan="4"></td></tr></tfoot></table></div>
     ${rev}
+    ${impPalHtml(d)}
     ${impRestockHtml(d)}
     <div class="ih" id="imp-pal"><i class="ti ti-packages"></i>파렛트별 물건 <span style="font-weight:500;font-size:12px;color:var(--t3)">${PL.length}줄</span>
       <select onchange="filters.impMk=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">업체 전체</option>${R.map(r => `<option ${mkF === r.mk ? 'selected' : ''}>${esc(r.mk)}</option>`).join('')}</select>
@@ -27639,4 +27645,97 @@ function ordHomeBanner() {
       <div style="font-size:12.5px;color:var(--t2)">12T ${q12}장 (${(q12 / 22).toFixed(1)}파렛트)${q6 ? ` · 6T ${q6}장` : ''}${ck ? ` · 검토 ${ck}` : ''}${ov ? ` · 과다 ${ov}` : ''}</div></div>
       <span class="btn btn-sm" style="color:#c0341d;border-color:#e8a99f">주문 리스트 보기 <i class="ti ti-chevron-right"></i></span></div></div>`;
   } catch (e) { return ''; }
+}
+
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-14 파렛트별 처리 — 사용자: "통관 내용에서 파렛별로 내용 체크해서 입고 확인 / 부두 대기 할수 있는 기능필요하고
+            타업체 혼적 건에 대해서는 파렛 별 체크해서 부두에서 바로 현장으로 출고했다라고 체크해서 알 수 있는 기능도 필요"
+   · 파렛트마다 상태: 부두 대기(기본) → 다우(DW) 파렛트 = «입고 확인» / 다른 업체 파렛트 = «현장 출고»(부두에서 바로 현장으로)
+   · 한 줄씩 버튼, 또는 여러 개 골라 한꺼번에 · 날짜·누가 남는다 (d.palSt[파렛트키] = { st:'in'|'out', at, by })
+   · 다른 업체 파렛트가 다 «현장 출고»가 되면 그 업체 «운송 완료»도 자동으로 · 출고 허가 전이면 한 번 묻는다
+   ══════════════════════════════════════════════════════════ */
+function impPalKey(cont, mark, pal) { return [cont || '-', mark || '-', pal || '-'].join('|').replace(/[.\/\[\]*`~]/g, '_'); }
+function impPallets(d) {
+  const P = [], by = {}; let noN = {};
+  (d.lines || []).forEach((x, i) => {
+    let pal = x.pallet || '';
+    if (!pal) { const prev = (d.lines || [])[i - 1]; const k0 = x.cont + '|' + x.mark; if (!prev || prev.pallet || prev.mark !== x.mark || prev.cont !== x.cont) noN[k0] = (noN[k0] || 0) + 1; pal = '번호 없음' + (noN[k0] > 1 ? ' ' + noN[k0] : ''); }
+    const key = impPalKey(x.cont, x.mark, pal);
+    let p = by[key];
+    if (!p) { p = by[key] = { key, cont: x.cont, mark: x.mark, pal, lines: [], qty: 0, sites: [] }; P.push(p); }
+    p.lines.push(x); p.qty += (+x.qty || 0);
+    if (x.site && x.site !== '***' && p.sites.indexOf(x.site) < 0) p.sites.push(x.site);
+  });
+  const S = d.palSt || {};
+  P.forEach(p => { const s = S[p.key]; p.st = (s && s.st) || 'wait'; p.at = (s && s.at) || ''; p.by = (s && s.by) || ''; p.self = p.mark === 'DW'; });
+  return P;
+}
+function impPalCount(d, mk) { const P = impPallets(d).filter(p => !mk || p.mark === mk); return { n: P.length, wait: P.filter(p => p.st === 'wait').length, inn: P.filter(p => p.st === 'in').length, out: P.filter(p => p.st === 'out').length }; }
+const IMP_PST = { wait: ['부두 대기', '#5b6472', '#eef1f5'], in: ['입고 확인', '#0F6E56', '#e8f6ef'], out: ['현장 출고', '#1b4fb0', '#eaf1ff'] };
+function impPalHtml(d) {
+  const P = impPallets(d); if (!P.length) return '';
+  const mkF = filters.impMk || '', cF = filters.impCont || '', sF = filters.impPalSt || '';
+  const L = P.filter(p => (!mkF || p.mark === mkF) && (!cF || p.cont === cF) && (!sF || p.st === sF));
+  const c = { wait: P.filter(p => p.st === 'wait').length, in: P.filter(p => p.st === 'in').length, out: P.filter(p => p.st === 'out').length };
+  const R = impRows(d), relOf = {}; R.forEach(r => { relOf[r.mk] = r; });
+  const sum = p => { const m = {}; p.lines.forEach(x => { const k = x.name + (x.fin ? ' ' + x.fin : ''); m[k] = (m[k] || 0) + (+x.qty || 0); }); return Object.keys(m).map(k => `${esc(k)} <b>${m[k]}</b>`).join(' · '); };
+  const rows = L.map(p => {
+    const s = IMP_PST[p.st], r = relOf[p.mark];
+    const warn = !p.self && p.st === 'wait' && r && !r.self && r.paidSt !== 'paid' && !r.rel;
+    const btn = p.st === 'wait'
+      ? (p.self ? `<button class="sb g" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'in')">입고 확인</button>` : `<button class="sb b" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'out')">현장 출고</button>`)
+      : `<button class="sb" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'wait')">취소</button>`;
+    return `<tr><td class="c"><input type="checkbox" class="ipal" value="${esc(p.key)}" data-self="${p.self ? 1 : 0}"></td>
+      <td class="nw" style="font-size:11px;color:var(--t3)">${esc(String(p.cont || '').slice(-7))}</td>
+      <td class="nw" style="font-weight:800;color:${p.self ? '#0F6E56' : '#1b4fb0'}">${esc(p.mark)}</td>
+      <td class="nw" style="font-weight:800">${esc(p.pal)}</td>
+      <td style="font-size:11.5px;max-width:420px">${sum(p)}</td>
+      <td class="r">${p.qty}</td>
+      <td style="font-size:11.5px;max-width:200px">${esc(p.sites.slice(0, 2).join(', '))}</td>
+      <td class="c"><span class="st" style="background:${s[2]};color:${s[1]}">${s[0]}</span>${p.at ? `<div style="font-size:10.5px;color:var(--t3)">${esc(String(p.at).slice(5))} ${esc(p.by || '')}</div>` : ''}${warn ? '<div style="font-size:10.5px;color:#c0341d">출고 허가 전</div>' : ''}</td>
+      <td class="c nw">${btn}</td></tr>`;
+  }).join('');
+  const chip = (k, lb, n) => `<button class="chip ${sF === k ? 'active' : ''}" style="font-size:12px;padding:3px 10px" onclick="filters.impPalSt='${k}';renderImp()">${lb} <b style="opacity:.7">${n}</b></button>`;
+  return `<div class="ih" id="imp-palst"><i class="ti ti-checklist"></i>파렛트 처리 <span style="font-weight:500;font-size:12px;color:var(--t3)">다우 파렛트 = 입고 확인 · 다른 업체 파렛트 = 부두에서 현장 출고</span></div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      ${chip('', '전체', P.length)}${chip('wait', '부두 대기', c.wait)}${chip('in', '입고 확인', c.in)}${chip('out', '현장 출고', c.out)}
+      <select onchange="filters.impMk=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">업체 전체</option>${[...new Set(P.map(p => p.mark))].map(m => `<option ${mkF === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      <select onchange="filters.impCont=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">컨테이너 전체</option>${(d.containers || []).map(x => `<option ${cF === x.no ? 'selected' : ''}>${esc(x.no)}</option>`).join('')}</select>
+      <span style="margin-left:auto;font-size:12px;color:var(--t2)">고른 파렛트 →</span>
+      <button class="sb g" onclick="impPalBulk('${d.id}','in')">입고 확인</button><button class="sb b" onclick="impPalBulk('${d.id}','out')">현장 출고</button><button class="sb" onclick="impPalBulk('${d.id}','wait')">부두 대기로</button>
+    </div>
+    <div class="iw" style="max-height:460px"><table class="it"><thead><tr><th><input type="checkbox" onchange="document.querySelectorAll('#pg-imp .ipal').forEach(c=>c.checked=this.checked)"></th><th>컨테이너</th><th>업체</th><th>파렛트</th><th>내용 (품목 · 장수)</th><th>수량</th><th>현장</th><th>상태</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="9" class="c" style="color:var(--t3)">해당 파렛트가 없습니다</td></tr>'}</tbody></table></div>`;
+}
+function impPalBulk(id, st) {
+  const ks = []; let skipped = 0;
+  document.querySelectorAll('#pg-imp .ipal:checked').forEach(c => {
+    const self = c.dataset.self === '1';
+    if (st === 'in' && !self) { skipped++; return; }
+    if (st === 'out' && self) { skipped++; return; }
+    ks.push(c.value);
+  });
+  if (!ks.length) { toast(skipped ? (st === 'in' ? '입고 확인은 다우(DW) 파렛트만 됩니다' : '현장 출고는 다른 업체 파렛트만 됩니다') : '파렛트를 먼저 고르세요'); return; }
+  if (skipped) toast(`${skipped}개는 ${st === 'in' ? '다른 업체 파렛트라' : '다우 파렛트라'} 빼고 처리합니다`);
+  impPalSet(id, ks, st);
+}
+async function impPalSet(id, keys, st) {
+  const d = impDoc(id); if (!d) return;
+  const P = impPallets(d), by = {}; P.forEach(p => { by[p.key] = p; });
+  if (st === 'out') {
+    const R = impRows(d), bad = [...new Set(keys.map(k => by[k] && by[k].mark).filter(Boolean))].filter(m => { const r = R.find(x => x.mk === m); return r && !r.self && !r.rel && r.paidSt !== 'paid'; });
+    if (bad.length && !confirm(`${bad.join(', ')} — 아직 입금 확인·출고 허가 전입니다.\n그래도 현장 출고로 체크할까요?`)) return;
+  }
+  const S = Object.assign({}, d.palSt || {});
+  keys.forEach(k => { if (st === 'wait') delete S[k]; else S[k] = { st: st, at: todayStr(), by: (me && me.name) || '' }; });
+  const patch = { palSt: S };
+  /* 다른 업체 파렛트가 다 현장 출고 → 그 업체 «운송 완료» 자동 */
+  if (st === 'out') {
+    const done = Object.assign({}, d.done || {}), d2 = Object.assign({}, d, { palSt: S });
+    [...new Set(keys.map(k => by[k] && by[k].mark).filter(Boolean))].forEach(m => { const c = impPalCount(d2, m); if (c.n && c.out === c.n && !done[m]) done[m] = { at: todayStr(), by: (me && me.name) || '', auto: 'pallet' }; });
+    patch.done = done;
+  }
+  try { await Store.update('appmeta', id, patch); Object.assign(d, patch); } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); return; }
+  toast(`${keys.length}개 파렛트 · ${IMP_PST[st][0]}`);
+  renderImp();
 }
