@@ -2656,8 +2656,26 @@ async function syncItemRestock(name) {
   if ((it.restockDate || '') !== d) { try { await Store.update('inventory', it.id, { restockDate: d }); } catch (e) { } }
 }
 /* 입고 등록 시: 해당 자재의 활성 예정입고를 완료 처리 + 미러 동기화 */
-async function clearRestocksOnIn(name) {
-  for (const r of restocksForItem(name)) { try { await Store.update('restocks', r.id, { done: true, doneDate: todayStr() }); } catch (e) { } }
+/* ★ 2026-12-14 사용자: "입고완료는 왜 이렇게 뜨는거지?" — 12/12 에 앞 컨테이너 물건을 입고했더니
+   아직 안 들어온 107번(12/15 입항)의 예정 입고까지 «입고 완료»가 됐다 (품목만 같으면 전부 완료하던 규칙).
+   → 수입 인보이스로 잡힌 예정 입고(impId)는: 그 선적 건 입고 화면에서 넣었거나,
+     입고일이 그 배 입항일(모르면 예상일) 이후이고 롯트가 그 배 롯트와 맞을 때만 완료한다. 나머지 예정 입고는 예전처럼 */
+async function clearRestocksOnIn(name, info) {
+  info = info || {};
+  for (const r of restocksForItem(name)) {
+    if (r.impId && info.impId !== r.impId) {
+      const d = (typeof impDoc === 'function') ? impDoc(r.impId) : null;
+      if (d) {
+        const arr = d.arrDate || impEta(d);
+        if (!info.date || !arr || info.date < impAddDays(arr, -1)) continue;   // 그 배가 들어오기 전 입고 → 다른 물건
+        const lots = new Set();
+        (d.lines || []).forEach(x => { const it = impInvMatch(x, d); if (it && it.id === r.itemId) String(x.lot || '').split(/\s*[\/,·]\s*/).forEach(l => { if (l) lots.add(l.trim().toUpperCase()); }); });
+        const mine = (info.lots || []).map(l => String(l || '').trim().toUpperCase()).filter(Boolean);
+        if (lots.size && mine.length && !mine.some(l => lots.has(l))) continue;   // 롯트가 다르면 다른 물건
+      }
+    }
+    try { await Store.update('restocks', r.id, { done: true, doneDate: todayStr() }); } catch (e) { }
+  }
   await syncItemRestock(name);
 }
 /* 재고 부족 판정 (가용재고 기준 안전재고) */
@@ -5118,7 +5136,7 @@ async function submitStock() {
   const newJang = (+it.jang || 0) + jang;
   await Store.update('inventory', it.id, { jang: newJang, lastInDate: date });
   await Store.add('transactions', { type: 'in', itemId: it.id, itemName: it.name, spec: it.spec, lot, patterns, jang, hebe, vendor, date, note, depot, by: me.name });
-  await clearRestocksOnIn(it.name);
+  await clearRestocksOnIn(it.name, { date: date, lots: [lot] });
   const conv = await activatePlannedHolds(it.name, newJang);
   const u = itemUnit(itemCat(it));
   toast(`입고 완료 · ${jang}${u}` + (ceramic ? ` (${hebe}㎡)` : '') + (conv ? ` · 예정홀딩 ${conv}건 활성화` : '')); closeModal();
@@ -5351,7 +5369,8 @@ async function bulkInSubmit() {
     for (const id in existById) { const g = existById[id]; if (g.add > 0) affected[g.it.name] = (+g.it.jang || 0) + g.add; }
     for (const nm in newByName) { const g = newByName[nm]; if (g.add > 0) affected[g.name] = g.add; }
     let convN = 0;
-    for (const nm in affected) { await clearRestocksOnIn(nm); convN += await activatePlannedHolds(nm, affected[nm]); }
+    const _rinf = {}; ok.forEach(r => { if (!(r.jang > 0)) return; const it = invFind(r.name, true, r.spec), nm = it ? it.name : r.name; const g = _rinf[nm] = _rinf[nm] || { date: '', lots: [], impId: _impDwAfter || '' }; if (r.date > g.date) g.date = r.date; if (r.lot) g.lots.push(r.lot); });
+    for (const nm in affected) { await clearRestocksOnIn(nm, _rinf[nm]); convN += await activatePlannedHolds(nm, affected[nm]); }
     const newCnt = Object.keys(newByName).length, inCnt = ok.filter(r => r.jang > 0).length;
     if (_impDwAfter) { try { await Store.update('appmeta', _impDwAfter, { dwIn: { at: todayStr(), by: (me && me.name) || '' } }); } catch (e) { } _impDwAfter = ''; }   // ★ 수입·통관 다우 물건 입고
     toast(`완료 · 신규품목 ${newCnt}종 · 입고 ${inCnt}건` + (convN ? ` · 예정홀딩 ${convN}건 활성화` : '')); closeModal();
@@ -27263,6 +27282,8 @@ async function impMakeBills(id, refit) {
 }
 
 /* ── 다우 물건 → 재고 입고 (엑셀 일괄 입고 미리보기로) ───────── */
+/* 줄 → 그 줄이 든 파렛트의 처리 상태 ('wait' | 'in' | 'out') */
+function impLinePalSt(d) { const m = new Map(); impPallets(d).forEach(p => p.lines.forEach(x => m.set(x, p.st))); return m; }
 function impDwStockLines(d) {
   return (d.lines || []).filter(x => x.mark === 'DW' && x.qty > 0 && x.t > 0 && x.t <= 30 && x.w >= 500 && x.l >= 500 && !/샘플|SAMPLE/i.test(x.name) && !/^P-\d/.test(x.part || ''));
 }
@@ -27294,18 +27315,18 @@ function impInvMatch(x, d) {
    · 재고에 없는 이름만 «새 품목»으로 표시 — 기본은 빼 두고, 넣을지 사람이 고른다 */
 function _impNormFin(s) { return String(s || '').replace(/[\s()]/g, '').toLowerCase(); }
 function impDwGroups(d) {
-  const G = [], by = {};
+  const G = [], by = {}, ps = impLinePalSt(d);
   impDwStockLines(d).forEach(x => {
-    const it = impInvMatch(x, d), lot = String(x.lot || '').trim();
-    const key = (it ? it.id : '?' + impLineKey(x)) + '|' + lot;
+    const it = impInvMatch(x, d), lot = String(x.lot || '').trim(), out = ps.get(x) === 'out';
+    const key = (it ? it.id : '?' + impLineKey(x)) + '|' + lot + (out ? '|out' : '');
     let g = by[key];
-    if (!g) { g = by[key] = { key, it, name: x.name, fin: x.fin || '', t: x.t, spec: `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`, lot, qty: 0, pals: [], pats: [] }; G.push(g); }
+    if (!g) { g = by[key] = { key, it, out, name: x.name, fin: x.fin || '', t: x.t, spec: `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`, lot, qty: 0, pals: [], pats: [] }; G.push(g); }
     g.qty += x.qty;
     if (x.pallet && g.pals.indexOf(x.pallet) < 0) g.pals.push(x.pallet);
     if (x.pat && g.pats.indexOf(x.pat) < 0) g.pats.push(x.pat);
   });
-  const lotsOf = {}; G.forEach(g => { const k = g.it ? g.it.id : g.name; lotsOf[k] = (lotsOf[k] || 0) + 1; });
-  G.forEach(g => { g.nLots = lotsOf[g.it ? g.it.id : g.name]; const nm = g.it ? _impNormFin(g.it.name) : ''; g.finDiff = !!(g.it && g.fin && /\(/.test(g.it.name) && nm.indexOf(_impNormFin(g.fin)) < 0); });
+  const lotsOf = {}; G.forEach(g => { if (g.out) return; const k = g.it ? g.it.id : g.name; lotsOf[k] = (lotsOf[k] || 0) + 1; });
+  G.forEach(g => { g.nLots = g.out ? 1 : lotsOf[g.it ? g.it.id : g.name]; const nm = g.it ? _impNormFin(g.it.name) : ''; g.finDiff = !!(g.it && g.fin && /\(/.test(g.it.name) && nm.indexOf(_impNormFin(g.fin)) < 0); });
   G.sort((a, b) => String(a.it ? a.it.name : a.name).localeCompare(String(b.it ? b.it.name : b.name)) || a.lot.localeCompare(b.lot));
   return G;
 }
@@ -27329,7 +27350,7 @@ function impDwStockIn(id) {
     const g = G[u.gi], itemKey = g.it ? g.it.id : g.name, first = itemKey !== prevItem && u.k === 0; if (u.k === 0) prevItem = itemKey;
     const yellow = g.nLots > 1 || g.split;
     return `<tr style="${yellow ? 'background:#fffbea' : ''}">
-      <td style="${td};text-align:center">${u.k === 0 ? `<input type="checkbox" class="idw-on" data-i="${u.gi}" ${g.it ? 'checked' : ''}>` : ''}</td>
+      <td style="${td};text-align:center">${u.k === 0 ? `<input type="checkbox" class="idw-on" data-i="${u.gi}" ${g.it && !g.out ? 'checked' : ''}>` : ''}${u.k === 0 && g.out ? '<div style="font-size:10px;color:#1b4fb0;font-weight:700;white-space:nowrap">현장 출고</div>' : ''}</td>
       <td style="${td};white-space:nowrap;font-weight:${first ? 700 : 400};color:${first ? 'var(--t1)' : 'var(--t3)'}">${first ? esc(g.name) : '〃'}<span style="font-size:11px;color:var(--t3)"> ${esc(g.fin)}</span></td>
       <td style="${td}">${g.it ? `${first ? `<b>${esc(g.it.name)}</b>` : '<span style="color:var(--t3)">〃</span>'}${first && g.finDiff ? `<div style="font-size:10.5px;color:#8a5a00">마감 다름 — 기존 품목 그대로 입고 (이름·마감 안 바꿈)</div>` : ''}` : '<span style="color:#c0341d;font-weight:700">재고에 없음 → 새 품목</span>'}</td>
       <td style="${td};white-space:nowrap">${esc(u.lot || '(롯트 없음)')}${g.split ? ` <span style="font-size:10.5px;color:#c0341d;font-weight:700">한 파렛트 롯트 ${u.n}개</span>` : (g.nLots > 1 ? ` <span style="font-size:10.5px;color:#8a5a00;font-weight:700">롯트 ${g.nLots}개</span>` : '')}</td>
@@ -27340,6 +27361,7 @@ function impDwStockIn(id) {
   openModal(`<div class="sheet-h"><h3><i class="ti ti-package-import"></i>다우 물건 입고 확인 · ${esc(d.no || d.blNo || '')}</h3><button class="x" onclick="closeModal()">×</button></div>
     <div style="font-size:12.5px;color:var(--t2);background:var(--soft);border-radius:9px;padding:8px 11px;margin-bottom:8px;line-height:1.7">
       롯트마다 <b>실제 들어온 장수</b>를 확인해 주세요 — 다르면 «입고 수량»을 고치면 됩니다.<br>
+      ${G.some(g => g.out) ? `<b style="color:#1b4fb0">«현장 출고» 표시 줄</b>은 부두에서 바로 현장으로 나간 파렛트라 기본으로 빠져 있습니다 (재고에 넣으려면 체크).<br>` : ''}
       ${multi ? `<b style="color:#8a5a00">노란 줄 = 롯트가 여러 개</b> — 롯트별로 따로 입고됩니다. <b style="color:#c0341d">한 파렛트에 롯트가 섞인 줄은 롯트마다 장수를 넣어야</b> 입고할 수 있습니다.<br>` : ''}
       같은 이름의 재고 품목이 있으면 <b>마감이 달라도 그 품목에 그대로</b> 넣습니다 (품목 이름·마감은 바꾸지 않음).${nNew ? `<br><b style="color:#c0341d">재고에 없는 ${nNew}줄</b>은 기본으로 빠져 있습니다 — 새 품목으로 만들려면 체크하세요 (아니면 «예정 입고» 표에서 재고 품목을 먼저 이어 주세요).` : ''}</div>
     <div style="overflow:auto;max-height:55vh;border:1px solid #dfe3ea;border-radius:8px"><table style="width:100%;border-collapse:collapse"><thead><tr>
@@ -27400,8 +27422,9 @@ let _impDwAfter = '';
    · 실제 입고(엑셀 일괄 입고)를 하면 기존 규칙대로 예정 입고가 완료 처리된다 */
 function impEta(d) { return d.arrDate || (d.etd ? impAddDays(d.etd, 7) : ''); }
 function impRestockPlan(d) {
-  const m = {};
-  impDwStockLines(d).forEach(x => {
+  const m = {}, ps = impLinePalSt(d);
+  impDwStockLines(d).filter(x => ps.get(x) !== 'out').forEach(x => {   // ★ 현장으로 바로 나간 파렛트는 재고로 안 들어온다
+
     const it = impInvMatch(x, d), key = it ? it.id : '?' + impLineKey(x);
     const g = m[key] = m[key] || { it: it, key: impLineKey(x), name: x.name, t: x.t, spec: `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t}`, qty: 0 };
     g.qty += x.qty;
@@ -27683,7 +27706,7 @@ function impPalHtml(d) {
     const s = IMP_PST[p.st], r = relOf[p.mark];
     const warn = !p.self && p.st === 'wait' && r && !r.self && r.paidSt !== 'paid' && !r.rel;
     const btn = p.st === 'wait'
-      ? (p.self ? `<button class="sb g" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'in')">입고 확인</button>` : `<button class="sb b" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'out')">현장 출고</button>`)
+      ? (p.self ? `<button class="sb g" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'in')">입고 확인</button> ` : '') + `<button class="sb b" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'out')">현장 출고</button>`
       : `<button class="sb" onclick="impPalSet('${d.id}',['${esc(p.key)}'],'wait')">취소</button>`;
     return `<tr><td class="c"><input type="checkbox" class="ipal" value="${esc(p.key)}" data-self="${p.self ? 1 : 0}"></td>
       <td class="nw" style="font-size:11px;color:var(--t3)">${esc(String(p.cont || '').slice(-7))}</td>
@@ -27696,7 +27719,7 @@ function impPalHtml(d) {
       <td class="c nw">${btn}</td></tr>`;
   }).join('');
   const chip = (k, lb, n) => `<button class="chip ${sF === k ? 'active' : ''}" style="font-size:12px;padding:3px 10px" onclick="filters.impPalSt='${k}';renderImp()">${lb} <b style="opacity:.7">${n}</b></button>`;
-  return `<div class="ih" id="imp-palst"><i class="ti ti-checklist"></i>파렛트 처리 <span style="font-weight:500;font-size:12px;color:var(--t3)">다우 파렛트 = 입고 확인 · 다른 업체 파렛트 = 부두에서 현장 출고</span></div>
+  return `<div class="ih" id="imp-palst"><i class="ti ti-checklist"></i>파렛트 처리 <span style="font-weight:500;font-size:12px;color:var(--t3)">다우 파렛트 = 입고 확인 또는 현장 출고 · 다른 업체 파렛트 = 부두에서 현장 출고</span></div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
       ${chip('', '전체', P.length)}${chip('wait', '부두 대기', c.wait)}${chip('in', '입고 확인', c.in)}${chip('out', '현장 출고', c.out)}
       <select onchange="filters.impMk=this.value;renderImp()" style="font-size:12.5px;padding:3px 6px;border:1px solid var(--bd2);border-radius:6px"><option value="">업체 전체</option>${[...new Set(P.map(p => p.mark))].map(m => `<option ${mkF === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
@@ -27712,11 +27735,10 @@ function impPalBulk(id, st) {
   document.querySelectorAll('#pg-imp .ipal:checked').forEach(c => {
     const self = c.dataset.self === '1';
     if (st === 'in' && !self) { skipped++; return; }
-    if (st === 'out' && self) { skipped++; return; }
     ks.push(c.value);
   });
-  if (!ks.length) { toast(skipped ? (st === 'in' ? '입고 확인은 다우(DW) 파렛트만 됩니다' : '현장 출고는 다른 업체 파렛트만 됩니다') : '파렛트를 먼저 고르세요'); return; }
-  if (skipped) toast(`${skipped}개는 ${st === 'in' ? '다른 업체 파렛트라' : '다우 파렛트라'} 빼고 처리합니다`);
+  if (!ks.length) { toast(skipped ? '입고 확인은 다우(DW) 파렛트만 됩니다' : '파렛트를 먼저 고르세요'); return; }
+  if (skipped) toast(`${skipped}개는 다른 업체 파렛트라 빼고 처리합니다`);
   impPalSet(id, ks, st);
 }
 async function impPalSet(id, keys, st) {
@@ -27736,6 +27758,7 @@ async function impPalSet(id, keys, st) {
     patch.done = done;
   }
   try { await Store.update('appmeta', id, patch); Object.assign(d, patch); } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); return; }
+  if (keys.some(k => by[k] && by[k].self)) { try { await impRestockSync(d); } catch (e) { } }   // ★ 다우 파렛트를 현장으로 바로 보내면 예정 입고에서 빠진다 (되돌리면 다시)
   toast(`${keys.length}개 파렛트 · ${IMP_PST[st][0]}`);
   renderImp();
 }
