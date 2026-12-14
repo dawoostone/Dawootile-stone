@@ -4597,7 +4597,7 @@ function renderStock() {
       <button class="btn" style="flex:1" onclick="openCustVisibility()" title="고객 재고 조회에 보일 품목 고르기"><i class="ti ti-eye-cog"></i>고객 노출</button>
     </div>
     ${(() => { let n = 0; try { n = smpBadgeN(); } catch (e) { } return `<button class="btn btn-block" style="margin-bottom:9px;border-color:${n ? '#e8a99f' : 'var(--bd2)'};color:${n ? '#c0341d' : 'var(--t2)'};font-weight:700" onclick="filters.smp=true;renderStock()"><i class="ti ti-color-swatch"></i>샘플 관리 · 택배 접수${n ? ` · 부족 <b>${n}</b>` : ''}</button>`; })()}
-    ${(() => { const n = ordBadgeN(); return `<button class="btn btn-block" style="margin-bottom:12px;border-color:${n ? '#e8a99f' : 'var(--bd2)'};color:${n ? '#c0341d' : 'var(--t2)'};font-weight:700" onclick="filters.ordPlan=true;renderStock()"><i class="ti ti-shopping-cart"></i>세라믹 주문 추천 (수요일 주문용)${n ? ` · 주문 필요 <b>${n}</b>품목` : ' · 이번 주 주문할 품목 없음'}</button>`; })()}
+    ${(() => { const n = ordBadgeN(); return `<button class="btn btn-block" style="margin-bottom:12px;border-color:${n ? '#e8a99f' : 'var(--bd2)'};color:${n ? '#c0341d' : 'var(--t2)'};font-weight:700" onclick="filters.ordPlan=true;renderStock()"><i class="ti ti-shopping-cart"></i>주문 추천 (세라믹 · 외벽타일 · GABO)${n ? ` · 세라믹 주문 필요 <b>${n}</b>품목` : ' · 이번 주 세라믹 주문할 품목 없음'}</button>`; })()}
     ${depotSummaryHtml()}
     <div class="search-box">
       <i class="ti ti-search"></i>
@@ -27535,7 +27535,16 @@ function ordBookMatch(i, inQ) {
   const q = inQ || [];
   return { on: q.length > 0 && q.some(x => x === 5 || x === 6) && !q.some(x => x % 11 === 0), guess: true };
 }
-function ordUnit(i, bm) { const t = ordThick(i); if (t && t <= 6.5) return 28; if (t > 13) return 1; return bm ? 'bm' : 11; }
+/* ★ 2026-12-14 — 사용자: *"세라믹 주문 추천에 외벽타일도 섞여있는데 세라믹은 세라믹대로 외벽타일은 외벽타일대로 가보는 가보대로 봐야됨"*
+   품목을 세 묶음으로 나눠 따로 본다 (화면 위 칸으로 고름). 홈 알림·재고 화면 숫자는 세라믹 기준 그대로. */
+const ORD_GROUPS = ['세라믹', '외벽타일', 'GABO'];
+function ordGroupOf(i) {
+  const c = itemCat(i);
+  if (c === '외벽타일') return '외벽타일';
+  if (/GABO/i.test(c)) return 'GABO';
+  return catIsCeramicLike(c) ? '세라믹' : '';
+}
+function ordUnit(i, bm) { if (ordGroupOf(i) === 'GABO') return 1; const t = ordThick(i); if (t && t <= 6.5) return 28; if (t > 13) return 1; return bm ? 'bm' : 11; }
 function ordRound(need, unit) {
   if (need <= 0) return 0;
   if (unit === 'bm') { for (let n = need; n < need + 12; n++) { for (let a = 0; a * 5 <= n; a++) if ((n - a * 5) % 6 === 0) return n; } return need; }
@@ -27543,7 +27552,8 @@ function ordRound(need, unit) {
 }
 function ordUnitTxt(u) { return u === 'bm' ? '5/6' : String(u); }
 function ordNextWed() { const d = new Date(todayStr() + 'T00:00:00'); const add = (3 - d.getDay() + 7) % 7; d.setDate(d.getDate() + add); return _ymd(d); }
-function ordRows() {
+function ordRows(group) {
+  const G = group || '세라믹';
   const C = ordCfg(), W = C.weeks;
   const t0 = new Date(todayStr() + 'T00:00:00').getTime(), DAY = 86400000;
   const outW = new Map(), inQ = new Map(), lastOut = new Map();
@@ -27557,11 +27567,11 @@ function ordRows() {
     let a = outW.get(k); if (!a) { a = new Array(W).fill(0); outW.set(k, a); }
     a[w] += (+t.jang || 0);
   });
-  return (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i)) && !isHalfMat(i.name) && !/샘플|SAMPLE/i.test(i.name)).map(i => {
+  return (state.inventory || []).filter(i => ordGroupOf(i) === G && !isHalfMat(i.name) && !/샘플|SAMPLE/i.test(i.name)).map(i => {
     const k = stockKeyOf(i), ws = outW.get(k) || new Array(W).fill(0);
     const tot = ws.reduce((a, b) => a + b, 0), avg = tot / W, sd = Math.sqrt(ws.reduce((a, b) => a + (b - avg) * (b - avg), 0) / W);
     const avail = availJang(i), plan = plannedJangFor(i.name), pos = avail + plan;
-    const bm = ordBookMatch(i, inQ.get(k)), unit = ordUnit(i, bm.on);
+    const bm = G === '세라믹' ? ordBookMatch(i, inQ.get(k)) : { on: false, guess: false }, unit = ordUnit(i, bm.on);
     const rop = avg > 0 ? Math.ceil(avg * C.cover + C.sdK * sd) : 0, mx = avg > 0 ? Math.ceil(avg * C.maxWeeks) : 0;
     let st = '충분', rec = 0;
     if (avg <= 0) st = (+i.jang || 0) > 0 ? '안 나감' : '-';
@@ -27579,7 +27589,9 @@ const ORD_ORDER = { '주문': 0, '검토': 1, '과다': 2, '충분': 3, '안 나
 function renderOrdPlan() {
   const pg = el('pg-stock'); if (!pg) return;
   try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1500px'; } catch (e) { }
-  const C = ordCfg(), all = ordRows();
+  const G = ORD_GROUPS.indexOf(filters.ordG) >= 0 ? filters.ordG : '세라믹';
+  const C = ordCfg(), all = ordRows(G);
+  const gN = {}; ORD_GROUPS.forEach(g => { gN[g] = g === G ? all.filter(r => r.st === '주문').length : ordRows(g).filter(r => r.st === '주문').length; });
   const f = filters.ordF || '주문', q = String(filters.ordQ || '').trim().toLowerCase();
   const cnt = s => all.filter(r => r.st === s).length;
   let list = all.filter(r => (f === '전체' ? r.st !== '-' : r.st === f) && (!q || (r.i.name + ' ' + (r.i.spec || '')).toLowerCase().indexOf(q) >= 0));
@@ -27610,12 +27622,13 @@ function renderOrdPlan() {
       <td class="c"><span class="st" style="background:${c[1]};color:${c[0]}">${r.st}</span>${r.st === '안 나감' && r.last ? `<div style="font-size:10px;color:var(--t3)">마지막 ${esc(r.last.slice(2))}</div>` : ''}</td></tr>`;
   }).join('');
   pg.innerHTML = `${IMP_CSS.replace(/#pg-imp/g, '#pg-stock')}
-    <div class="ph"><div><h2><i class="ti ti-shopping-cart"></i>세라믹 주문 추천</h2><p>최근 출고로 계산한 안전재고 · 가용 + 예정 입고 · 매주 수요일 주문용</p></div>
+    <div class="ph"><div><h2><i class="ti ti-shopping-cart"></i>${G} 주문 추천</h2><p>최근 출고로 계산한 안전재고 · 가용 + 예정 입고 · 매주 수요일 주문용</p></div>
       <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="filters.ordPlan=false;renderStock()"><i class="ti ti-arrow-left"></i>재고</button>
       <button class="btn btn-sm" onclick="ordXls()"><i class="ti ti-file-spreadsheet"></i>엑셀</button>
       <button class="btn btn-pri btn-sm" onclick="ordRegister()"><i class="ti ti-truck-delivery"></i>주문함 → 예정 입고 등록</button></div></div>
+    <div style="display:flex;gap:6px;margin-bottom:10px">${ORD_GROUPS.map(g => `<button class="btn btn-sm ${g === G ? 'btn-pri' : ''}" onclick="filters.ordG='${g}';renderStock()">${g}${gN[g] ? ` <b style="color:${g === G ? '#fff' : '#c0341d'}">· 주문 ${gN[g]}</b>` : ''}</button>`).join('')}</div>
     <div class="iw"><table class="it"><tbody><tr>
-      <td style="background:#fdecea;width:25%"><div style="font-size:11.5px;color:#c0341d;font-weight:700">${+wt[1]}/${+wt[2]} (수) 주문 추천</div><div style="font-size:20px;font-weight:800;color:#c0341d">${ordList.length}품목</div><div style="font-size:12px">12T ${t12}장 (${(t12 / 22).toFixed(1)}파렛트)${t6 ? ` · 6T ${t6}장 (${(t6 / 56).toFixed(1)}파렛트)` : ''}${tOth ? ` · 기타 ${tOth}장` : ''}</div></td>
+      <td style="background:#fdecea;width:25%"><div style="font-size:11.5px;color:#c0341d;font-weight:700">${+wt[1]}/${+wt[2]} (수) 주문 추천</div><div style="font-size:20px;font-weight:800;color:#c0341d">${ordList.length}품목</div><div style="font-size:12px">${G === '세라믹' ? `12T ${t12}장 (${(t12 / 22).toFixed(1)}파렛트)${t6 ? ` · 6T ${t6}장 (${(t6 / 56).toFixed(1)}파렛트)` : ''}${tOth ? ` · 기타 ${tOth}장` : ''}` : `합계 ${t12 + t6 + tOth}${G === 'GABO' ? '개' : '장'}`}</div></td>
       <td style="background:#fff4d6;width:25%"><div style="font-size:11.5px;color:#8a5a00;font-weight:700">과다 (최대 ${C.maxWeeks}주치 초과)</div><div style="font-size:20px;font-weight:800;color:#8a5a00">${over.length}품목</div><div style="font-size:12px">넘는 양 ${fmtWon(overQ)}장</div></td>
       <td style="background:#eef1f5;width:25%"><div style="font-size:11.5px;color:#5b6472;font-weight:700">안 나감 (${C.weeks}주 출고 0)</div><div style="font-size:20px;font-weight:800;color:#5b6472">${dead.length}품목</div><div style="font-size:12px">재고 ${fmtWon(deadQ)}장</div></td>
       <td style="width:25%;font-size:12px;line-height:1.9">계산 기간 최근 ${num('weeks', C.weeks)}주<br>주문점 = 주평균 × ${num('cover', C.cover)}주 + 표준편차 × ${num('sdK', C.sdK)}<br>최대 = 주평균 × ${num('maxWeeks', C.maxWeeks)}주</td>
@@ -27633,7 +27646,7 @@ function renderOrdPlan() {
 }
 async function ordBmSet(id, on) { try { await Store.update('inventory', id, { bookMatch: !!on }); const it = (state.inventory || []).find(i => i.id === id); if (it) it.bookMatch = !!on; } catch (e) { toast('저장 실패'); } renderStock(); }
 function _ordPicked() {
-  const rows = ordRows(), by = {}; rows.forEach(r => { by[r.i.id] = r; });
+  const rows = ordRows(filters.ordG || '세라믹'), by = {}; rows.forEach(r => { by[r.i.id] = r; });
   const out = [];
   document.querySelectorAll('#pg-stock .ord-q').forEach(inp => { const r = by[inp.dataset.id], n = parseInt(String(inp.value).replace(/[^\d]/g, ''), 10) || 0; if (r && n > 0) out.push({ r, n }); });
   return out;
@@ -27644,7 +27657,7 @@ function ordXls() {
   const aoa = [['품목', '규격', '두께', '북매치', '주문 수량', '가용', '예정 입고', '주평균', '버티는 주']].concat(P.map(({ r, n }) => [r.i.name, r.i.spec || '', r.thick ? r.thick + 'T' : '', r.bm.on ? 'O' : '', n, r.avail, r.plan || '', +r.avg.toFixed(1), r.cover == null ? '' : +r.cover.toFixed(1)]));
   const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 26 }, { wch: 16 }, { wch: 6 }, { wch: 6 }, { wch: 9 }, { wch: 7 }, { wch: 9 }, { wch: 7 }, { wch: 9 }];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '주문');
-  XLSX.writeFile(wb, '세라믹주문_' + ordNextWed() + '.xlsx');
+  XLSX.writeFile(wb, (filters.ordG || '세라믹') + '주문_' + ordNextWed() + '.xlsx');
 }
 async function ordRegister() {
   if (_busy) return;
