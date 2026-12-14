@@ -2987,6 +2987,7 @@ function renderHome() {
 
   el('pg-home').innerHTML = `
     <div class="ph"><div><h2><i class="ti ti-layout-dashboard"></i>주요 현황</h2><p>${new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })} 기준 · 실시간 공유</p></div></div>
+    ${ordHomeBanner()}
 
     <div class="card">
       <div class="card-h"><h3><i class="ti ti-bolt"></i>빠른 작업</h3></div>
@@ -27529,3 +27530,23 @@ async function ordRegister() {
   finally { setTimeout(() => { _busy = false; }, 600); }
 }
 function ordBadgeN() { try { return ordRows().filter(r => r.st === '주문').length; } catch (e) { return 0; } }
+/* ★ 12-13 홈 알림 — 매주 화요일(과 주문하는 수요일)에 «이번 주 주문 추천» 띄우기 (사용자: "ㅇ" — 화요일 홈 알림 제안에 동의)
+   그 주에 «주문함 → 예정 입고 등록»을 했으면 «등록 완료»로 바뀐다 */
+function ordHomeBanner() {
+  try {
+    if (isRestrictedRole && isRestrictedRole()) return '';
+    if (typeof tabAllowed === 'function' && !tabAllowed('stock')) return '';
+    const day = new Date(todayStr() + 'T00:00:00').getDay();
+    if (day !== 2 && day !== 3) return '';
+    const wed = ordNextWed(), wt = wed.split('-');
+    const done = (state.restocks || []).filter(r => r.ordPlan && String(r.note || '') === '주문 ' + wed.slice(5));
+    const R = ordRows(), o = R.filter(r => r.st === '주문'), ck = R.filter(r => r.st === '검토').length, ov = R.filter(r => r.st === '과다').length;
+    const q12 = o.filter(r => r.thick > 6.5 && r.thick <= 13).reduce((a, r) => a + r.rec, 0), q6 = o.filter(r => r.thick && r.thick <= 6.5).reduce((a, r) => a + r.rec, 0);
+    const go2 = `go('stock');filters.ordPlan=true;filters.ordF='주문';renderStock()`;
+    if (done.length) return `<div class="card" style="border:1.5px solid #b9e3cf;background:#f2fbf6;cursor:pointer" onclick="${go2}"><div style="display:flex;align-items:center;gap:10px"><i class="ti ti-circle-check" style="font-size:22px;color:#0F6E56"></i><div><b style="color:#0F6E56">${+wt[1]}/${+wt[2]} (수) 세라믹 주문 등록 완료</b><div style="font-size:12.5px;color:var(--t2)">${done.length}품목 · ${done.reduce((a, r) => a + (+r.jang || 0), 0)}장 예정 입고로 잡혀 있습니다</div></div></div></div>`;
+    return `<div class="card" style="border:1.5px solid #e8a99f;background:#fff6f4;cursor:pointer" onclick="${go2}"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><i class="ti ti-shopping-cart" style="font-size:22px;color:#c0341d"></i>
+      <div style="flex:1;min-width:200px"><b style="color:#c0341d">${+wt[1]}/${+wt[2]} (수) 세라믹 주문 — 주문 추천 ${o.length}품목</b>
+      <div style="font-size:12.5px;color:var(--t2)">12T ${q12}장 (${(q12 / 22).toFixed(1)}파렛트)${q6 ? ` · 6T ${q6}장` : ''}${ck ? ` · 검토 ${ck}` : ''}${ov ? ` · 과다 ${ov}` : ''}</div></div>
+      <span class="btn btn-sm" style="color:#c0341d;border-color:#e8a99f">주문 리스트 보기 <i class="ti ti-chevron-right"></i></span></div></div>`;
+  } catch (e) { return ''; }
+}
