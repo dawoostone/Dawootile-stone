@@ -27306,48 +27306,75 @@ function impDwGroups(d) {
 function impDwStockIn(id) {
   const d = impDoc(id); if (!d) return;
   const G = impDwGroups(d); if (!G.length) { toast('입고할 다우 판재가 없습니다'); return; }
-  window._impDwG = { id: d.id, G: G };
-  const multi = G.filter(g => g.nLots > 1).length, nNew = G.filter(g => !g.it).length;
+  /* 한 줄에 롯트가 여러 개 적힌 경우(«X26E053/X26C051/X26E052») — 롯트마다 수량을 따로 넣게 칸을 나눈다 */
+  const U = [];
+  G.forEach((g, gi) => {
+    const lots = String(g.lot || '').split(/\s*[\/,·]\s*/).map(x => x.trim()).filter(Boolean);
+    g.split = lots.length > 1;
+    if (g.split) lots.forEach((lt, k) => U.push({ gi, lot: lt, def: '', k, n: lots.length }));
+    else U.push({ gi, lot: g.lot, def: g.qty, k: 0, n: 1 });
+  });
+  window._impDwG = { id: d.id, G: G, U: U };
+  const multi = G.filter(g => g.nLots > 1 || g.split).length, nNew = G.filter(g => !g.it).length;
   const th = 'padding:6px 7px;border:1px solid #dfe3ea;background:#f3f5f8;white-space:nowrap;font-size:12px';
   const td = 'padding:5px 7px;border:1px solid #e6e9ef;font-size:12.5px;vertical-align:middle';
   let prevItem = '';
-  const rows = G.map((g, i) => {
-    const itemKey = g.it ? g.it.id : g.name, first = itemKey !== prevItem; prevItem = itemKey;
-    return `<tr style="${g.nLots > 1 ? 'background:#fffbea' : ''}">
-      <td style="${td};text-align:center"><input type="checkbox" class="idw-on" data-i="${i}" ${g.it ? 'checked' : ''}></td>
+  const rows = U.map((u, ui) => {
+    const g = G[u.gi], itemKey = g.it ? g.it.id : g.name, first = itemKey !== prevItem && u.k === 0; if (u.k === 0) prevItem = itemKey;
+    const yellow = g.nLots > 1 || g.split;
+    return `<tr style="${yellow ? 'background:#fffbea' : ''}">
+      <td style="${td};text-align:center">${u.k === 0 ? `<input type="checkbox" class="idw-on" data-i="${u.gi}" ${g.it ? 'checked' : ''}>` : ''}</td>
       <td style="${td};white-space:nowrap;font-weight:${first ? 700 : 400};color:${first ? 'var(--t1)' : 'var(--t3)'}">${first ? esc(g.name) : '〃'}<span style="font-size:11px;color:var(--t3)"> ${esc(g.fin)}</span></td>
-      <td style="${td}">${g.it ? `${first ? `<b>${esc(g.it.name)}</b>` : '<span style="color:var(--t3)">〃</span>'}${first && g.finDiff ? `<div style="font-size:10.5px;color:#8a5a00">마감 다름 — 기존 품목 그대로 입고 (이름·마감 안 바꿈)</div>` : ''}` : '<span class="bad" style="color:#c0341d;font-weight:700">재고에 없음 → 새 품목</span>'}</td>
-      <td style="${td};white-space:nowrap">${esc(g.lot || '(롯트 없음)')}${g.nLots > 1 ? ` <span style="font-size:10.5px;color:#8a5a00;font-weight:700">롯트 ${g.nLots}개</span>` : ''}</td>
-      <td style="${td};font-size:11.5px">${esc(g.pals.join(', '))}${g.pats.length ? `<div style="color:var(--t3)">${esc(g.pats.join(' '))}</div>` : ''}</td>
-      <td style="${td};text-align:right">${g.qty}</td>
-      <td style="${td};text-align:center"><input class="idw-q" data-i="${i}" inputmode="numeric" value="${g.qty}" oninput="this.style.borderColor=(+this.value!==${g.qty})?'#c0341d':''" style="width:56px;font-size:13px;font-weight:800;text-align:center;padding:3px;border:1.5px solid var(--bd2);border-radius:6px"></td></tr>`;
+      <td style="${td}">${g.it ? `${first ? `<b>${esc(g.it.name)}</b>` : '<span style="color:var(--t3)">〃</span>'}${first && g.finDiff ? `<div style="font-size:10.5px;color:#8a5a00">마감 다름 — 기존 품목 그대로 입고 (이름·마감 안 바꿈)</div>` : ''}` : '<span style="color:#c0341d;font-weight:700">재고에 없음 → 새 품목</span>'}</td>
+      <td style="${td};white-space:nowrap">${esc(u.lot || '(롯트 없음)')}${g.split ? ` <span style="font-size:10.5px;color:#c0341d;font-weight:700">한 파렛트 롯트 ${u.n}개</span>` : (g.nLots > 1 ? ` <span style="font-size:10.5px;color:#8a5a00;font-weight:700">롯트 ${g.nLots}개</span>` : '')}</td>
+      <td style="${td};font-size:11.5px">${u.k === 0 ? esc(g.pals.join(', ')) + (g.pats.length ? `<div style="color:var(--t3)">${esc(g.pats.join(' '))}</div>` : '') : ''}</td>
+      <td style="${td};text-align:right">${g.split ? (u.k === 0 ? `합계 ${g.qty}` : '') : g.qty}</td>
+      <td style="${td};text-align:center"><input class="idw-q" data-u="${ui}" inputmode="numeric" value="${u.def}" placeholder="${g.split ? '장수' : ''}" oninput="impDwSum()" style="width:56px;font-size:13px;font-weight:800;text-align:center;padding:3px;border:1.5px solid ${g.split ? '#c0341d' : 'var(--bd2)'};border-radius:6px">${g.split && u.k === u.n - 1 ? `<div class="idw-sum" data-g="${u.gi}" style="font-size:10.5px;color:#c0341d">롯트별 합 0 / ${g.qty}</div>` : ''}</td></tr>`;
   }).join('');
   openModal(`<div class="sheet-h"><h3><i class="ti ti-package-import"></i>다우 물건 입고 확인 · ${esc(d.no || d.blNo || '')}</h3><button class="x" onclick="closeModal()">×</button></div>
     <div style="font-size:12.5px;color:var(--t2);background:var(--soft);border-radius:9px;padding:8px 11px;margin-bottom:8px;line-height:1.7">
       롯트마다 <b>실제 들어온 장수</b>를 확인해 주세요 — 다르면 «입고 수량»을 고치면 됩니다.<br>
-      ${multi ? `<b style="color:#8a5a00">노란 줄 = 같은 품목에 롯트가 여러 개</b> — 롯트별로 따로 입고됩니다.<br>` : ''}
+      ${multi ? `<b style="color:#8a5a00">노란 줄 = 롯트가 여러 개</b> — 롯트별로 따로 입고됩니다. <b style="color:#c0341d">한 파렛트에 롯트가 섞인 줄은 롯트마다 장수를 넣어야</b> 입고할 수 있습니다.<br>` : ''}
       같은 이름의 재고 품목이 있으면 <b>마감이 달라도 그 품목에 그대로</b> 넣습니다 (품목 이름·마감은 바꾸지 않음).${nNew ? `<br><b style="color:#c0341d">재고에 없는 ${nNew}줄</b>은 기본으로 빠져 있습니다 — 새 품목으로 만들려면 체크하세요 (아니면 «예정 입고» 표에서 재고 품목을 먼저 이어 주세요).` : ''}</div>
     <div style="overflow:auto;max-height:55vh;border:1px solid #dfe3ea;border-radius:8px"><table style="width:100%;border-collapse:collapse"><thead><tr>
       <th style="${th}">입고</th><th style="${th}">인보이스 품목 · 마감</th><th style="${th}">재고 품목</th><th style="${th}">롯트</th><th style="${th}">파렛트 · 패턴</th><th style="${th}">인보이스</th><th style="${th}">입고 수량</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div style="font-size:12px;color:var(--t2);margin:8px 0">입고일 <input type="date" id="idw-date" value="${todayStr()}" style="font-size:12.5px;padding:3px 5px;border:1px solid var(--bd2);border-radius:6px"> · ${G.length}줄 · 인보이스 합계 ${G.reduce((a, g) => a + g.qty, 0)}장</div>
+    <div style="font-size:12px;color:var(--t2);margin:8px 0">입고일 <input type="date" id="idw-date" value="${todayStr()}" style="font-size:12.5px;padding:3px 5px;border:1px solid var(--bd2);border-radius:6px"> · 인보이스 합계 ${G.reduce((a, g) => a + g.qty, 0)}장 · 입고 수량 합계 <b id="idw-tot"></b></div>
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="impDwStockSubmit()"><i class="ti ti-check"></i>확인한 수량으로 입고</button></div>`);
   try { el('sheet').style.maxWidth = '980px'; } catch (e) { }
+  impDwSum();
+}
+function _impDwVals() {
+  const S = window._impDwG; if (!S) return null;
+  const on = {}; document.querySelectorAll('.idw-on').forEach(c => { on[+c.dataset.i] = c.checked; });
+  const v = {}; document.querySelectorAll('.idw-q').forEach(inp => { const t = String(inp.value || '').trim(); v[+inp.dataset.u] = t === '' ? null : (parseInt(t.replace(/[^\d]/g, ''), 10) || 0); });
+  return { S, on, v };
+}
+function impDwSum() {
+  const r = _impDwVals(); if (!r) return;
+  let tot = 0;
+  r.S.U.forEach((u, ui) => { if (r.on[u.gi] && r.v[ui]) tot += r.v[ui]; });
+  document.querySelectorAll('.idw-sum').forEach(dv => { const gi = +dv.dataset.g, g = r.S.G[gi]; let s = 0; r.S.U.forEach((u, ui) => { if (u.gi === gi && r.v[ui]) s += r.v[ui]; }); dv.textContent = `롯트별 합 ${s} / ${g.qty}`; dv.style.color = s === g.qty ? '#0F6E56' : '#c0341d'; });
+  if (el('idw-tot')) el('idw-tot').textContent = tot + '장';
 }
 async function impDwStockSubmit() {
-  const S = window._impDwG; if (!S) return;
-  const d = impDoc(S.id); if (!d) return;
+  const r = _impDwVals(); if (!r) return;
+  const S = r.S, d = impDoc(S.id); if (!d) return;
   const date = (el('idw-date') && el('idw-date').value) || todayStr();
-  const pick = [];
-  document.querySelectorAll('.idw-on').forEach(c => {
-    if (!c.checked) return; const i = +c.dataset.i, g = S.G[i]; if (!g) return;
-    const q = parseInt(String((document.querySelector('.idw-q[data-i="' + i + '"]') || {}).value || '').replace(/[^\d]/g, ''), 10) || 0;
-    if (q > 0) pick.push({ g, q });
+  const pick = [], missing = [], sumBad = [];
+  S.G.forEach((g, gi) => {
+    if (!r.on[gi]) return;
+    const us = S.U.map((u, ui) => ({ u, q: r.v[ui] })).filter(x => x.u.gi === gi);
+    if (g.split && us.some(x => x.q == null)) { missing.push(g.it ? g.it.name : g.name); return; }
+    const s = us.reduce((a, x) => a + (x.q || 0), 0);
+    if (g.split && s !== g.qty) sumBad.push(`${g.it ? g.it.name : g.name} 롯트별 합 ${s} / 인보이스 ${g.qty}`);
+    us.forEach(x => { if (x.q > 0) pick.push({ g, lot: x.u.lot, q: x.q, inv: g.split ? null : g.qty }); });
   });
+  if (missing.length) { toast('롯트별 장수를 넣어 주세요 — ' + missing.join(', ')); return; }
   if (!pick.length) { toast('입고할 줄이 없습니다'); return; }
-  const diff = pick.filter(x => x.q !== x.g.qty), nNew = pick.filter(x => !x.g.it).length;
-  if (!confirm(`${pick.length}줄 · ${pick.reduce((a, x) => a + x.q, 0)}장 입고합니다${diff.length ? `\n(인보이스와 다른 수량 ${diff.length}줄)` : ''}${nNew ? `\n새 품목 ${nNew}개가 생깁니다` : ''}\n\n진행할까요?`)) return;
-  const rows = pick.map(({ g, q }) => ({ '자재명': g.it ? g.it.name : g.name, '규격': g.it ? (g.it.spec || g.spec) : g.spec, '패턴': '', '장수': q, '롯트': g.lot || '', '입고일': date, '발주처': '다우세라믹앤석재',
-    '메모': `${d.no || d.blNo || ''} ${g.pals.join(',')} ${g.fin || ''}${g.pats.length ? ' ' + g.pats.join(' ') : ''}${q !== g.qty ? ` (인보이스 ${g.qty}장)` : ''}`.replace(/\s+/g, ' ').trim() }));
+  const diff = pick.filter(x => x.inv != null && x.q !== x.inv), nNew = [...new Set(pick.filter(x => !x.g.it).map(x => x.g.name))].length;
+  if (!confirm(`${pick.length}줄 · ${pick.reduce((a, x) => a + x.q, 0)}장 입고합니다${diff.length ? `\n(인보이스와 다른 수량 ${diff.length}줄)` : ''}${sumBad.length ? '\n' + sumBad.join('\n') : ''}${nNew ? `\n새 품목 ${nNew}개가 생깁니다` : ''}\n\n진행할까요?`)) return;
+  const rows = pick.map(({ g, lot, q, inv }) => ({ '자재명': g.it ? g.it.name : g.name, '규격': g.it ? (g.it.spec || g.spec) : g.spec, '패턴': '', '장수': q, '롯트': lot || '', '입고일': date, '발주처': '다우세라믹앤석재',
+    '메모': `${d.no || d.blNo || ''} ${g.pals.join(',')} ${g.fin || ''}${g.pats.length ? ' ' + g.pats.join(' ') : ''}${inv != null && q !== inv ? ` (인보이스 ${inv}장)` : ''}${g.split ? ` (한 파렛트 ${g.lot})` : ''}`.replace(/\s+/g, ' ').trim() }));
   closeModal();
   bulkInOpen();
   bulkInBuild(rows);
