@@ -26885,7 +26885,8 @@ function _impLabel(rows, re) {
   return '';
 }
 /* 파일 종류: 포워딩사 «통관 예상 견적서» 인가 */
-function impIsFwd(sheets) { return sheets.some(s => s.rows.slice(0, 8).some(r => r.some(c => /통관\s*예상\s*견적서|통관예상견적서/.test(String(c))))); }
+/* ★ 12-15 109번 요청서 제목이 «통관비 예상 견적서» → 요청서로 못 알아보고 인보이스로 읽던 문제 */
+function impIsFwd(sheets) { return sheets.some(s => s.rows.slice(0, 8).some(r => r.some(c => /통관\s*비?\s*예상\s*견적서/.test(String(c))))); }
 
 /* ── ① 인보이스·패킹리스트 ──────────────────────────────── */
 function impParseInvoice(sheets) {
@@ -27546,11 +27547,13 @@ function impPreviewInv() {
     <div style="overflow:auto;max-height:300px;border:1px solid var(--bd2);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:var(--soft)"><th style="padding:6px;text-align:left">업체</th><th style="padding:6px;text-align:left">청구 거래처 (약자표)</th><th style="padding:6px;text-align:right">파렛트</th><th style="padding:6px;text-align:right">줄</th><th style="padding:6px;text-align:right">물품 금액</th><th style="padding:6px;text-align:left">현장 · 메모</th></tr></thead>
     <tbody>${mks.map(k => { const M = p.marks[k] || {}; const cl = impMarkMap()[k]; return `<tr style="border-top:1px solid var(--bd)"><td style="padding:6px"><b>${esc(k)}</b> <span style="color:var(--t3)">${esc(M.label || '')}</span></td><td style="padding:6px">${k === 'DW' ? '다우' : (cl ? esc(cl) : '<span style="color:#a2560f">약자표에 없음 — 상세에서 고르기</span>')}</td><td style="padding:6px;text-align:right">${by[k] ? by[k].pal.size : (M.crates || '-')}</td><td style="padding:6px;text-align:right">${by[k] ? by[k].n : '-'}</td><td style="padding:6px;text-align:right">${M.amt ? '¥' + fmtWon(M.amt) : '-'}</td><td style="padding:6px;font-size:11.5px">${esc((M.sites || []).slice(0, 2).join(', '))}${M.note ? `<div style="color:#8a5a00">${esc(M.note)}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
     <div style="font-size:12px;color:var(--t2);margin:8px 0">합계 ${p.totals.crates || '-'}파렛트 · ¥${fmtWon(Math.round(p.totals.amt || 0))} · ${p.totals.gw ? fmtWon(p.totals.gw) + 'kg' : ''} · ${esc(p.product || '')}</div>
-    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="impSaveInv()"><i class="ti ti-check"></i>저장</button></div>`);
+    ${dup && !p.lines.length && (dup.lines || []).length ? `<div style="background:#fff4f2;border:1px solid #e8a99f;border-radius:9px;padding:8px 10px;font-size:12.5px;color:#c0341d;margin-bottom:8px"><i class="ti ti-ban"></i> 이 파일에는 물건 목록이 없어 저장하면 <b>${esc(dup.no || dup.blNo)}의 물건 ${dup.lines.length}줄이 지워집니다</b> — 저장할 수 없습니다. 인보이스·패킹리스트 파일인지 확인해 주세요.</div>` : ''}
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" ${dup && !p.lines.length && (dup.lines || []).length ? 'disabled' : ''} onclick="impSaveInv()"><i class="ti ti-check"></i>저장</button></div>`);
 }
 async function impSaveInv() {
   const p = _impPending && _impPending.p; if (!p || _busy) return;
   const dup = _impFindFor('', p.blNo);
+  if (dup && !(p.lines || []).length && (dup.lines || []).length) { toast('물건 목록이 없는 파일이라 저장하지 않았습니다'); return; }   // ★ 12-15 빈 목록으로 덮어쓰기 막기
   const base = { key: 'imp', blNo: p.blNo, invNo: p.invNo, route: p.route, etd: p.etd, product: p.product, lines: p.lines, marks: p.marks, totals: p.totals,
     fileName: p.fileName || '', uploadedAt: Date.now(), uploadedBy: (me && me.name) || '' };
   if (dup) { const old = {}; (dup.containers || []).forEach(c => { old[c.no] = c; }); base.containers = p.containers.map(c => Object.assign({}, old[c.no] || {}, c)); if (dup.etd) delete base.etd; }
