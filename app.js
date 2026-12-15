@@ -2676,20 +2676,14 @@ async function syncItemRestock(name) {
    아직 안 들어온 107번(12/15 입항)의 예정 입고까지 «입고 완료»가 됐다 (품목만 같으면 전부 완료하던 규칙).
    → 수입 인보이스로 잡힌 예정 입고(impId)는: 그 선적 건 입고 화면에서 넣었거나,
      입고일이 그 배 입항일(모르면 예상일) 이후이고 롯트가 그 배 롯트와 맞을 때만 완료한다. 나머지 예정 입고는 예전처럼 */
+/* ★★ 2026-12-15 사용자: "앞으로 수입통관 탭에서 입고 잡은 게 아니면 입고완료로 띄우지 말것"
+   (12/15 11:32 재고 화면 입고 «로마 팬텀 아이보리 12T 22장 GX265303» 이 롯트·날짜가 맞는다는 이유로 108번 예정 입고를 완료시킴)
+   → 수입 예정 입고(impId)는 그 선적 건 «수입·통관 › 우리 창고 입고 (재고)» 에서 입고했을 때만 완료. 날짜·롯트로 짐작하는 규칙은 뺐다.
+     (수입·통관 «이미 입고함» 버튼은 그대로) · 수입이 아닌 예정 입고(주문 추천 등)는 예전처럼 */
 async function clearRestocksOnIn(name, info) {
   info = info || {};
   for (const r of restocksForItem(name)) {
-    if (r.impId && info.impId !== r.impId) {
-      const d = (typeof impDoc === 'function') ? impDoc(r.impId) : null;
-      if (d) {
-        const arr = d.arrDate || impEta(d);
-        if (!info.date || !arr || info.date < impAddDays(arr, -1)) continue;   // 그 배가 들어오기 전 입고 → 다른 물건
-        const lots = new Set();
-        (d.lines || []).forEach(x => { const it = impInvMatch(x, d); if (it && it.id === r.itemId) String(x.lot || '').split(/\s*[\/,·]\s*/).forEach(l => { if (l) lots.add(l.trim().toUpperCase()); }); });
-        const mine = (info.lots || []).map(l => String(l || '').trim().toUpperCase()).filter(Boolean);
-        if (lots.size && mine.length && !mine.some(l => lots.has(l))) continue;   // 롯트가 다르면 다른 물건
-      }
-    }
+    if (r.impId && info.impId !== r.impId) continue;
     try { await Store.update('restocks', r.id, { done: true, doneDate: todayStr() }); } catch (e) { }
   }
   await syncItemRestock(name);
