@@ -12979,7 +12979,7 @@ function cutPickSheet(L, W) {
 function cutPickSheetOther() { const i = el('cut-sheetL'); if (i) { i.focus(); i.select(); } cutSheetChipsRefresh(); }
 function openCutSim() {
   if (isCustomerRole()) { toast('권한이 없습니다'); return; }
-  _cutGroups = []; _cutSimSheetClear();
+  _cutGroups = []; _cutPendG = null; _cutSimSheetClear();
   const _pq = el('pg-quote'); if (_pq) _pq.innerHTML = '';   // ★ 항상 빈 표로 새로 시작 (예전 행이 남아 번호가 겹치지 않게)
   qScreenClear(); filters.cutSim = true; renderQuote();
   if (el('pg-quote')) el('pg-quote').scrollIntoView({ block: 'start' });
@@ -13036,23 +13036,27 @@ function cutMakeGroup() {
   const oW = (rawW || !rawL) ? _cutOrientList(items, 'W', grainOn) : null, oL = (rawL || !rawW) ? _cutOrientList(items, 'L', grainOn) : null;
   const sameW = !!oW, sameL = !!oL;
   if (!sameW && !sameL) { toast('폭이 같거나 기장이 같은 부재끼리만 무늬연결됩니다 (회전 허용이면 돌려서도 봅니다)'); return; }
-  const N = items.length;
-  const blk = d => { const o = d === 'W' ? oW : oL; return d === 'W' ? { L: o.reduce((a, x) => a + x.l, 0) + kerf * (N - 1), W: o[0].w } : { L: o[0].l, W: o.reduce((a, x) => a + x.w, 0) + kerf * (N - 1) }; };
-  const fits = b => (b.L <= Ws + 0.01 && b.W <= Hs + 0.01) || (!grainOn && b.W <= Ws + 0.01 && b.L <= Hs + 0.01);
-  let dir;
-  if (sameW && sameL) {   // 정사각/동일부재 → 판재에 들어가는 방향 자동 선택
-    const bw = blk('W'), bl = blk('L'); const fw = fits(bw), fl = fits(bl);
-    if (fw && !fl) dir = 'W'; else if (fl && !fw) dir = 'L';
-    else dir = (Math.max(bw.L, bw.W) <= Math.max(bl.L, bl.W)) ? 'W' : 'L';
-  } else if (sameW && sameL === false) {   // 폭만 같음 → 나란히(폭방향). 안 들어가면 기장방향 불가하므로 경고만
-    dir = 'W';
-  } else dir = 'L';
-  if (!fits(blk(dir))) { const _b = blk(dir); toast('⚠ ' + N + '장 연결 블록 ' + Math.round(_b.L) + '×' + Math.round(_b.W) + ' — 판재 ' + Ws + '×' + Hs + ' 에 안 들어갑니다'); }
+  const ctx = { items, sel, grainOn, Ws, Hs, kerf, oW, oL };
+  /* ★ 2026-12-15 사용자: "같은 치수의 판재가 여러장인데 무늬연결인 경우 무늬가 쭉 연결되게 배치해야" → 답: «연결할 때마다 방향 고르기»
+     예전: 두 방향 다 되면 판재에 들어가는 쪽으로 «자동» → 같은 부재 4장이 옆면끼리 쌓여서 1→2→3→4 끝과 끝 무늬가 안 이어졌다.
+     이제: 두 방향 다 되면 사람이 고른다 (끝과 끝 = 폭 연결 / 옆면끼리 = 기장 연결). 한 방향만 되면 그 방향. */
+  if (sameW && sameL) { _cutPendG = ctx; const gb = el('cut-groups'); if (gb) gb.innerHTML = cutGroupsInner(); const ch = el('cut-gpick'); if (ch && ch.scrollIntoView) ch.scrollIntoView({ block: 'nearest' }); return; }
+  _cutGroupCommit(ctx, sameW ? 'W' : 'L');
+}
+let _cutPendG = null;   // 방향을 고르는 중인 연결
+function _cutBlk(ctx, d) { const o = d === 'W' ? ctx.oW : ctx.oL, N = ctx.items.length, k = ctx.kerf; return d === 'W' ? { L: o.reduce((a, x) => a + x.l, 0) + k * (N - 1), W: o[0].w } : { L: o[0].l, W: o.reduce((a, x) => a + x.w, 0) + k * (N - 1) }; }
+function _cutBlkFits(ctx, b) { return (b.L <= ctx.Ws + 0.01 && b.W <= ctx.Hs + 0.01) || (!ctx.grainOn && b.W <= ctx.Ws + 0.01 && b.L <= ctx.Hs + 0.01); }
+function cutGroupPick(dir) { const ctx = _cutPendG; _cutPendG = null; if (!ctx) return; _cutGroupCommit(ctx, dir); }
+function cutGroupPickCancel() { _cutPendG = null; const gb = el('cut-groups'); if (gb) gb.innerHTML = cutGroupsInner(); }
+function _cutGroupCommit(ctx, dir) {
+  const { items, sel, grainOn, Ws, Hs } = ctx, N = items.length;
+  const b = _cutBlk(ctx, dir);
+  if (!_cutBlkFits(ctx, b)) toast('⚠ ' + N + '장 연결 블록 ' + Math.round(b.L) + '×' + Math.round(b.W) + ' — 판재 ' + Ws + '×' + Hs + ' 한 장에 안 들어갑니다' + (dir === 'W' ? ' · «연속·북매치 판재»를 켜면 다음 판재로 이어서 놓습니다' : ''));
   _cutGroups.push({ cids: items.map(x => x.cid), dir, rot: !grainOn });   // ★ 연결 블록을 돌려도 되는지 — 결방향 자재면 처음부터 꺼둔다
   const _nos = items.map(x => _rowNo(x.cid)).join('+');
-  sel.forEach(r => { const c = r.querySelector('.ct-sel'); if (c) c.checked = false; });
+  (sel || []).forEach(r => { const c = r.querySelector('.ct-sel'); if (c) c.checked = false; });
   const gb = el('cut-groups'); if (gb) gb.innerHTML = cutGroupsInner();
-  toast(_nos + '번 ' + (dir === 'W' ? '폭 방향 무늬연결' : '기장 방향 무늬연결') + ' · ' + N + '장');
+  toast(_nos + '번 ' + (dir === 'W' ? '끝과 끝으로 무늬연결 (폭 연결)' : '옆면끼리 무늬연결 (기장 연결)') + ' · ' + N + '장');
 }
 /* 같은 폭(W) · 같은 기장(L)이 되게 부재 방향을 고른다 — 회전 허용 부재만 돌린다. 못 맞추면 null */
 function _cutOrientList(items, dir, grainOn) {
@@ -13080,12 +13084,28 @@ function cutGroupRot(i, on) {
   const gb = el('cut-groups'); if (gb) gb.innerHTML = cutGroupsInner();
 }
 function cutGroupsInner() {
+  const pick = _cutPendG ? (() => {
+    const c = _cutPendG, nos = c.items.map(x => _rowNo(x.cid)).join('+'), bw = _cutBlk(c, 'W'), bl = _cutBlk(c, 'L');
+    const fit = b => _cutBlkFits(c, b) ? '<span style="color:#0F6E56">판재 한 장에 들어감</span>' : '<span style="color:#c0341d">한 장에 안 들어감</span>';
+    const btn = 'display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:8px 12px;border:1.5px solid #185fa5;border-radius:10px;background:#fff;cursor:pointer;font-size:13px;color:#185fa5';
+    return `<div id="cut-gpick" style="border:1.5px solid #b5d4f4;background:#f3f8ff;border-radius:10px;padding:9px 11px;margin-bottom:6px">
+      <div style="font-size:12.5px;font-weight:800;color:#185fa5;margin-bottom:6px"><i class="ti ti-link"></i> ${esc(nos)}번 (${c.items.length}장) — 어느 방향으로 무늬를 이을까요?</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" style="${btn}" onclick="cutGroupPick('W')"><b>→ 끝과 끝으로 (한 줄로 길게)</b><span style="font-size:11.5px;color:var(--t2)">폭 연결 · 블록 ${Math.round(bw.L)}×${Math.round(bw.W)} · ${fit(bw)}</span></button>
+        <button type="button" style="${btn}" onclick="cutGroupPick('L')"><b>↓ 옆면끼리 (나란히)</b><span style="font-size:11.5px;color:var(--t2)">기장 연결 · 블록 ${Math.round(bl.L)}×${Math.round(bl.W)} · ${fit(bl)}</span></button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick="cutGroupPickCancel()">취소</button>
+      </div>
+      <div style="font-size:11px;color:var(--t3);margin-top:5px">벽·상판을 길게 이어 붙이면 «끝과 끝», 위아래로 붙이면 «옆면끼리». 끝과 끝이 한 장에 안 들어가면 «연속·북매치 판재»를 켜서 다음 판재로 이어 놓을 수 있습니다.</div></div>`;
+  })() : '';
+  return pick + cutGroupsList();
+}
+function cutGroupsList() {
   if (!_cutGroups.length) return '<span style="font-size:11.5px;color:var(--t3)">연결 없음 · <b>짝을 이룰 두 부재만</b> 체크하고 [선택 연결]을 누르세요 (예: 1·2번 → 연결, 다시 5·6번 → 연결)</span>';
   return _cutGroups.map((g, i) => {
     const nos = g.cids.map(_rowNo).join('+') + '번';
     const dims = g.cids.map(_rowDims).filter(Boolean).map(d => d.l + '×' + d.w).join(' + ');
     const rotOn = g.rot !== false;
-    return `<span style="display:inline-flex;align-items:center;gap:6px;background:#eaf3ff;border:1px solid #b5d4f4;border-radius:8px;padding:4px 9px;margin:3px 3px 0 0;font-size:12px;color:#185fa5"><i class="ti ti-link"></i><b>${esc(nos)}</b> ${g.dir === 'W' ? '폭 연결' : '기장 연결'} <span style="color:#4a7fb5">${esc(dims)}</span><label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;color:${rotOn ? '#185fa5' : 'var(--t3)'}" title="이 연결 블록을 가로세로 돌려 배치해도 되는지"><input type="checkbox" ${rotOn ? 'checked' : ''} onchange="cutGroupRot(${i},this.checked)" style="width:14px;height:14px;margin:0"> 회전</label> <i class="ti ti-x" style="cursor:pointer;color:var(--red-t)" onclick="cutDelGroup(${i})"></i></span>`;
+    return `<span style="display:inline-flex;align-items:center;gap:6px;background:#eaf3ff;border:1px solid #b5d4f4;border-radius:8px;padding:4px 9px;margin:3px 3px 0 0;font-size:12px;color:#185fa5"><i class="ti ti-link"></i><b>${esc(nos)}</b> ${g.dir === 'W' ? '→ 끝과 끝 (폭 연결)' : '↓ 옆면끼리 (기장 연결)'} <span style="color:#4a7fb5">${esc(dims)}</span><label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;color:${rotOn ? '#185fa5' : 'var(--t3)'}" title="이 연결 블록을 가로세로 돌려 배치해도 되는지"><input type="checkbox" ${rotOn ? 'checked' : ''} onchange="cutGroupRot(${i},this.checked)" style="width:14px;height:14px;margin:0"> 회전</label> <i class="ti ti-x" style="cursor:pointer;color:var(--red-t)" onclick="cutDelGroup(${i})"></i></span>`;
   }).join('');
 }
 function addCutRow() { const b = el('cut-parts'); if (b) { const grain = el('cut-grain') && el('cut-grain').checked; b.insertAdjacentHTML('beforeend', cutRowHtml({ rot: !grain })); cutRenumber(); } }
@@ -13197,9 +13217,10 @@ const CUT_FITS = [
   (f, ol, ow) => -Math.min(f.w - ol, f.h - ow),    // ③ 짧은 쪽 남김 최대 — 남는 자리를 네모지게
   (f, ol, ow) => -(f.h - ow)                       // ④ 남는 높이 최대     — 눕혀 놓아 판재 높이를 아낀다
 ];
-function _packOrderG(order, Ws, Hs, kerf, mode, fit) {
+function _packOrderG(order, Ws, Hs, kerf, mode, fit, seed) {
   const _fit = fit || CUT_FITS[0];
-  const sheets = [];
+  /* ★ 12-15 seed = 미리 자리를 정해 둔 판재 (판재끼리 무늬 이어 붙이기) — 매번 새로 복사해서 쓴다 */
+  const sheets = (seed || []).map(sh => ({ placed: sh.placed.map(p => Object.assign({}, p)), cuts: sh.cuts.map(c => Object.assign({}, c)), free: sh.free.map(f => Object.assign({}, f)) }));
   function place(sh, pc) {
     const orients = (pc.l === pc.w || pc.rot === false) ? [[pc.l, pc.w]] : [[pc.l, pc.w], [pc.w, pc.l]];
     let best = null;
@@ -13252,7 +13273,7 @@ function _packOrderG(order, Ws, Hs, kerf, mode, fit) {
   sheets.noFit = noFit;
   return sheets;
 }
-function _packPieces(Ws, Hs, pieces, kerf) {
+function _packPieces(Ws, Hs, pieces, kerf, seed) {
   const strategies = [
     a => a.slice().sort((x, y) => (y.l * y.w) - (x.l * x.w)),
     a => a.slice().sort((x, y) => Math.max(y.l, y.w) - Math.max(x.l, x.w)),
@@ -13265,7 +13286,7 @@ function _packPieces(Ws, Hs, pieces, kerf) {
     const order = st(pieces.slice());
     for (const mode of ['auto', 'H', 'V']) {          // 자르는 방향까지 바꿔가며 가장 잘 나오는 걸 고른다
       for (const fit of CUT_FITS) {                   // ★ 자리·방향 고르는 규칙까지 (2026-10-19)
-        const sheets = _packOrderG(order, Ws, Hs, kerf, mode, fit);
+        const sheets = _packOrderG(order, Ws, Hs, kerf, mode, fit, seed);
         let freeArea = 0; sheets.forEach(sh => sh.free.forEach(f => freeArea += f.w * f.h));
         const nf = (sheets.noFit || []).length;                  // ★ 못 들어간 부재가 적은 배치를 가장 먼저 친다
         if (!best || nf < best.nf
@@ -13690,6 +13711,10 @@ function cutRenderResult() {
       ${c.gOver.map(o => `· <b>${esc(o.nos)}번</b> ${o.n}장 연결 → 블록 <b>${o.L}×${o.W}</b>${o.rotOK ? '' : ' <span style="color:#a8341f">(결방향/회전 끔 — 돌려서 넣을 수 없음)</span>'}`).join('<br>')}<br>
       <span style="font-size:11.5px">아래 빨간 칸이 그 블록입니다. <b>연결 장수를 줄이거나</b>, 판재 규격을 키우거나, 회전을 켜 보세요. 이 상태의 판재 장수·로스는 믿을 수 없습니다.</span>
     </span></div>` : ''}
+    ${(c.chains || []).length ? `<div class="banner" style="margin-bottom:9px;font-size:12.5px;background:#e9f6f0;border-left:4px solid #0F6E56;border-radius:0 10px 10px 0;padding:10px 13px;color:#0b4f3e"><span style="flex:1;min-width:0">
+      <b><i class="ti ti-link"></i> 판재끼리 무늬 이어 붙임 (연속·북매치 판재)</b><br>
+      ${c.chains.map(o => `· 무늬 <b>${o.tag}</b> — ${esc(o.nos)}번 → <b>판재 ${o.from}${o.to > o.from ? '~' + o.to : ''}</b> 순서대로 · 같은 높이${o.jumps.some(j => j > 0) ? ` · <span style="color:#a15c00">${o.jumps.map((j, i) => j > 0 ? '판재 ' + (o.from + i) + '→' + (o.from + i + 1) + ' 사이 ' + j + 'mm 건너뜀' : '').filter(Boolean).join(', ')}</span>` : ' · 판재 경계에서 끊김 없음'}`).join('<br>')}<br>
+      <span style="font-size:11.5px">판재 번호 = 연속·북매치 판재가 나온 <b>순서</b>입니다 (1장 오른쪽 끝 무늬가 2장 왼쪽 끝으로 이어짐). 순서가 바뀌면 무늬가 안 이어지니 판재 번호를 꼭 맞춰 주세요.</span></span></div>` : ''}
     ${_cutTouched ? `<div class="banner" style="margin-bottom:9px;font-size:12px;background:#fff8e8;border-left:4px solid #d69e2e;border-radius:0 10px 10px 0;padding:9px 12px;color:#7a5b12"><span style="flex:1;min-width:0">
       <b><i class="ti ti-hand-move"></i> 손으로 옮긴 배치입니다</b> — 톱질선은 다시 계산하지 않아 지웠습니다. 이 배치는 <b>플랜에 저장되지 않습니다</b> (확인용).</span></div>` : ''}
     ${bar}
@@ -13860,6 +13885,11 @@ async function cutPatUse(nameArg, faces) {
   }
   _cutPat = { mat: name, imgs: list.map(x => ({ no: +x.no || 1, img: x.img })), link: patLinkOf(name), faces: faces || {} };
   patStatusRefresh();
+  /* ★ 12-15 무늬 사진의 연결 방식이 «순서 연결»·«북매치»면 연속·북매치 판재로 본다 (불러온 플랜을 되살릴 때는 손대지 않는다) */
+  if (!faces && (_cutPat.link === 'seq' || _cutPat.link === 'book') && el('cut-seq') && !el('cut-seq').checked) {
+    el('cut-seq').checked = true; toast('«' + name + '» 은 ' + PAT_LINKS[_cutPat.link] + ' 자재라 «연속·북매치 판재»를 켰습니다');
+    if (_cutSheets) { runCutSim(); return; }
+  }
   if (_cutSheets) cutRenderResult(); else toast('무늬를 불러왔습니다 — [재단 시뮬레이션 실행]을 누르면 판재에 깔립니다');
 }
 function cutPatClear() { _cutPat = null; patStatusRefresh(); if (_cutSheets) cutRenderResult(); }
@@ -14065,7 +14095,14 @@ function cutSheetSvg(sh, Ws, Hs, n, si) {
         else { ex = sp.x; ey = sp.y; ew = sp.l; eh = sp.w; }
         const sx = (pc.x + ex) * sc, sy = (pc.y + ey) * sc, sw = ew * sc, sh2 = eh * sc; const cc = colors[((sp.idx || 1) - 1) % colors.length];
         return `<rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw.toFixed(1)}" height="${sh2.toFixed(1)}" fill="${PAT ? 'rgba(255,255,255,.12)' : cc}" stroke="${PAT ? '#b91c1c' : '#555'}" stroke-width="${PAT ? 1.3 : 0.7}"/>` + _cutPieceText(sx, sy, sw, sh2, `${sp.l}×${sp.w}${sp.idx ? ' #' + sp.idx : ''}`, LB[sp.idx]); }).join('');
-      return `<g${_dg(pi)}>${inner}<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="none" stroke="${_selQ(pi) ? '#d97706' : '#185fa5'}" stroke-width="${_selQ(pi) ? 3 : 1.8}" stroke-dasharray="5 3"/></g>`;
+      /* ★ 12-15 판재끼리 이어 붙인 무늬 — 어느 판재로 이어지는지 표시 */
+      const ch = pc.chain; let chLab = '';
+      if (ch) {
+        const ty = (y + 13).toFixed(1);
+        if (ch.k < ch.n - 1) chLab += `<text x="${(x + w - 5).toFixed(1)}" y="${ty}" text-anchor="end" font-size="11" font-weight="800" fill="#0F6E56">무늬 ${ch.tag} → 판재 ${ch.sheet + 1}${ch.jumpNext ? ' (끊김 ' + ch.jumpNext + 'mm)' : ''}</text>`;
+        if (ch.k > 0) chLab += `<text x="${(x + 5).toFixed(1)}" y="${ty}" text-anchor="start" font-size="11" font-weight="800" fill="#0F6E56">판재 ${ch.sheet - 1} → 무늬 ${ch.tag}</text>`;
+      }
+      return `<g${_dg(pi)}>${inner}<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="none" stroke="${_selQ(pi) ? '#d97706' : (ch ? '#0F6E56' : '#185fa5')}" stroke-width="${_selQ(pi) ? 3 : (ch ? 2.4 : 1.8)}" stroke-dasharray="5 3"/>${chLab}</g>`;
     }
     const c = pc.over ? '#f2b0b0' : colors[((pc.idx || 1) - 1) % colors.length];
     return `<g${_dg(pi)}><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${PAT && !pc.over ? 'rgba(255,255,255,.12)' : c}" stroke="${_selQ(pi) ? '#d97706' : (PAT ? '#b91c1c' : '#555')}" stroke-width="${_selQ(pi) ? 2.6 : (PAT ? 1.4 : 0.7)}"/>` +
@@ -14121,6 +14158,39 @@ function cutSawLength(sheets) {
   });
   return mm;
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 2026-12-15 판재끼리 무늬 이어 붙이기 (연속·북매치 판재)
+   사용자: "같은 치수의 판재가 여러장인데 무늬연결인 경우 무늬가 쭉 연결되게 배치해야하지 않겠나"
+   답: «연속·북매치 자재일 때만» → 시뮬레이터의 «연속·북매치 판재» 체크
+   · «끝과 끝» 연결 한 줄을 순서대로 판재 길이에 들어가는 만큼씩 나눈다
+   · 첫 판재: 오른쪽 끝에 붙인다 / 다음 판재부터: 왼쪽 끝에서 시작 · 모두 같은 높이(맨 위)
+     → 판재 1 오른쪽 끝 무늬가 판재 2 왼쪽 끝으로 그대로 이어진다
+   · 3장 이상이면 가운데 판재의 오른쪽 남는 길이만큼은 무늬가 건너뛴다 — 화면에 «끊김 n mm»로 알린다
+   · 이 판재들의 남는 자리(아래 띠·옆)에는 다른 부재를 평소처럼 채운다
+   ══════════════════════════════════════════════════════════ */
+function cutChainSeed(chains, Ws, Hs, kerf) {
+  const seed = []; seed.info = [];
+  (chains || []).forEach((ch, ci) => {
+    const chunks = []; let cur = [], len = 0;
+    ch.subs.forEach(p => { const add = (cur.length ? kerf : 0) + p.l; if (cur.length && len + add > Ws + 0.01) { chunks.push({ subs: cur, len }); cur = []; len = 0; } len += (cur.length ? kerf : 0) + p.l; cur.push(p); });
+    if (cur.length) chunks.push({ subs: cur, len });
+    const tag = String.fromCharCode(65 + (ci % 26)), base = seed.length, n = chunks.length;
+    const jumps = [];
+    chunks.forEach((k, j) => {
+      const h = Math.max(...k.subs.map(p => p.w)), x0 = j === 0 ? Math.max(0, Ws - k.len) : 0, x1 = x0 + k.len;
+      let px = 0; const subs = k.subs.map(p => { const o = { x: px, y: 0, l: p.l, w: p.w, idx: p.idx }; px += p.l + kerf; return o; });
+      const jumpNext = j < n - 1 ? Math.max(0, Ws - x1) : 0;      // 이 판재 오른쪽 끝 ~ 마지막 부재 끝 사이 (무늬가 건너뛰는 길이)
+      if (j < n - 1) jumps.push(Math.round(jumpNext));
+      const sh = { placed: [{ x: x0, y: 0, l: k.len, w: h, idx: 0, subs, rot: false, rotated: false, chain: { tag, k: j, n, sheet: base + j + 1, jumpNext: Math.round(jumpNext) } }], cuts: [], free: [] };
+      if (Hs - h - kerf > 0.01) { sh.free.push({ x: 0, y: h + kerf, w: Ws, h: Hs - h - kerf }); sh.cuts.push({ x1: 0, y1: h, x2: Ws, y2: h }); }
+      if (x0 - kerf > 0.01) { sh.free.push({ x: 0, y: 0, w: x0 - kerf, h: h }); sh.cuts.push({ x1: x0, y1: 0, x2: x0, y2: h }); }
+      if (Ws - x1 - kerf > 0.01) { sh.free.push({ x: x1 + kerf, y: 0, w: Ws - x1 - kerf, h: h }); sh.cuts.push({ x1: x1, y1: 0, x2: x1, y2: h }); }
+      seed.push(sh);
+    });
+    seed.info.push({ tag, nos: ch.nos, from: base + 1, to: base + n, jumps });
+  });
+  return seed;
+}
 function runCutSim() {
   const Ws = _numv(el('cut-sheetL').value) || 3200, Hs = _numv(el('cut-sheetW').value) || 1600;
   _cutSheet = { L: Ws, W: Hs };
@@ -14130,6 +14200,8 @@ function runCutSim() {
   const grainOn = el('cut-grain') && el('cut-grain').checked;
   const rem = {}; const dimOf = {}; parts.forEach(p => { rem[p.cid] = p.q; dimOf[p.cid] = p; });
   const pieces = []; const gOver = [];   // gOver = 판재에 못 들어가는 연결 블록
+  const seqOn = !!(el('cut-seq') && el('cut-seq').checked);
+  const chains = [];                      // ★ 12-15 판재끼리 이어 붙일 «끝과 끝» 연결 (연속·북매치 판재)
   /* ══════════════════════════════════════════════════════════
      ★★ 2026-12-03 무늬연결 고침 — 사용자:
        "1780*82랑 1780*820이 같이 연결되어야하는데 지금 그게 아예 반영이 안되어있음"
@@ -14223,6 +14295,15 @@ function runCutSim() {
     /* 수량이 되는 만큼 같은 덩어리를 여러 개 */
     let times = Infinity; Object.keys(need).forEach(c => { times = Math.min(times, Math.floor((rem[c] || 0) / need[c])); });
     if (!(times >= 1) || times === Infinity) return;          // 수량 부족한 연결은 건너뜀
+    /* ★ 12-15 연속·북매치 판재 — «끝과 끝» 한 줄이 판재 한 장에 안 들어가면 다음 판재 같은 높이로 이어 놓는다 */
+    const _row = placed.every(r => Math.abs(r.y) < 0.01) && placed.every(r => r.l <= Ws + 0.01 && r.w <= Hs + 0.01);
+    if (seqOn && !_fit && cl.length === 1 && _row && placed.length >= 2) {
+      for (let t = 0; t < times; t++) {
+        Object.keys(need).forEach(c => { rem[c] -= need[c]; });
+        chains.push({ nos: placed.map(r => r.idx).join('+'), subs: placed.slice().sort((a, b) => a.x - b.x).map(r => ({ l: r.l, w: r.w, idx: r.idx })) });
+      }
+      return;
+    }
     for (let t = 0; t < times; t++) {
       Object.keys(need).forEach(c => { rem[c] -= need[c]; });
       const subs = placed.map(r => ({ x: r.x, y: r.y, l: r.l, w: r.w, idx: r.idx }));
@@ -14231,13 +14312,14 @@ function runCutSim() {
     }
   });
   parts.forEach(p => { for (let k = 0; k < rem[p.cid]; k++) pieces.push({ l: p.l, w: p.w, idx: p.idx, rot: p.rot }); });
-  const sheets = _packPieces(Ws, Hs, pieces, kerf);
+  const seed = cutChainSeed(chains, Ws, Hs, kerf);
+  const sheets = _packPieces(Ws, Hs, pieces, kerf, seed);
   let partArea = 0, edgeLen = 0, over = false;
   parts.forEach(p => { partArea += p.l * p.w * p.q; edgeLen += 2 * (p.l + p.w) * p.q; const big = Math.max(p.l, p.w), small = Math.min(p.l, p.w); if (big > Math.max(Ws, Hs) + 0.001 || small > Math.min(Ws, Hs) + 0.001) over = true; });
   /* ★ 배치를 기억해 둔다 — 손으로 옮길 수 있게 (cutRenderResult 가 그린다) */
   _cutSheets = sheets; _cutTouched = false; _cutSel = null; _cutPick = null;
   const labels = {}; parts.forEach(p => { if (p.lb) labels[p.idx] = p.lb; });   // ★ 도면 #번호 → 라벨
-  _cutCtx = { Ws: Ws, Hs: Hs, kerf: kerf, partArea: partArea, edgeLen: edgeLen, over: over, gOver: gOver, noFit: (sheets.noFit || []).slice(), labels: labels };
+  _cutCtx = { Ws: Ws, Hs: Hs, kerf: kerf, partArea: partArea, edgeLen: edgeLen, over: over, gOver: gOver, noFit: (sheets.noFit || []).slice(), labels: labels, chains: seed.info || [] };
   cutRenderResult();
   cutPlanAutoSave(sheets.length, partArea);   // ★ 돌릴 때마다 '최근 커팅플랜'에 자동 저장
 }
@@ -14268,13 +14350,14 @@ function cutPlanSnapshot() {
   return {
     sheet: { L: _numv(el('cut-sheetL') && el('cut-sheetL').value) || 3200, W: _numv(el('cut-sheetW') && el('cut-sheetW').value) || 1600 },
     grain: !!(el('cut-grain') && el('cut-grain').checked),
+    ...((el('cut-seq') && el('cut-seq').checked) ? { seq: true } : {}),   // ★ 연속·북매치 판재 (켰을 때만 담는다 — 예전 플랜 서명이 안 바뀌게)
     /* ★ 라벨은 «있을 때만» 담는다 — 라벨 없는 플랜은 예전과 똑같은 값이라 같은 플랜이 두 번 저장되지 않는다 */
     parts: parts.map(p => Object.assign({ l: p.l, w: p.w, q: p.q, rot: !!p.rot }, p.lb ? { lb: p.lb } : {})),
     groups: groups,
     ...(_cutPat ? { pat: { mat: _cutPat.mat, faces: _cutPat.faces || {} } } : {})   // ★ 무늬는 서명(sig)에 안 넣는다 — 같은 플랜이 두 번 저장되지 않게
   };
 }
-function cutPlanSig(s) { return s ? JSON.stringify([s.sheet, s.grain, s.parts, s.groups]) : ''; }
+function cutPlanSig(s) { return s ? JSON.stringify([s.sheet, s.grain, s.parts, s.groups].concat(s.seq ? ['seq'] : [])) : ''; }
 function cutPlanTitle(s) {
   if (!s || !s.parts || !s.parts.length) return '(빈 플랜)';
   const first = s.parts[0], n = s.parts.length;
@@ -14370,6 +14453,8 @@ function cutPlanApply(p) {
   if (el('cut-sheetW')) el('cut-sheetW').value = sh.W || 1600;
   _cutSheet = { L: sh.L || 3200, W: sh.W || 1600 };
   if (el('cut-grain')) el('cut-grain').checked = !!p.grain;
+  if (el('cut-seq')) el('cut-seq').checked = !!p.seq;
+  _cutPendG = null;
   // 부재 목록 다시 깔기 — 행 번호를 새로 매기고, 그 번호를 무늬연결에 다시 이어 준다
   const cids = [];
   box.innerHTML = (p.parts || []).map(x => { const cid = ++_cutCid; cids.push(String(cid)); return cutRowHtml({ cid: cid, l: x.l, w: x.w, q: x.q, rot: x.rot, lb: x.lb || '' }); }).join('')
@@ -14405,6 +14490,7 @@ function cutSimBodyHtml() {
         <span style="margin-left:12px;font-size:12px;color:var(--t3)">톱날두께</span> <span id="cut-kerf-fix" style="display:inline-flex;align-items:center;gap:3px;font-size:14px;font-weight:800;color:var(--gd);background:var(--soft);border:1.5px solid var(--bd2);border-radius:9px;padding:8px 12px">${CUT_KERF}<span style="font-size:11.5px;font-weight:600;color:var(--t3)">mm</span></span> <span style="font-size:11px;color:var(--t3)">고정</span>
       </div>
       <label style="display:inline-flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;background:var(--soft);border-radius:9px;padding:8px 11px;cursor:pointer"><input type="checkbox" id="cut-grain" onchange="cutGrainToggle()" style="width:17px;height:17px"> 결방향 자재 (무늬결 있음) <span style="color:var(--t3);font-size:11.5px">— 체크 시 회전 없이 결 방향 유지</span></label>
+      <label style="display:inline-flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;background:#f3f8ff;border:1px solid #b5d4f4;border-radius:9px;padding:8px 11px;cursor:pointer"><input type="checkbox" id="cut-seq" style="width:17px;height:17px"> 연속·북매치 판재 <span style="color:var(--t3);font-size:11.5px">— 판재끼리 무늬가 이어지는 자재. «끝과 끝» 무늬연결이 한 장에 안 들어가면 다음 판재 같은 높이로 이어서 놓습니다 (1장 마지막 부재는 오른쪽 끝, 다음 장 첫 부재는 왼쪽 끝)</span></label>
       <div style="margin-top:9px;font-size:11.5px;color:var(--t2);background:#fdf4f3;border:1px solid #f0cfcb;border-radius:9px;padding:8px 11px"><i class="ti ti-info-circle" style="color:#d94a3d"></i> <b>톱날은 한 번 들어가면 끝까지 나갑니다.</b> 중간에 멈추거나 꺾는 배치는 만들지 않습니다 — 실제로 자를 수 있는 모양만 나옵니다.</div>
     </div>
     <div class="card" style="padding:13px 15px;margin-bottom:12px">
@@ -14416,7 +14502,7 @@ function cutSimBodyHtml() {
     <div class="card" style="padding:13px 15px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-weight:700;font-size:13.5px">부재 목록 (길이 × 폭 × 수량)</div><button class="btn btn-sm" onclick="addCutRow()"><i class="ti ti-plus"></i>행 추가</button></div>
       <table style="width:100%;border-collapse:collapse"><thead><tr style="font-size:11px;color:var(--t3)"><th style="padding:2px 4px;text-align:center" title="도면에 찍히는 번호">#</th><th style="padding:2px 4px;text-align:center">길이</th><th></th><th style="padding:2px 4px;text-align:center">폭</th><th style="padding:2px 4px;text-align:center" title="도면에서 사이즈 밑에 찍힙니다">라벨</th><th style="padding:2px 4px;text-align:center">수량</th><th style="padding:2px 4px;text-align:center" title="무늬연결 선택">연결</th><th style="padding:2px 4px;text-align:center" title="가로세로 회전 허용">회전</th><th></th></tr></thead><tbody id="cut-parts">${rows}</tbody></table>
-      <div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-sm" onclick="cutMakeGroup()"><i class="ti ti-link"></i>선택 연결 (무늬)</button><span style="font-size:11px;color:var(--t3)">체크한 부재끼리 <b>한 덩어리</b>가 됩니다 · 폭 같으면 폭방향, 기장 같으면 기장방향 자동 · 같은 부재 여러 장은 그 행 1개만 체크(수량 기준) · 판재에 맞게 방향 자동회전</span>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-sm" onclick="cutMakeGroup()"><i class="ti ti-link"></i>선택 연결 (무늬)</button><span style="font-size:11px;color:var(--t3)">체크한 부재끼리 <b>한 덩어리</b>가 됩니다 · 두 방향 다 되면 <b>끝과 끝 / 옆면끼리</b>를 고릅니다 · 같은 부재 여러 장은 그 행 1개만 체크(수량 기준) · 판재에 맞게 방향 자동회전</span>
       </div>
       <div style="margin-top:8px;font-size:11.5px;color:var(--t2);background:#eaf3ff;border:1px solid #b5d4f4;border-radius:9px;padding:8px 11px"><i class="ti ti-link" style="color:#185fa5"></i> <b>짝끼리 따로따로 연결하세요.</b> 1·2번을 체크해 [선택 연결] → 그 다음 5·6번을 체크해 [선택 연결] — 이렇게 <b>연결을 2개</b> 만듭니다.<br><span style="color:var(--t3)">네 줄(1·2·5·6번)을 한꺼번에 체크하면 <b>넷이 한 덩어리로 붙어버립니다</b>. 왼쪽 # 번호가 도면에 찍히는 번호와 같습니다.</span></div>
       <div id="cut-groups" style="margin-top:6px">${cutGroupsInner()}</div>
