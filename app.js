@@ -24196,7 +24196,7 @@ function openShipForm(pre) {
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-logout"></i>출고 등록</h3><button class="x" onclick="closeModal()">×</button></div>
     <div class="frm">
-      <div class="fld full"><label>업체명<span class="req">*</span></label>${searchBox('o-targetName', '업체명 검색·입력', (pre && pre.targetName) || '', 'companyNames', '')}</div>
+      <div class="fld full"><label>업체명<span class="req">*</span></label>${searchBox('o-targetName', '업체명 검색·입력', (pre && pre.targetName) || '', 'companyNames', 'shipClientParcel')}</div>
       <div class="fld full"><label>출고 자재 / 장수 / 롯트 / 패턴<span class="req">*</span> <span style="color:var(--t3);font-weight:500">(여러 자재는 '자재 추가')</span></label>${matRowsHtml(pre && pre.items && pre.items.length ? pre.items : (pre && pre.material ? [{ name: pre.material, qty: pre.jang, lot: pre.lot, pattern: pre.pattern }] : [{}]), '장수')}</div>
       <div class="fld"><label>출고일<span class="req">*</span> <span style="color:var(--t3);font-weight:500">(내일·다음주로 잡아도 됩니다)</span></label>
         <input type="date" id="o-date" value="${todayStr()}" onchange="shipDateHint()">
@@ -24288,6 +24288,7 @@ function shipParcelToggle() {
     try { parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { }
   } else w.classList.add('hidden');
 }
+function shipClientParcel() { try { if (el('o-pc-rcv')) parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { } }
 function shipDestValue() {
   const sel = el('o-dest'); if (!sel) return '';
   if (sel.value === '__manual') return (el('o-dest-text') && el('o-dest-text').value || '').trim();
@@ -28990,7 +28991,7 @@ function parcelFormHtml(px, v, full) {
       <div style="font-weight:800;font-size:13px;margin-top:8px;color:#8a5a00"><i class="ti ti-truck"></i> 택배 (경동) 정보</div>
       <label>보내는 사람</label>
       <div class="smseg" id="${px}-snd">${['우리', '대리'].map(s => `<button type="button" class="${(v.sender || '우리') === s ? 'on' : ''}" onclick="parcelSender('${px}','${s}')">${s === '우리' ? '다우 (우리가 보냄) → 경동 엑셀' : '거래처 대리발송 → 복사 문구'}</button>`).join('')}</div>
-      <div id="${px}-sndname-w" style="${(v.sender || '우리') === '대리' ? '' : 'display:none'}"><label>보내는 사람 이름 <span style="color:var(--red-t)">*</span> <span style="font-weight:500;color:var(--t3)">(송장에 찍힐 거래처 이름)</span></label>${inp('sndname', '예) 아이티씨201')}</div>
+      <div id="${px}-sndname-w" style="${(v.sender || '우리') === '대리' ? '' : 'display:none'}"><label>보내는 사람 이름 <span style="color:var(--red-t)">*</span> <span style="font-weight:500;color:var(--t3)">(송장에 찍힐 거래처 이름)</span></label>${inp('sndname', '고른 거래처가 자동으로 들어갑니다', 'oninput="this.dataset.auto=\'0\'"')}</div>
       <div class="row"><div><label>받는 분 <span style="color:var(--red-t)">*</span></label>${inp('rcv', '예) 김도연 디자이너님')}</div><div><label>연락처 <span style="color:var(--red-t)">*</span></label>${inp('tel', '010-0000-0000', 'inputmode="tel"')}</div></div>
       <div class="row"><div style="flex:2"><label>주소 <span style="color:var(--red-t)">*</span></label>${inp('addr', '도로명 주소')}</div><div><label>상세주소</label>${inp('addr2', '층·호수·회사명')}</div></div>
       <div class="row"><div><label>기타 연락처</label>${inp('tel2', '선택', 'inputmode="tel"')}</div>
@@ -29003,12 +29004,29 @@ function parcelSender(px, s) {
   document.querySelectorAll('#' + px + '-snd button').forEach(b => b.classList.toggle('on', b.getAttribute('onclick').indexOf("'" + s + "'") >= 0));
   const w = el(px + '-sndname-w'); if (w) w.style.display = s === '대리' ? '' : 'none';
   const f = el(px + '-snd'); if (f) f.dataset.v = s;
+  if (s === '대리') parcelSenderAuto(px);
+}
+/* ★ 12-15 사용자: "대리발송 적을 때 우리가 우리 거래처 선택하면 그게 보내는 사람으로 바로 들어가면 됨"
+   → 대리발송이면 «보내는 사람 이름» = 고른 거래처 (손으로 고친 이름은 그대로 둔다 · 같은 거래처로 예전에 고쳐 보낸 이름이 있으면 그 이름) */
+function parcelClientOf(px) {
+  if (px === 'smp-pc') return String((el('smp-client') || {}).value || '').trim();
+  if (px === 'o-pc') return String((el('o-targetName') || {}).value || '').trim();
+  if (px === 'pce' && _pcEdit) { const r = _parcelFind(_pcEdit.src, _pcEdit.id); return r ? String(r.client || '').trim() : ''; }
+  return '';
+}
+function parcelSenderAuto(px) {
+  const n = el(px + '-sndname'); if (!n || _pcSel(px, 'snd') !== '대리') return;
+  if (String(n.value || '').trim() && n.dataset.auto !== '1') return;   // 손으로 적은 이름은 건드리지 않음
+  const c = parcelClientOf(px); if (!c) return;
+  const prev = parcelAll().filter(r => _normName(r.client) === _normName(c) && r.p && r.p.sender === '대리' && r.p.senderName).sort((a, b) => (+b.at || 0) - (+a.at || 0))[0];
+  n.value = prev ? prev.p.senderName : c; n.dataset.auto = '1';
 }
 function parcelPay(px, s) { document.querySelectorAll('#' + px + '-pay button').forEach(b => b.classList.toggle('on', b.textContent === s)); const f = el(px + '-pay'); if (f) f.dataset.v = s; }
 function _pcSel(px, k) { const b = document.querySelector('#' + px + '-' + k + ' button.on'); return b ? (k === 'snd' ? (b.getAttribute('onclick').indexOf("'대리'") >= 0 ? '대리' : '우리') : b.textContent.trim()) : ''; }
 /* 입력칸 → parcel 객체 (quiet: 검사 없이 지금 값만) */
 function parcelCollect(px, quiet, full) {
   if (!el(px + '-rcv')) return null;
+  if (!quiet) { try { parcelSenderAuto(px); } catch (e) { } }   // 거래처를 고친 뒤 자동 이름이 옛 값으로 남지 않게
   const g = k => String((el(px + '-' + k) || {}).value || '').trim();
   const isFull = !!el(px + '-pay');
   const p = { rcv: g('rcv'), tel: g('tel'), addr: g('addr'), addr2: g('addr2') };
@@ -29017,6 +29035,7 @@ function parcelCollect(px, quiet, full) {
   if (quiet) return p;
   if (full === false || !isFull) return p;
   const miss = [];
+  if (p.sender === '대리' && !p.senderName) p.senderName = parcelClientOf(px);
   if (p.sender === '대리' && !p.senderName) miss.push('보내는 사람 이름');
   if (!p.rcv) miss.push('받는 분'); if (!p.addr) miss.push('주소'); if (!p.tel) miss.push('연락처'); if (!p.pay) miss.push('선불/후불');
   if (!p.item) miss.push('품목명');
@@ -29026,11 +29045,12 @@ function parcelCollect(px, quiet, full) {
 }
 /* 같은 거래처에 예전에 보낸 택배가 있으면 받는 분·주소·연락처를 채운다 (비어 있는 칸만) */
 function parcelPrefill(px, client) {
+  try { parcelSenderAuto(px); } catch (e) { }
   if (!client || !el(px + '-rcv')) return;
   const prev = parcelAll().filter(r => _normName(r.client) === _normName(client) && r.p && r.p.addr).sort((a, b) => (+b.at || 0) - (+a.at || 0))[0];
   if (!prev) return;
   ['rcv', 'tel', 'tel2', 'addr', 'addr2'].forEach(k => { const i = el(px + '-' + k); if (i && !String(i.value || '').trim() && prev.p[k]) i.value = prev.p[k]; });
-  if (prev.p.sender === '대리' && el(px + '-snd') && !String((el(px + '-sndname') || {}).value || '').trim()) { parcelSender(px, '대리'); const n = el(px + '-sndname'); if (n) n.value = prev.p.senderName || ''; }
+  if (prev.p.sender === '대리' && el(px + '-snd') && _pcSel(px, 'snd') !== '대리') parcelSender(px, '대리');
 }
 
 /* ══════════════ 택배 접수 (경동 엑셀 · 대리발송 복사) ══════════════ */
