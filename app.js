@@ -9135,7 +9135,7 @@ function quoteToHold(id) {
   const q = (state.quotes || []).find(x => x.id === id); if (!q) return;
   const items = quoteMaterialItems(q).map(it => ({ materialName: it.name, jang: it.qty, lot: '' }));
   if (!items.length) { toast('홀딩할 자재가 없습니다 (가공·운송·시공·주문제작 세면대 제외)'); return; }
-  go('hold'); setTimeout(() => { try { openHoldForm('', { vendor: q.client, items: items, note: '견적 ' + (q.docNo || '') + ' 홀딩' }); } catch (e) { } }, 90);
+  go('hold'); setTimeout(() => { try { openHoldForm('', { vendor: q.client, items: items, note: '견적 ' + (q.docNo || '') + ' 홀딩', quoteId: q.id }); } catch (e) { } }, 90);
   toast('자재만 홀딩 등록으로 불러왔습니다 · 확인 후 등록');
 }
 function quoteToOrder(id) {
@@ -24249,7 +24249,7 @@ function openShipForm(pre) {
           받는 공장이 <b style="color:var(--tx)">업체명과 같음</b> <span style="font-weight:400;color:var(--t3);font-size:11.5px">(체크하면 위 업체명이 출고지로 들어갑니다)</span>
         </label>
       </div>
-      <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(어느 현장 자재인지 공장에 알려주는 칸 · 견적서에 적어두면 자동으로 들어옵니다)</span></label><input id="o-siteaddr" lang="ko" placeholder="예: OO시 OO구 OO동 OO현장" value="${esc((pre && pre.siteAddr) || '')}" autocomplete="off" oninput="this.dataset.auto=''"><div id="o-site-sug" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"></div></div>
+      <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(어느 현장 자재인지 공장에 알려주는 칸 · 견적서에 적어두면 자동으로 들어옵니다)</span></label><input id="o-siteaddr" lang="ko" placeholder="예: OO시 OO구 OO동 OO현장" value="${esc((pre && pre.siteAddr) || '')}" autocomplete="off"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="o-noslip" style="width:18px;height:18px"> <i class="ti ti-file-off"></i>출고증 현장 반입 금지 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크하면 출고증 맨 위에 빨간 글씨로 크게 찍힙니다)</span></label></div>
       <div class="fld full"><label>메모 <span style="color:var(--t3);font-weight:500">(출고 전 특이사항 — 출고증 아래에 인쇄)</span></label><input id="o-note" placeholder="선택"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="o-damaged" style="width:18px;height:18px"> <i class="ti ti-alert-square-rounded"></i>파손 자재 출고 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크 시 파손 재고에서 차감 — 폐기·반품)</span></label></div>
@@ -24268,8 +24268,7 @@ function openShipForm(pre) {
     if (_dm) _dm.classList.remove('hidden');
   }
   const _tn = el('o-targetName');
-  if (_tn) _tn.addEventListener('input', () => { const ck = el('o-dest-same'); if (ck && ck.checked) { const t = el('o-dest-text'); if (t) t.value = (_tn.value || '').trim(); } shipSiteSuggest(); });
-  if (!_pa) shipSiteSuggest();
+  if (_tn) _tn.addEventListener('input', () => { const ck = el('o-dest-same'); if (ck && ck.checked) { const t = el('o-dest-text'); if (t) t.value = (_tn.value || '').trim(); } });
   mrowLotRefresh();
   shipDateHint();
 }
@@ -24314,36 +24313,7 @@ function shipParcelToggle() {
     try { parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { }
   } else w.classList.add('hidden');
 }
-/* ★ 12-15 견적서에서 «출고» 안 누르고 출고 등록을 바로 열어도, 고른 거래처 견적서의 «현장 주소»가 들어가게
-   사용자: "현장주소가 견적서에 들어가있는데 출고증에 안나옴 / 이거는 나와줘야됨"
-   · 그 거래처(이름 띄어쓰기 무시 같음) 견적서 중 현장 주소가 적힌 것 — 최근 90일, 아직 출고 안 한 견적 먼저
-   · 아직 출고 안 한 견적의 현장 주소가 하나뿐이면 빈 칸에 자동으로 넣음 (손으로 적은 값 · 견적서에서 «출고»로 연 경우는 안 건드림)
-   · 아래에 견적별 현장 주소 단추 → 눌러서 바꿔 넣기 */
-function shipSiteCands(name) {
-  const nf = v => String(v || '').replace(/\s+/g, '');
-  const n = nf(name); if (!n) return [];
-  const lim = smpAddDays(todayStr(), -90);
-  const qs = (state.quotes || []).filter(q => nf(q.client) === n && String(q.siteAddr || '').trim() && (q.date || '') >= lim)
-    .sort((x, y) => (!!x.shipped - !!y.shipped) || String(y.date || '').localeCompare(String(x.date || '')));
-  const seen = new Set(), out = [];
-  qs.forEach(q => { const a = String(q.siteAddr).trim(); if (seen.has(a)) return; seen.add(a); out.push({ addr: a, docNo: q.docNo || '', date: q.date || '', shipped: !!q.shipped }); });
-  return out.slice(0, 6);
-}
-function shipSiteSuggest() {
-  const box = el('o-site-sug'), inp = el('o-siteaddr'); if (!box || !inp) return;
-  const C = shipSiteCands((el('o-targetName') || {}).value);
-  const cur = (inp.value || '').trim();
-  const open = C.filter(c => !c.shipped);
-  if (!_shipFromQuote && (!cur || inp.dataset.auto === '1') && open.length === 1) { inp.value = open[0].addr; inp.dataset.auto = '1'; }
-  else if (inp.dataset.auto === '1') { inp.value = ''; inp.dataset.auto = ''; }   // 거래처를 바꿨는데 하나로 안 정해지면 자동으로 넣었던 값은 비움
-  const now = (inp.value || '').trim();
-  box.innerHTML = C.length ? '<span style="font-size:11.5px;color:var(--t3);align-self:center">견적서 현장 주소:</span>' + C.map((c, i) => `<button type="button" class="btn btn-ghost btn-sm" style="font-size:11.5px;${c.addr === now ? 'border-color:var(--pri);color:var(--pri);font-weight:700' : ''}" onclick="shipSitePick(${i})" title="${esc(c.docNo)} · ${esc(c.date)}${c.shipped ? ' · 출고한 견적' : ''}">${esc(c.addr.length > 28 ? c.addr.slice(0, 28) + '…' : c.addr)}${c.shipped ? ' <span style="color:var(--t3)">(출고함)</span>' : ''}</button>`).join('') : '';
-}
-function shipSitePick(i) {
-  const C = shipSiteCands((el('o-targetName') || {}).value), c = C[i], inp = el('o-siteaddr'); if (!c || !inp) return;
-  inp.value = c.addr; inp.dataset.auto = ''; shipSiteSuggest();
-}
-function shipClientParcel() { try { shipSiteSuggest(); } catch (e) { } try { if (el('o-pc-rcv')) parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { } }
+function shipClientParcel() { try { if (el('o-pc-rcv')) parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { } }
 function shipDestValue() {
   const sel = el('o-dest'); if (!sel) return '';
   if (sel.value === '__manual') return (el('o-dest-text') && el('o-dest-text').value || '').trim();
@@ -24858,9 +24828,11 @@ function renderHold() {
       <div id="hold-body">${holdBodyHtml()}</div>
     </div>`;
 }
+let _holdQuoteLink = '';
 function openHoldForm(id, pre) {
   const h = id ? state.holdings.find(x => x.id === id) : null; const v = h || Object.assign({}, pre || {});
   _mrowPattern = true; _mrowDepot = false; _holdReqLink = '';   // 일반 홀딩 등록이면 요청 연동 없음
+  _holdQuoteLink = (!h && pre && pre.quoteId) || '';   // 견적서 «홀딩»에서 왔으면 그 견적 id 를 홀딩에 남김 (출고 때 현장 주소)
   openModal(`
     <div class="sheet-h"><h3><i class="ti ti-lock-plus"></i>${h ? '홀딩 수정' : '홀딩 등록'}</h3><button class="x" onclick="closeModal()">×</button></div>
     <div class="frm">
@@ -24942,6 +24914,7 @@ async function submitHold(id) {
   const status = allPlanned ? '예정' : '홀딩';   // 하나라도 재고 있으면 활성 홀딩(카드 1개), 전부 부족하면 예정
   const first = outItems[0];
   const obj = { vendor, items: outItems, materialName: first.materialName, jang: first.jang, hebe: first.hebe, lot: first.lot, useDate, note, status, forSiteId: siteId, forSiteName: siteName, by: me.name };
+  if (!id && _holdQuoteLink) obj.quoteId = _holdQuoteLink;
   await ensureClient(vendor);   // 신규 거래처 자동 등록
   if (id) await Store.update('holdings', id, obj);
   else {
@@ -25085,11 +25058,24 @@ async function holdReturnQty(key, name, qty) {
   }
   return done;
 }
+/* ★ 12-15 홀딩 → 출고: 홀딩에 붙은 견적서(quoteId, 예전 홀딩은 메모 «견적 Q… 홀딩»의 번호)의 현장 주소를 출고 등록 «현장 주소»에 그대로
+   사용자: "찾지말고 견적서에서 홀딩으로 이동하고 홀딩에서 견적서 넘버가 있으니 그 현장 주소를 출고 요청에 그대로 넣어서 출고증을 만드는 게"
+   · 현장에 연결된 홀딩이면 현장 주소가 먼저, 없으면 견적서 현장 주소 */
+function holdQuoteOf(h) {
+  if (!h) return null;
+  if (h.quoteId) { const q = (state.quotes || []).find(x => x.id === h.quoteId); if (q) return q; }
+  const m = String(h.note || '').match(/견적\s*(Q[0-9A-Za-z-]+)/); if (!m) return null;
+  return (state.quotes || []).find(x => (x.docNo || '') === m[1]) || null;
+}
+function holdSiteAddrOf(h) {
+  const st = h && (h.forSiteId || '').trim() ? (state.sites || []).find(x => x.id === h.forSiteId) : null;
+  const a = String((st && st.address) || '').trim(); if (a) return a;
+  const q = holdQuoteOf(h); return String((q && q.siteAddr) || '').trim();
+}
 function holdToShip(id) {
   const h = state.holdings.find(x => x.id === id); if (!h) return;
   _holdConfirm = [id];
-  const _hs = (h.forSiteId || '').trim() ? (state.sites || []).find(x => x.id === h.forSiteId) : null;
-  const _hadr = String((_hs && _hs.address) || '').trim();
+  const _hadr = holdSiteAddrOf(h);
   openShipForm({ items: holdItems(h).map(it => ({ name: it.materialName, qty: it.jang, lot: it.lot, pattern: it.pattern })), targetName: h.vendor || h.forSiteName || '', siteAddr: _hadr });
   toast('홀딩 출고 · 일부만 내보내려면 장수를 줄이세요 — 남은 수량은 그대로 홀딩됩니다');
 }
@@ -25132,7 +25118,8 @@ function holdShipSelected() {
   if (!items.length) { toast('출고할 자재가 없습니다'); return; }
   const vendor = holds[0].vendor || '';
   _holdConfirm = holds.map(h => h.id);   // 선택은 유지 — 출고가 실제로 저장될 때 submitShip에서 해제
-  openShipForm({ items: items, targetName: vendor });
+  const _adrs = [...new Set(holds.map(holdSiteAddrOf).filter(Boolean))];   // 여러 건 합쳐도 현장 주소가 하나면 그대로
+  openShipForm({ items: items, targetName: vendor, siteAddr: _adrs.length === 1 ? _adrs[0] : '' });
   toast(`홀딩 ${holds.length}건 · 자재 ${items.length}종을 합쳤습니다 · 확인 후 등록`);
 }
 
