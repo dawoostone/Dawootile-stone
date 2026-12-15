@@ -6025,13 +6025,16 @@ const QUOTE_PRE_NOTE_DEF = '※ 본 견적은 가견적입니다. 실측 후 가
 function quotePreNote() { const m = (state.appmeta || []).find(x => x.key === 'quotePreNote'); const t = m ? String(m.text || '').trim() : ''; return t || QUOTE_PRE_NOTE_DEF; }
 function quoteKind(q) { const k = q && q.qKind; return k === 'pre' || k === 'fix' ? k : ''; }
 const QKIND_NAME = { pre: '가견적', fix: '확정견적' };
-const QKIND_COL = { pre: '#6b7280', fix: '#1f6b45' };   // ★ 2026-11-26 사용자: "가견적 회색 / 확정견적 초록색" (가견적 고정 문구는 그대로 빨간 글씨)
+const QKIND_COL = { pre: '#6b7280', fix: '#1f6b45' };
+/* ★ 2026-12-15 사용자: "통관비 예상견적서라고 하지말고.. 가견적서 확정견적서처럼 예상견적서 확정견적서로 저장할 수 있게"
+   통관비 견적(전용 폼)은 같은 qKind 를 쓰되 이름만 «예상견적 / 확정견적» */
+function qkName(q, k) { k = k || quoteKind(q); if (!k) return ''; return (q && q.category === '통관비용' && q.customs) ? (k === 'pre' ? '예상견적' : '확정견적') : QKIND_NAME[k]; }   // ★ 2026-11-26 사용자: "가견적 회색 / 확정견적 초록색" (가견적 고정 문구는 그대로 빨간 글씨)
 /* ★ 2026-11-26 사용자: "견적서 토글이 너무 많아 — 가견적 확정견적은 토글로 하지 말고 색상으로 구분"
    → 목록 카드·견적 보기에서는 배지를 빼고 «왼쪽 색 띠»로만 구분한다 (빨강 가견적 · 초록 확정견적) */
 function quoteKindStripe(q) { const k = quoteKind(q); return k ? `;border-left:5px solid ${QKIND_COL[k]}` : ''; }
 function quoteKindPill(q) {
   const k = quoteKind(q); if (!k) return '';
-  return `<span class="pill" style="background:${k === 'pre' ? '#f3f4f6' : '#eef7f1'};color:${QKIND_COL[k]};border:1px solid ${k === 'pre' ? '#d1d5db' : '#cfe3d6'};font-weight:800"><i class="ti ti-${k === 'pre' ? 'ruler-measure' : 'circle-check'}"></i> ${QKIND_NAME[k]}</span>`;
+  return `<span class="pill" style="background:${k === 'pre' ? '#f3f4f6' : '#eef7f1'};color:${QKIND_COL[k]};border:1px solid ${k === 'pre' ? '#d1d5db' : '#cfe3d6'};font-weight:800"><i class="ti ti-${k === 'pre' ? 'ruler-measure' : 'circle-check'}"></i> ${qkName(q, k)}</span>`;
 }
 async function saveQuotePreNote() {
   const t = String((el('qs-prenote') && el('qs-prenote').value) || '').trim();
@@ -14980,7 +14983,7 @@ function renderCustomsForm(q, copy) {
   const rowsHtml = lines.map(cxRowHtml).join('');
   const hf = (fid, label, val, ph) => `<div class="fld" style="flex:1;min-width:140px;margin:0"><label>${label}</label><input id="${fid}" lang="ko" value="${esc(val || '')}" placeholder="${ph || ''}" style="${inp}"></div>`;
   el('pg-quote').innerHTML = `
-    <div class="ph"><div><h2><i class="ti ti-ship"></i>통관비 예상 견적</h2><p>수입 통관비용 견적</p></div>
+    <div class="ph"><div><h2><i class="ti ti-ship"></i>통관비 견적${editing && quoteKind(q) ? ` <span style="font-size:13px;color:${QKIND_COL[quoteKind(q)]}">· ${qkName(q)}</span>` : ''}</h2><p>수입 통관비용 견적</p></div>
       <button class="btn btn-sm" onclick="quoteCancel()"><i class="ti ti-arrow-left"></i> 목록</button></div>
     <div id="qform-root" class="card" style="padding:15px 17px">
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
@@ -15011,11 +15014,14 @@ function renderCustomsForm(q, copy) {
         <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:7px"><span style="color:var(--t2)">부가세 합계</span><b id="cx-vat">0</b></div>
         <div style="display:flex;justify-content:space-between;font-size:17px;border-top:1px solid var(--bd2);padding-top:8px"><span style="font-weight:700">총 합계</span><b id="cx-total" style="color:var(--gd)">0</b></div>
       </div>
-      <div class="frm-foot" style="margin-top:13px">${editing ? `<button class="btn" style="color:var(--red-t);border-color:#e6a9a9" onclick="delQuote('${q.id}')"><i class="ti ti-trash"></i></button>` : ''}<button class="btn" style="flex:1" onclick="quoteCancel()">취소</button><button class="btn btn-pri" style="flex:2" onclick="submitCustomsQuote('${editing ? q.id : ''}')"><i class="ti ti-check"></i>${editing ? '저장' : '통관 견적 저장'}</button></div>
+      <div class="frm-foot" style="margin-top:13px">${editing ? `<button class="btn" style="color:var(--red-t);border-color:#e6a9a9" onclick="delQuote('${q.id}')"><i class="ti ti-trash"></i></button>` : ''}<button class="btn" style="flex:1" onclick="quoteCancel()">취소</button>${(() => { const _k = (editing ? quoteKind(q) : '') || 'pre';
+          const b = (k, ic) => { const on = _k === k, c = QKIND_COL[k];
+            return `<button class="btn" style="flex:1.4;min-width:0;white-space:nowrap;font-weight:800;${on ? `background:${c};border-color:${c};color:#fff` : `background:#fff;border:1.5px solid ${c};color:${c}`}" onclick="submitCustomsQuote('${editing ? q.id : ''}','${k}')"><i class="ti ti-${ic}"></i>${k === 'pre' ? '예상견적' : '확정견적'}으로 저장</button>`; };
+          return b('pre', 'ruler-measure') + b('fix', 'circle-check'); })()}</div>
     </div>`;
   customsRecalc();
 }
-async function submitCustomsQuote(id) {
+async function submitCustomsQuote(id, kind) {
   const client = (el('cx-client') && el('cx-client').value || '').trim(); if (!client) { toast('거래처를 입력하세요'); return; }
   const lines = []; let sup = 0, vat = 0;
   document.querySelectorAll('#cx-rows .cx-row').forEach(r => { const name = (r.querySelector('.cx-name').value || '').trim(); const sv = _numv(r.querySelector('.cx-supply').value); const vv = _numv(r.querySelector('.cx-vat').value); const note = (r.querySelector('.cx-note').value || '').trim(); if (name && (sv > 0 || vv > 0 || note)) { lines.push({ name: name, supply: sv, vat: vv, note: note, amt: sv + vv }); sup += sv; vat += vv; } });
@@ -15028,9 +15034,9 @@ async function submitCustomsQuote(id) {
     await ensureClient(client);
     const q = id ? (state.quotes || []).find(x => x.id === id) : null;
     const docNo = (q && q.docNo) || quoteNextDocNo();
-    const data = { docNo: docNo, client: client, category: '통관비용', customs: customs, ctype: '대리점', date: date, items: lines, supply: sup, vat: vat, total: total, memo: memo, by: (el('q-staff') && el('q-staff').value.trim()) || (me && me.name) || '', createdAt: (q && q.createdAt) || Date.now(), updatedAt: Date.now() };
+    const data = { docNo: docNo, client: client, category: '통관비용', customs: customs, ctype: '대리점', date: date, items: lines, supply: sup, vat: vat, total: total, memo: memo, qKind: (kind === 'fix' ? 'fix' : 'pre'), by: (el('q-staff') && el('q-staff').value.trim()) || (me && me.name) || '', createdAt: (q && q.createdAt) || Date.now(), updatedAt: Date.now() };
     if (id) await Store.update('quotes', id, data); else await Store.add('quotes', data);
-    filters.quoteEdit = ''; filters.quoteCat = ''; toast('통관 견적 저장됨'); renderQuote();
+    filters.quoteEdit = ''; filters.quoteCat = ''; toast('통관비 ' + (kind === 'fix' ? '확정견적' : '예상견적') + '으로 저장됨'); renderQuote();
   } finally { setTimeout(() => { _busy = false; }, 500); }
 }
 function customsDocHtml(q) {
@@ -15061,7 +15067,7 @@ function customsDocHtml(q) {
 .foot{margin-top:13px;font-size:10.5px;color:#666;line-height:1.6}
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>
 <div id="page"><div id="sheet">
-  <div class="chead"><div><img src="${DAWOO_LOGO}" alt=""></div><div class="ctitle"><h1>통관비 예상 견적서</h1></div></div>
+  <div class="chead"><div><img src="${DAWOO_LOGO}" alt=""></div><div class="ctitle"><h1>통관비 ${quoteKind(q) === 'fix' ? '확정견적서' : (quoteKind(q) === 'pre' ? '예상견적서' : '견적서')}</h1></div></div>
   <div class="cmeta"><span>견적번호 <b>${e(q.docNo)}</b></span><span>DATE : <b>${e(q.date)}</b></span></div>
   <table class="itbl">
     <tr>${ic('TO', q.client)}${ic('주간환율', cs.exRate)}</tr>
@@ -15251,7 +15257,7 @@ function quoteCardHtml(q) {
   const balBadge = _bal
     ? `<span class="pill" style="background:#eef7f1;color:#0F6E56;border:1px solid #bfe3d0" title="${esc(quotePrepaidLabel(q))} ${fmtWon(_bal.pre)}원 차감"><i class="ti ti-receipt-2"></i> ${q.prepaidFromId ? '잔금 견적' : '과입금 차감'} · ${fmtWon(_bal.due)}</span>`
     : (quoteSuperseded(q) ? `<span class="pill" style="background:#f2f2f2;color:#666;border:1px solid #ddd" title="이 견적은 잔금 견적서로 대체되어 매출·미수에서 빠집니다"><i class="ti ti-arrow-right-bar"></i> 잔금 견적서로 대체됨</span>` : '');
-  return `<div class="card" style="margin-bottom:10px;padding:12px 14px${_bundle && _selQ ? ';border:2px solid var(--gd);background:#f2fbf6' : ''}${quoteKindStripe(q)}"${quoteKind(q) ? ` title="${QKIND_NAME[quoteKind(q)]}"` : ''}>
+  return `<div class="card" style="margin-bottom:10px;padding:12px 14px${_bundle && _selQ ? ';border:2px solid var(--gd);background:#f2fbf6' : ''}${quoteKindStripe(q)}"${quoteKind(q) ? ` title="${qkName(q)}"` : ''}>
       ${_bundle ? `<label style="display:flex;align-items:center;gap:8px;margin-bottom:9px;cursor:pointer;font-size:12.5px;font-weight:700;color:${_selQ ? 'var(--gd)' : 'var(--t2)'}"><input type="checkbox" ${_selQ ? 'checked' : ''} onchange="toggleQSel('${q.id}')" style="width:17px;height:17px"> 청구 묶음에 포함</label>` : ''}
       <div onclick="openQuoteView('${q.id}')" title="눌러서 견적 내용 보기" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;cursor:pointer">
         <div style="min-width:0"><div style="font-weight:700;font-size:14.5px">${esc(q.client || '-')} <i class="ti ti-chevron-right" style="font-size:14px;color:var(--t3);vertical-align:-2px"></i></div>
@@ -15311,7 +15317,7 @@ function quoteLogOf(q) {
   ((q && q.progLog) || []).forEach(x => { if (x && (x.text || '').trim()) out.push({ at: +x.at || 0, by: x.by || '', kind: x.kind || 'etc', text: x.text, auto: false }); });
   const A = (at, text, by) => { const t = _qlTs(at); if (t) out.push({ at: t, by: by || '', kind: 'auto', text: text, auto: true }); };
   if (q) {
-    A(q.createdAt || q.date, '견적 작성' + (quoteKind(q) ? ' (' + QKIND_NAME[quoteKind(q)] + ')' : ''), q.by);
+    A(q.createdAt || q.date, '견적 작성' + (quoteKind(q) ? ' (' + qkName(q) + ')' : ''), q.by);
     if (q.ordered) A(q.orderedAt, '확정');
     if (q.basinDone) A(q.basinDoneAt, '세면대 발주로 넘김');
     if (q.siteDone) A(q.siteDoneAt, '현장 등록' + (q.siteName ? ' · ' + q.siteName : ''));
@@ -15443,7 +15449,7 @@ function openQuoteView(id) {
     <div class="sheet-h"><h3><i class="ti ti-file-invoice"></i>견적 내용</h3><button class="x" onclick="closeModal()">×</button></div>
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px">
       <div style="min-width:0${quoteKind(q) ? quoteKindStripe(q) + ';padding-left:9px' : ''}"><div style="font-size:17px;font-weight:800">${esc(q.client || '-')}</div>
-        <div style="font-size:11.5px;color:var(--t3);margin-top:2px">${esc(q.docNo || '')} · ${esc(qDate(q))}${quoteKind(q) ? ` · <b style="color:${QKIND_COL[quoteKind(q)]}">${QKIND_NAME[quoteKind(q)]}</b>` : ''}</div></div>
+        <div style="font-size:11.5px;color:var(--t3);margin-top:2px">${esc(q.docNo || '')} · ${esc(qDate(q))}${quoteKind(q) ? ` · <b style="color:${QKIND_COL[quoteKind(q)]}">${qkName(q)}</b>` : ''}</div></div>
       <div style="text-align:right;flex:none"><div style="font-size:20px;font-weight:800;color:var(--gd)">${fmtWon(_tt)}<span style="font-size:12px;font-weight:600">원</span></div><div style="font-size:10.5px;color:var(--t3)">VAT 포함</div></div>
     </div>
     <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:11px">${badges}</div>
@@ -20856,7 +20862,7 @@ function _quoteSheetXml(q) {
   { const d = quoteDeposit(q); if (d) { span(rr, 0, 4, 10, '계약금 (' + _pctTxt(d.pct) + '%)', 's'); put(rr, 5, 11, d.amt, 'n'); rr++; span(rr, 0, 4, 10, '잔금', 's'); put(rr, 5, 11, d.rest, 'n'); rr++; } }
   { const b = quoteBalanceDue(q); if (b) { span(rr, 0, 4, 10, quotePrepaidLabel(q) + (b.from ? ' (' + b.from + ')' : ''), 's'); put(rr, 5, 11, -b.pre, 'n'); rr++; span(rr, 0, 4, 12, quoteDueLabel(q), 's'); put(rr, 5, 13, b.due, 'n'); rowH[rr] = 26; rr++; } }
   rr++;
-  if (quoteKind(q)) { span(rr, 0, 5, quoteKind(q) === 'pre' ? 16 : 15, '【' + QKIND_NAME[quoteKind(q)] + '】', 's'); rowH[rr] = 22; rr++; }   // ★ 가견적 / 확정견적 (2026-11-26)
+  if (quoteKind(q)) { span(rr, 0, 5, quoteKind(q) === 'pre' ? 16 : 15, '【' + qkName(q) + '】', 's'); rowH[rr] = 22; rr++; }   // ★ 가견적 / 확정견적 (2026-11-26)
   if (quoteKind(q) === 'pre') { span(rr, 0, 5, 20, quotePreNote(), 's'); rowH[rr] = 30; rr++; }
   if (q.memo) { span(rr, 0, 5, 14, '비고 : ' + q.memo, 's'); rowH[rr] = 44; rr++; }
   basinNoticeSets(items).forEach(set => { span(rr, 0, 5, 15, '⚠ 세면대 주문제작 특이사항 (필독)' + (set.title ? ' — ' + set.title : ''), 's'); rowH[rr] = 22; rr++; set.lines.forEach(l => {
@@ -27610,7 +27616,7 @@ async function impMakeBills(id, refit, onlyMk) {
       const customs = { vessel: d.vessel || '', arriveDate: arr, blNo: d.blNo || '', product: d.product || '', port: port, invoiceAmt: r.amtCny ? '¥' + fmtWon(r.amtCny) : '', exRate: r.rate ? '@' + r.rate : '', assessedPrice: r.F && r.F.assessed ? fmtWon(Math.round(r.F.assessed)) : '',
         qty: (r.F && r.F.qty ? r.F.qty : r.crates) + ' PLT', weight: r.F && r.F.kg ? fmtWon(r.F.kg) + ' KG' : '', container: d.no || '' };
       const _vat = items.reduce((a, it) => a + it.vat, 0);
-      const data = { client: r.client, category: '통관비용', customs: customs, ctype: '대리점', items: items, supply: r.supply, vat: _vat, total: r.supply + _vat,
+      const data = { client: r.client, category: '통관비용', customs: customs, ctype: '대리점', qKind: 'pre', items: items, supply: r.supply, vat: _vat, total: r.supply + _vat,
         memo: '※ 상기 금액은 예상 청구 금액이며 환율변동과 세관검사시 합계 금액이 변경될 수 있습니다.', impId: d.id, impMark: r.mk, updatedAt: Date.now() };
       await ensureClient(r.client);
       if (refit && r.q) { await Store.update('quotes', r.q.id, { items: items, supply: r.supply, vat: _vat, total: r.supply + _vat, customs: customs, updatedAt: Date.now() }); made++; continue; }
