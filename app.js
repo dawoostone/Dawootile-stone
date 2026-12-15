@@ -29222,9 +29222,9 @@ function parcelArea(addr) {
   else if (/^(서울|부산|대구|인천|광주|대전|울산)/.test(T[0])) { i = T.findIndex(t => /^[가-힣]{1,6}(구|군)$/.test(t)); if (i >= 0) a = short(T[i], /(구|군)$/); }   // 광역시 → 구
   else { i = T.findIndex(t => /^[가-힣]{1,6}(시|군)$/.test(t)); if (i >= 0) a = short(T[i], /(시|군)$/); }                                    // 도 → 시·군
   if (i < 0) return '';
-  const nx = T.slice(i + 1).find(t => /^[가-힣0-9]+(동|읍|면|리|로|길|가)$/.test(t) && !/^[가-힣]{1,6}구$/.test(t)) || '';
+  const nx = T.slice(i + 1).map(t => t.replace(/[0-9\-]+(번지)?$/, '')).find(t => /^[가-힣0-9]+(동|읍|면|리|로|길|가)$/.test(t) && !/^[가-힣]{1,6}구$/.test(t)) || '';   // «개포로310»처럼 번지가 붙어도
   const b = nx ? short(nx.replace(/[0-9]+(번)?(길|가)$/, '').replace(/[0-9]+$/, ''), /(대로|동|읍|면|리|로|길|가)$/) : '';
-  return [a, b].filter(Boolean).join(' ');
+  return [a, b === a ? '' : b].filter(Boolean).join(' ');
 }
 function parcelBoxLabel(client, p) {
   p = p || {}; const area = parcelArea(p.addr), rcv = String(p.rcv || '').trim();
