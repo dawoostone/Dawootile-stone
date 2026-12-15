@@ -2857,7 +2857,7 @@ function matRowHtml(d, qtyPh) {
     </div>
     <select class="m-lot" style="${selStyle}">${lotSelectHtml(nm, d.lot || '')}</select>
     ${_mrowPattern ? `<select class="m-pattern" style="${selStyle}">${patternSelectHtml(nm, d.pattern || '')}</select>` : ''}
-    ${_mrowDepot ? `<select class="m-depot" style="${selStyle};display:none"></select>` : ''}
+    ${_mrowDepot ? `<select class="m-depot" style="${selStyle};display:none" onchange="this.dataset.touched='1';shipDepotHint()"></select>` : ''}
     <div class="m-info" style="font-size:11px;color:var(--t3);margin-top:4px"></div>
   </div>`;
 }
@@ -2879,7 +2879,10 @@ function mrowLotRefresh() {
     const patSel = row.querySelector('select.m-pattern');
     if (patSel) { const cur = patSel.value; patSel.innerHTML = patternSelectHtml(mat, cur); }
     const depSel = row.querySelector('select.m-depot');
-    if (depSel) { const cur = depSel.value; const h = depotSelectHtml(mat, cur); depSel.innerHTML = h; depSel.style.display = h ? '' : 'none'; }
+    /* ★ 12-15 사용자: "출고 창고 수정하면 다른 창고로 상차지가 변경되어야 하는데 그게 안되고"
+       원인: 창고가 둘 이상인 자재는 줄마다 창고 칸이 «본사»로 먼저 잡혀, 위 «출고 창고»를 바꿔도 줄 값(본사)이 이겨 상차지가 그대로였다.
+       → 줄 창고는 손으로 고른 경우(touched)만 따로 쓰고, 아니면 위 «출고 창고»를 따라간다. */
+    if (depSel) { const cur = depSel.dataset.touched === '1' ? depSel.value : shipTopDepot(); const h = depotSelectHtml(mat, cur); depSel.innerHTML = h; depSel.style.display = h ? '' : 'none'; }
     const info = row.querySelector('.m-info');
     if (info) {
       const it = invFind(mat); const q = parseFloat(row.querySelector('.m-qty').value) || 0;
@@ -2915,16 +2918,23 @@ function shipDateHint() {
 }
 /* ★ 2026-09-08 — 출고할 때 창고를 안 골라서 본사 재고만 마이너스로 빠지는 일이 잦았다.
    고른 창고에 그 자재가 모자라면 「어느 창고에 몇 장 있는지」를 바로 알려 준다. */
+function shipTopDepot() { const sel = el('o-depot'); return normDepot(sel && sel.value && sel.value !== '__add' ? sel.value : HOME_DEPOT); }
 function shipDepotHint() {
   const box = el('o-depot-hint'); if (!box) return;
   const sel = el('o-depot'); const dep = normDepot(sel && sel.value !== '__add' ? sel.value : HOME_DEPOT);
+  /* 위 «출고 창고»를 바꾸면, 손대지 않은 줄 창고 칸도 같이 바꾼다 */
+  document.querySelectorAll('#mat-rows select.m-depot').forEach(ds => {
+    if (ds.dataset.touched === '1' || ds.style.display === 'none') return;
+    if (![...ds.options].some(o => o.value === dep)) ds.insertAdjacentHTML('beforeend', `<option value="${esc(dep)}">${esc(depotLabel(dep))} · 잔여 0장</option>`);
+    ds.value = dep;
+  });
   const bad = [];
   document.querySelectorAll('#mat-rows .mrow').forEach(row => {
     const inp = row.querySelector('input.sb-in'); const mat = inp ? (inp.value || '').trim() : '';
     const q = parseFloat(row.querySelector('.m-qty') ? row.querySelector('.m-qty').value : '') || 0;
     if (!mat || q <= 0) return;
     const rowDep = row.querySelector('select.m-depot');
-    if (rowDep && rowDep.style.display !== 'none' && (rowDep.value || '').trim()) return;   // 행에서 따로 골랐으면 통과
+    if (rowDep && rowDep.style.display !== 'none' && rowDep.dataset.touched === '1' && (rowDep.value || '').trim()) return;   // 행에서 따로 골랐으면 통과
     if (!state.inventory.some(x => _normName(x.name) === _normName(mat))) return;
     const have = depotRemain(mat, dep);
     if (have < q) {
@@ -2945,7 +2955,7 @@ function collectMaterialRows() {
     const patSel = row.querySelector('select.m-pattern');
     const pattern = patSel ? (patSel.value || '').trim() : '';
     const depSel = row.querySelector('select.m-depot');
-    const depot = depSel ? (depSel.value || '').trim() : '';
+    const depot = depSel && depSel.dataset.touched === '1' ? (depSel.value || '').trim() : '';   // 손으로 고른 줄 창고만 — 아니면 위 «출고 창고»
     if (name && qty > 0) rows.push({ name: name, qty: qty, lot: lot, pattern: pattern, depot: depot });
   });
   return rows;
@@ -21179,6 +21189,8 @@ function openOutEdit(id) {
       <div class="fld full"><label>패턴 <span style="color:var(--t3);font-weight:500">(실제 출고된 패턴으로 지정)</span></label><input id="oe-pat" list="oe-pat-list" lang="ko" value="${esc(t.pattern || '')}" placeholder="패턴 입력/선택"><datalist id="oe-pat-list">${patOpts.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
       <div class="fld"><label>거래처</label><input id="oe-target" lang="ko" value="${esc(t.targetName || '')}"></div>
       <div class="fld"><label>출고지</label><input id="oe-dest" lang="ko" value="${esc(t.dest || t.factory || '')}"></div>
+      <div class="fld full"><label>출고 창고 <span style="color:var(--t3);font-weight:500">(물건이 나간 창고 — 출고증 «상차지»)</span></label>${depotPickHtml('oe-depot', t.depot || HOME_DEPOT, '')}
+        ${(() => { const n = state.transactions.filter(x => x.type === 'out' && t.shipId && x.shipId === t.shipId && x.id !== t.id).length; return n ? `<label style="display:flex;align-items:center;gap:7px;margin-top:6px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="oe-depot-all" checked style="width:16px;height:16px">같은 출고증의 다른 자재 ${n}개도 같이 바꾸기</label>` : ''; })()}</div>
       <div class="fld full"><label>메모</label><input id="oe-note" lang="ko" value="${esc(t.note || '')}"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="oe-damaged" ${((t.damaged === true) || (t.damaged === undefined && /파손/.test(t.note || ''))) ? 'checked' : ''} style="width:18px;height:18px"> <i class="ti ti-alert-square-rounded"></i>파손 자재 출고 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크 시 파손 재고에서 차감)</span></label></div>
       <div class="fld full" style="font-size:11.5px;color:var(--t3);background:var(--soft);border-radius:9px;padding:9px 11px;line-height:1.5"><i class="ti ti-info-circle"></i> 롯트·패턴을 바꾸면 롯트별/패턴별 재고가 자동으로 다시 계산됩니다. 장수를 바꾸면 실재고도 함께 보정됩니다.</div>
@@ -21203,7 +21215,13 @@ async function submitOutEdit(id) {
     damaged: !!(el('oe-damaged') && el('oe-damaged').checked)   // 파손 자재 출고 지정(체크 해제 시 파손 차감 취소)
   };
   patch.factory = patch.dest;
+  const _dsel = el('oe-depot'), _dv = _dsel && _dsel.value && _dsel.value !== '__add' ? normDepot(_dsel.value) : '';
+  if (_dv) patch.depot = _dv;
   await Store.update('transactions', id, patch);
+  if (_dv && t.shipId && el('oe-depot-all') && el('oe-depot-all').checked) {   // 같은 출고증 자재도 같은 창고로 → 출고증 상차지가 한 곳으로
+    for (const x of state.transactions.filter(x => x.type === 'out' && x.shipId === t.shipId && x.id !== t.id && normDepot(x.depot) !== _dv)) { try { await Store.update('transactions', x.id, { depot: _dv }); } catch (e) { } }
+  }
+  if (_dv && normDepot(t.depot) !== _dv) { try { depotBust(); stockIxBust(); } catch (e) { } }
   // 장수 변경 시 실재고 보정: 출고 줄이면 +재고, 늘리면 -재고
   if (it && newJang !== oldJang) {
     await Store.update('inventory', it.id, { jang: (+it.jang || 0) + (oldJang - newJang) });
