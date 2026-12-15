@@ -27594,11 +27594,20 @@ function impPreviewFwd() {
       ${f.total ? `<tr style="border-top:1px solid var(--bd);font-weight:800"><td style="padding:6px">전체</td><td style="padding:6px;text-align:right">${f.total.qty || ''}</td><td style="padding:6px;text-align:right">${fmtWon(f.total.kg || 0)}</td><td style="padding:6px;text-align:right">¥${fmtWon(f.total.amt || 0)}</td><td style="padding:6px;text-align:right">${fmtWon(tot)}</td></tr>` : ''}
       ${mks.map(m => { const s = f.marks[m]; return `<tr style="border-top:1px solid var(--bd)"><td style="padding:6px"><b>${esc(m)}</b> ${esc(s.label || '')}${s.pct != null ? ` <span style="color:var(--t3)">(${s.pct}%)</span>` : ''}</td><td style="padding:6px;text-align:right">${s.qty || ''}</td><td style="padding:6px;text-align:right">${fmtWon(s.kg || 0)}</td><td style="padding:6px;text-align:right">¥${fmtWon(s.amt || 0)}</td><td style="padding:6px;text-align:right">${fmtWon(Math.round(s.supply + s.vat))}</td></tr>`; }).join('')}
     </tbody></table></div>
+    ${(() => { const one = impFwdSingleMark(f, tgt); return one ? `<div style="background:#e8f6ef;border-radius:9px;padding:8px 10px;font-size:12.5px;color:#0F6E56;margin-top:8px"><i class="ti ti-info-circle"></i> 업체 시트가 없고 이 선적 건 물건이 모두 <b>${esc(one)}</b>${impClientOf(tgt, one) ? ' (' + esc(impClientOf(tgt, one)) + ')' : ''}이라 <b>요청서 전체를 ${esc(one)} 청구</b>로 잡습니다.</div>` : ''; })()}
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="impSaveFwd()"><i class="ti ti-check"></i>저장</button></div>`);
 }
+/* ★ 12-15 사용자(109번): 요청서에 업체 시트가 없고 선적 건 물건이 한 업체(다우 DW 아님)뿐이면 → 요청서 전체를 그 업체 청구로 */
+function impFwdSingleMark(f, tgt) {
+  if (!f || !f.total || Object.keys(f.marks || {}).length || !tgt) return '';
+  const mks = [...new Set((tgt.lines || []).map(x => x.mark).filter(Boolean))];
+  return mks.length === 1 && mks[0] !== 'DW' ? mks[0] : '';
+}
 async function impSaveFwd() {
-  const f = _impPending && _impPending.p; if (!f || _busy) return;
+  let f = _impPending && _impPending.p; if (!f || _busy) return;
   const tgt = _impFindFor(f.no, f.blNo);
+  const one = impFwdSingleMark(f, tgt);
+  if (one) f = Object.assign({}, f, { marks: { [one]: Object.assign({}, f.total, { pct: 100, label: '', single: true }) } });
   const patch = { fwd: f, updatedAt: Date.now() };
   if (f.no) patch.no = f.no;
   if (f.arrDate) patch.arrDate = f.arrDate;
