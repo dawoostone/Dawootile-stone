@@ -28302,7 +28302,8 @@ function renderSmp() {
     </tr>`;
   };
   const shipTr = s => {
-    const cr = smpChulgoOf(s.id), ws = cr ? ({ '지시': ['포장 대기', '#c0341d'], '확인': ['창고 접수', '#8a5a00'], '완료': ['포장·발송 완료', '#0F6E56'], '대기열': ['대기열', '#6b7280'] }[cr.status] || [cr.status, '#6b7280']) : null;
+    const cr = smpChulgoOf(s.id), ws = cr ? ({ '지시': ['포장 대기', '#c0341d'], '확인': ['창고 접수', '#8a5a00'], '완료': ['포장·발송 완료', '#0F6E56'], '대기열': ['대기열', '#6b7280'] }[cr.status] || [cr.status, '#6b7280'])
+      : (s.method === '택배' && s.parcel ? (s.packAt ? ['포장 완료', '#0F6E56'] : ['포장 대기', '#c0341d']) : null);
     const qt = s.quoteId ? (state.quotes || []).find(x => x.id === s.quoteId) : null;
     const items = (s.lines || []).map(l => esc(l.c) + ' ' + l.qty).concat(+s.basinQty ? ['세면대 샘플 ' + s.basinQty] : []).join(' · ');
     return `<tr>
@@ -28477,7 +28478,7 @@ function smpShipOpen(pre) {
       <div class="row" style="align-items:center;margin-top:6px"><div style="flex:none"><label style="margin:0">세면대 샘플</label></div><div><span class="smstep"><button type="button" onclick="smpBasinQty(-1)">−</button><input id="smp-basin" type="number" inputmode="numeric" value="${(pre && pre.basinQty) || 0}" onchange="smpParcelItemAuto()"><button type="button" onclick="smpBasinQty(1)">+</button></span> <span style="font-size:11.5px;color:var(--t3)">개 (묶음 수에는 영향 없음 · 기록만)</span></div></div>
       <div id="smp-parcel"></div>
       <label>메모</label><input id="smp-memo" placeholder="예) 실장님 요청 · 다음 주 미팅 전까지">
-      <div style="background:#eaf1ff;border-radius:9px;padding:9px 12px;font-size:12.5px;color:#1b4fb0;margin-top:10px;line-height:1.55">보낸 컬러·장수가 기록되고, 연결한 견적서의 <b>진행 기록</b>에 «샘플 발송»이 자동으로 남습니다.<br><b>택배·퀵</b>은 출고관리 <b>창고</b>에 «📦 포장» 출고 지시로 올라갑니다. <b>퀵</b>만 바로 알림이 가고, <b>택배</b>는 알림 없이 창고가 그날 오후에 확인합니다.</div>
+      <div style="background:#eaf1ff;border-radius:9px;padding:9px 12px;font-size:12.5px;color:#1b4fb0;margin-top:10px;line-height:1.55">보낸 컬러·장수가 기록되고, 연결한 견적서의 <b>진행 기록</b>에 «샘플 발송»이 자동으로 남습니다.<br><b>퀵</b>은 출고관리 <b>창고</b>에 «🛵 퀵 포장» 출고 지시로 올라가 바로 알림이 갑니다.<br><b>택배</b>는 출고 지시 없이 <b>택배 접수</b> 목록에만 올라가고, 창고가 그날 오후에 거기서 포장 완료를 체크합니다.</div>
     </div>
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" id="smp-ship-btn" onclick="smpShipSave()"><i class="ti ti-check"></i>샘플 출고</button></div>`);
   try { el('sheet').style.maxWidth = '820px'; } catch (e) { }
@@ -28539,7 +28540,8 @@ async function smpShipSave() {
     try { await ensureClient(client); } catch (e) { }
     const doc = { key: 'smpShip', date, client, quoteId: qid, quoteNo: qt ? (qt.docNo || '') : '', method: _smpMethod, lines, basinQty, memo, parcel, by: (me && me.name) || '', createdAt: Date.now() };
     const id = await Store.add('appmeta', doc);
-    if (parcel) {   // 창고에 «📦 포장» 출고 지시로 바로 올림
+    /* ★ 12-15 사용자: "출고 지시에 안올라가고 걍 택배 탭 안에서 처리할 수 있게" → 택배는 출고 지시를 만들지 않고 «택배 접수» 창에서 포장 완료 체크. 퀵만 출고 지시 + 알림 */
+    if (parcel && _smpMethod === '퀵') {   // 창고에 «🛵 퀵 포장» 출고 지시로 바로 올림
       const items = lines.map(l => ({ name: l.c + ' 샘플', qty: l.qty, unit: '장', spec: '100×200' })).concat(basinQty ? [{ name: '세면대 샘플', qty: basinQty, unit: '개', spec: '' }] : []);
       const note = smpWhNote(_smpMethod, parcel, memo);
       const now = Date.now();
@@ -28550,7 +28552,7 @@ async function smpShipSave() {
       if (_smpMethod === '퀵') { try { notifyChulgoDispatch('[샘플 퀵 포장] ' + client + ' · ' + items.map(x => x.name + ' ' + x.qty).join(', ')); } catch (e) { } }
     }
     closeModal();
-    toast('샘플 출고 등록' + (parcel ? (_smpMethod === '퀵' ? ' · 창고에 퀵 포장 알림 🔔' : ' · 창고 택배 목록에 올림 (알림 없음)') : '') + (qt ? ' · 견적 ' + (qt.docNo || '') + ' 진행 기록에 남김' : ''));
+    toast('샘플 출고 등록' + (parcel ? (_smpMethod === '퀵' ? ' · 창고에 퀵 포장 알림 🔔' : ' · 택배 접수 목록에 올림 (창고가 거기서 포장 완료 체크)') : '') + (qt ? ' · 견적 ' + (qt.docNo || '') + ' 진행 기록에 남김' : ''));
   } finally { _busy = false; }
   smpRefresh();
 }
@@ -28638,8 +28640,8 @@ function parcelPrefill(px, client) {
 /* 모든 택배 건: 샘플 출고(택배) + 일반 출고(출고지 «택배 발송») */
 function parcelAll() {
   const out = [];
-  smpShips().forEach(s => { if (s.parcel && s.parcel.kind !== '퀵' && s.method === '택배') out.push({ src: 'smp', id: s.id, client: s.client, by: s.by, at: +s.createdAt || 0, p: s.parcel, what: (s.lines || []).map(l => l.c + ' ' + l.qty).concat(+s.basinQty ? ['세면대 샘플 ' + s.basinQty] : []).join(' · '), tag: '샘플' }); });
-  (state.chulgoReqs || []).forEach(r => { if (r.parcel && !r.smpShipId) out.push({ src: 'cg', id: r.id, client: r.client, by: r.sender || '', at: +r.createdAt || 0, p: r.parcel, what: (r.items || []).map(i => i.name + ' ' + (i.qty || '')).join(' · '), tag: '출고' }); });
+  smpShips().forEach(s => { if (s.parcel && s.parcel.kind !== '퀵' && s.method === '택배') out.push({ src: 'smp', id: s.id, client: s.client, by: s.by, at: +s.createdAt || 0, p: s.parcel, pack: s.packAt ? { at: s.packAt, by: s.packBy || '' } : null, cr: smpChulgoOf(s.id), what: (s.lines || []).map(l => l.c + ' ' + l.qty).concat(+s.basinQty ? ['세면대 샘플 ' + s.basinQty] : []).join(' · '), tag: '샘플' }); });
+  (state.chulgoReqs || []).forEach(r => { if (r.parcel && !r.smpShipId) out.push({ src: 'cg', id: r.id, client: r.client, by: r.sender || '', at: +r.createdAt || 0, p: r.parcel, cr: r, what: (r.items || []).map(i => i.name + ' ' + (i.qty || '')).join(' · '), tag: '출고' }); });
   return out;
 }
 function parcelListFor(ymd) { return parcelAll().filter(r => String(r.p.date || '') === ymd).sort((a, b) => a.at - b.at); }
@@ -28657,6 +28659,7 @@ function parcelDayOpen(ymd) {
       <td style="font-size:12px">${esc(r.p.item || '')} ${r.p.qty || 1}박스<div style="font-size:11px;color:var(--t3)">${esc(r.what)}</div></td>
       <td class="r" style="font-size:12px">${r.p.price}만<br>${(+r.p.fee || 0).toLocaleString()}</td>
       <td class="c nw" style="font-size:11.5px">${esc(r.by || '')}</td>
+      <td class="c nw" style="font-size:11.5px">${parcelPackCell(r)}</td>
       <td class="c nw">${r.p.sender === '대리' ? `<button class="btn btn-sm" onclick="parcelCopy('${r.src}','${r.id}')"><i class="ti ti-copy"></i>복사</button>` : (r.p.kdAt ? '<span style="color:#0F6E56;font-size:11.5px;font-weight:700">엑셀 ✓</span>' : '<span style="color:var(--t3);font-size:11.5px">엑셀 전</span>')}
         <button class="btn btn-ghost btn-sm" style="padding:2px 6px" onclick="parcelEditOpen('${r.src}','${r.id}')" title="택배 정보 고치기"><i class="ti ti-pencil"></i></button></td>
     </tr>`;
@@ -28670,16 +28673,32 @@ function parcelDayOpen(ymd) {
       <span style="font-size:12.5px;color:var(--t2)">총 <b>${L.length}</b>건 · 다우 발송 <b>${ours.length}</b> · 대리발송 <b>${prox.length}</b></span>
     </div>
     <div class="smw" style="max-height:52vh"><table class="smt">
-      <thead><tr><th>구분</th><th>보내는 사람</th><th>받는 분</th><th>주소</th><th>연락처</th><th>선불/후불</th><th>품목</th><th>가액·운임</th><th>등록</th><th></th></tr></thead>
-      <tbody>${L.length ? L.map(tr).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--t3);padding:18px">이 날짜에 등록된 택배가 없습니다<br><span style="font-size:11.5px">샘플 출고(택배) · 출고 등록(출고지 «택배 발송»)에서 택배 정보를 넣으면 여기에 모입니다</span></td></tr>'}</tbody>
+      <thead><tr><th>구분</th><th>보내는 사람</th><th>받는 분</th><th>주소</th><th>연락처</th><th>선불/후불</th><th>품목</th><th>가액·운임</th><th>등록</th><th>포장</th><th></th></tr></thead>
+      <tbody>${L.length ? L.map(tr).join('') : '<tr><td colspan="11" style="text-align:center;color:var(--t3);padding:18px">이 날짜에 등록된 택배가 없습니다<br><span style="font-size:11.5px">샘플 출고(택배) · 출고 등록(출고지 «택배 발송»)에서 택배 정보를 넣으면 여기에 모입니다</span></td></tr>'}</tbody>
     </table></div>
-    <div style="font-size:11.5px;color:var(--t3);margin:-4px 0 8px">· 경동 엑셀에는 <b>다우 발송</b> 건만 들어갑니다 (보내는 사람이 우리로 찍히는 양식). · <b>대리발송</b>은 «복사»를 눌러 경동에 붙여 넣으세요.</div>
+    <div style="font-size:11.5px;color:var(--t3);margin:-4px 0 8px">· <b>샘플 택배</b>는 출고 지시 없이 여기서만 처리합니다 — 포장하면 «포장 완료»를 누르세요. · 경동 엑셀에는 <b>다우 발송</b> 건만 들어갑니다 (보내는 사람이 우리로 찍히는 양식). · <b>대리발송</b>은 «복사»를 눌러 경동에 붙여 넣으세요.</div>
     <div class="frm-foot" style="flex-wrap:wrap">
       <button class="btn" style="flex:1" onclick="closeModal()">닫기</button>
       <button class="btn" style="flex:1.3" ${prox.length ? '' : 'disabled'} onclick="parcelCopyAll()"><i class="ti ti-copy"></i>대리발송 전체 복사 (${prox.length})</button>
       <button class="btn btn-pri" style="flex:1.6" ${ours.length ? '' : 'disabled'} onclick="parcelKdExcel()"><i class="ti ti-file-spreadsheet"></i>경동 엑셀 받기 (${ours.length}건)</button>
     </div>`);
   try { el('sheet').style.maxWidth = '1180px'; } catch (e) { }
+}
+/* 포장 칸: 샘플 택배 = 여기서 «포장 완료» 체크 · 일반 출고 택배 = 출고 지시 상태 */
+function parcelPackCell(r) {
+  if (r.src === 'smp' && !r.cr) {
+    if (r.pack) return `<span style="color:#0F6E56;font-weight:700">포장 완료 ✓</span><div style="font-size:10.5px;color:var(--t3)">${esc(r.pack.by)} ${new Date(+r.pack.at).toTimeString().slice(0, 5)}</div><a href="javascript:void(0)" style="font-size:10.5px;color:var(--t3)" onclick="parcelPackSet('${r.id}',false)">되돌리기</a>`;
+    return `<button class="btn btn-pri btn-sm" style="padding:3px 9px;font-size:12px" onclick="parcelPackSet('${r.id}',true)"><i class="ti ti-package"></i>포장 완료</button>`;
+  }
+  const st = r.cr ? (r.cr.status || '') : '';
+  const m = { '지시': ['포장 대기', '#c0341d'], '확인': ['창고 접수', '#8a5a00'], '완료': ['포장·발송 완료', '#0F6E56'] }[st] || [st || '-', '#6b7280'];
+  return `<span style="color:${m[1]};font-weight:700">${esc(m[0])}</span><div style="font-size:10.5px;color:var(--t3)">출고 지시</div>`;
+}
+async function parcelPackSet(id, on) {
+  if (_busy) return; _busy = true;
+  try { await Store.update('appmeta', id, on ? { packAt: Date.now(), packBy: (me && me.name) || '' } : { packAt: 0, packBy: '' }); } finally { _busy = false; }
+  toast(on ? '포장 완료' : '포장 완료 되돌림');
+  setTimeout(() => { try { if (el('modal').classList.contains('open')) parcelDayOpen(_pcDay); } catch (e) { } try { smpRefresh(); } catch (e) { } }, 300);
 }
 function parcelCopyText(p) {
   return '보내는 사람 : ' + (p.senderName || '') + '\n\n받는 사람 : ' + (p.rcv || '') + '\n주소 : ' + [p.addr, p.addr2].filter(Boolean).join(' ') + '\n연락처 : ' + (p.tel || '') + (p.tel2 ? ' / ' + p.tel2 : '')
@@ -28742,7 +28761,7 @@ function smpWhBarHtml() {
   const low = smpRows().filter(r => r.st === 'low');
   return `<div class="card" style="padding:9px 14px;margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;${low.length ? 'border:1.5px solid #e8a99f;background:#fff4f2' : ''}">
     <div style="font-size:13.5px;font-weight:700"><i class="ti ti-box"></i> 샘플 묶음${low.length ? ` · <span style="color:#c0341d">발주 필요 ${low.length}종</span> <span style="font-weight:500;font-size:12px;color:var(--t2)">(${esc(low.slice(0, 4).map(r => r.c).join(', '))}${low.length > 4 ? ' 외' : ''})</span>` : ''}</div>
-    <div style="flex:1"></div><button class="btn btn-sm" onclick="smpOpenPick()"><i class="ti ti-box-off"></i>샘플 묶음 뜯음</button></div>`;
+    <div style="flex:1"></div>${(() => { const w = parcelListFor(todayStr()).filter(r => r.src === 'smp' && !r.cr && !r.pack).length; return `<button class="btn btn-sm" onclick="parcelDayOpen(todayStr())"><i class="ti ti-truck"></i>택배 접수${w ? ` · 샘플 포장 대기 <b style="color:#c0341d">${w}</b>` : ''}</button>`; })()}<button class="btn btn-sm" onclick="smpOpenPick()"><i class="ti ti-box-off"></i>샘플 묶음 뜯음</button></div>`;
 }
 /* 창고: 어떤 컬러 묶음을 뜯었는지 고르기 */
 function smpOpenPick() {
