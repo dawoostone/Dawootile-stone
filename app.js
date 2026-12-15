@@ -29268,7 +29268,10 @@ async function parcelEditSave() {
   const p = parcelCollect('pce', false, true); if (!p) return;
   p.date = (el('pce-date') || {}).value || r.p.date; if (r.p.kdAt && p.sender !== '대리') p.kdAt = r.p.kdAt;
   if (_busy) return; _busy = true;
-  try { await Store.update(e.src === 'smp' ? 'appmeta' : 'chulgoReqs', e.id, { parcel: p }); } finally { _busy = false; }
+  /* ★ 12-15 사용자: "택배 출고 날짜 수정하면 우측 날짜도 수정되게" → 샘플·기타 택배는 출고 날짜(«최근 샘플 출고» 날짜)도 같이 */
+  const patch = { parcel: p }; if (e.src === 'smp' && p.date) patch.date = p.date;
+  try { await Store.update(e.src === 'smp' ? 'appmeta' : 'chulgoReqs', e.id, patch); } finally { _busy = false; }
+  if (e.src === 'smp') { try { smpRefresh(); } catch (er) { } }
   toast('택배 정보 저장됨' + (r.p.kdAt ? ' · 이미 엑셀로 보낸 건이면 경동에도 고쳐 알려 주세요' : '')); _pcDay = p.date; parcelDayOpen(_pcDay);
 }
 
