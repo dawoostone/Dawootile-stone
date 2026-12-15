@@ -28763,7 +28763,7 @@ function renderSmp() {
       <td class="c nw" style="font-size:11.5px;font-weight:700;color:${ws ? ws[1] : 'var(--t3)'}">${!cr && s.method === '택배' && s.parcel   /* ★ 12-15 사용자: "여기서 완료를 하는 게 맞지 않아?" → 샘플 화면에서 바로 포장 완료 */
         ? (s.packAt ? `포장 완료 ✓<div style="font-size:10.5px;color:var(--t3);font-weight:500">${esc(s.packBy || '')} ${new Date(+s.packAt).toTimeString().slice(0, 5)} · <a href="javascript:void(0)" style="color:var(--t3)" onclick="parcelPackSet('${s.id}',false)">되돌리기</a></div>`
           : `<button class="btn btn-pri btn-sm" style="padding:3px 10px;font-size:12px" onclick="parcelPackSet('${s.id}',true)"><i class="ti ti-package"></i>포장 완료</button>`)
-        : (ws ? ws[0] : '-')}</td>
+        : (ws ? ws[0] : '-')}${s.parcel && s.parcel.kind !== '퀵' && s.method === '택배' ? `<div>${parcelBoxPill(s.client, s.parcel)}</div>` : ''}</td>
       <td class="c nw" style="font-size:12px">${qt ? `<a href="javascript:void(0)" style="color:#1b4fb0;font-weight:700" onclick="smpOpenQuote('${qt.id}')">${esc(qt.docNo || '견적')}</a>` : '-'}</td>
       <td class="c">${(isAdmin() || (me && s.by === me.name)) ? `<button class="btn btn-ghost btn-sm" style="padding:2px 7px;color:var(--red-t)" onclick="smpShipCancel('${s.id}')" title="출고 취소"><i class="ti ti-x"></i></button>` : ''}</td>
     </tr>`;
@@ -29185,7 +29185,7 @@ function parcelDayOpen(ymd) {
       <td style="font-size:12px">${esc(r.p.item || '')} ${r.p.qty || 1}박스<div style="font-size:11px;color:var(--t3)">${esc(r.what)}</div></td>
       <td class="r" style="font-size:12px">${r.p.price}만<br>${(+r.p.fee || 0).toLocaleString()}</td>
       <td class="c nw" style="font-size:11.5px">${esc(r.by || '')}</td>
-      <td class="c nw" style="font-size:11.5px">${parcelPackCell(r)}</td>
+      <td class="c nw" style="font-size:11.5px">${parcelPackCell(r)}<div>${parcelBoxPill(r.client, r.p)}</div></td>
       <td class="c nw">${r.p.sender === '대리' ? `<button class="btn btn-sm" onclick="parcelCopy('${r.src}','${r.id}')"><i class="ti ti-copy"></i>복사</button>` : (r.p.kdAt ? '<span style="color:#0F6E56;font-size:11.5px;font-weight:700">엑셀 ✓</span>' : '<span style="color:var(--t3);font-size:11.5px">엑셀 전</span>')}
         <button class="btn btn-ghost btn-sm" style="padding:2px 6px" onclick="parcelEditOpen('${r.src}','${r.id}')" title="택배 정보 고치기"><i class="ti ti-pencil"></i></button></td>
     </tr>`;
@@ -29211,6 +29211,28 @@ function parcelDayOpen(ymd) {
     </div>`);
   try { el('sheet').style.maxWidth = '1180px'; } catch (e) { }
 }
+/* ★ 12-15 사용자: "택배 포장 하고나서 구분할 수 있게 삼보인테리어 (강남 개포 / 받는사람 이름) 이런식으로 옆에 띄워줘"
+   → 박스 표시 = 거래처 (지역 / 받는 분). 지역 = 주소의 구(없으면 시·군) + 그 다음 동·읍·면·길 이름에서 «구·시·동·로…» 뗀 것 */
+function parcelArea(addr) {
+  const T = String(addr || '').replace(/[(),]/g, ' ').split(/\s+/).filter(Boolean);
+  if (!T.length) return '';
+  const short = (t, re) => { const x = t.replace(re, ''); return x.length >= 2 ? x : t; };   // «우동»·«서구»처럼 한 글자가 되면 그대로
+  let i = -1, a = '';
+  if (/^세종/.test(T[0])) { i = 0; a = '세종'; }
+  else if (/^(서울|부산|대구|인천|광주|대전|울산)/.test(T[0])) { i = T.findIndex(t => /^[가-힣]{1,6}(구|군)$/.test(t)); if (i >= 0) a = short(T[i], /(구|군)$/); }   // 광역시 → 구
+  else { i = T.findIndex(t => /^[가-힣]{1,6}(시|군)$/.test(t)); if (i >= 0) a = short(T[i], /(시|군)$/); }                                    // 도 → 시·군
+  if (i < 0) return '';
+  const nx = T.slice(i + 1).find(t => /^[가-힣0-9]+(동|읍|면|리|로|길|가)$/.test(t) && !/^[가-힣]{1,6}구$/.test(t)) || '';
+  const b = nx ? short(nx.replace(/[0-9]+(번)?(길|가)$/, '').replace(/[0-9]+$/, ''), /(대로|동|읍|면|리|로|길|가)$/) : '';
+  return [a, b].filter(Boolean).join(' ');
+}
+function parcelBoxLabel(client, p) {
+  p = p || {}; const area = parcelArea(p.addr), rcv = String(p.rcv || '').trim();
+  const cl = String(client || '').trim(), head = cl || rcv;
+  const tail = [area, cl ? rcv : ''].filter(Boolean).join(' / ');   // 거래처 없이 보낸 건은 받는 분이 앞에 오니 뒤에 또 안 씀
+  return head + (tail ? ' (' + tail + ')' : '');
+}
+function parcelBoxPill(client, p) { const t = parcelBoxLabel(client, p); return t ? `<div style="display:inline-block;margin-top:3px;background:#fff4d6;border:1px solid #f0c060;color:#5a3d00;border-radius:6px;padding:1px 7px;font-size:11.5px;font-weight:800;white-space:nowrap" title="박스에 적을 표시">📦 ${esc(t)}</div>` : ''; }
 /* 포장 칸: 샘플 택배 = 여기서 «포장 완료» 체크 · 일반 출고 택배 = 출고 지시 상태 */
 function parcelPackCell(r) {
   if (r.src === 'smp' && !r.cr) {
