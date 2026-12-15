@@ -26174,7 +26174,9 @@ function chulgoBeep(times) {
   } catch (e) { }
 }
 let _chulgoArmed = false, _chulgoAlarmTimer = null;
-function chulgoHasNewDispatch() { return (state.chulgoReqs || []).some(r => (r.status || '') === '지시' && !r.quiet); }   // 알림 켠 기기는 접수 전 지시가 있으면 계속 울림(지시자 본인 포함 — 테스트/자체 확인 가능)
+/* ★ 12-15 샘플 택배는 알림 없음 — 예전 화면(새로고침 안 한 기기)에서 올린 건도 받는 쪽에서 조용히 */
+function chulgoQuiet(r) { return !!(r && (r.quiet || (r.smpShipId && (r.dispatchDest === '택배 발송' || r.destOrig === '택배 발송')))); }
+function chulgoHasNewDispatch() { return (state.chulgoReqs || []).some(r => (r.status || '') === '지시' && !chulgoQuiet(r)); }   // 알림 켠 기기는 접수 전 지시가 있으면 계속 울림(지시자 본인 포함 — 테스트/자체 확인 가능)
 function chulgoStartAlarmLoop() {
   if (_chulgoAlarmTimer) return;
   _chulgoAlarmTimer = setInterval(() => {
@@ -26201,7 +26203,7 @@ function chulgoAlertNew() {
   const dispatched = (state.chulgoReqs || []).filter(r => (r.status || '') === '지시');
   if (_chulgoDispSeen === null) { _chulgoDispSeen = new Set(dispatched.map(r => r.id)); return; }   // 최초 로드: 알림 안 함
   const now = Date.now();
-  const fresh = dispatched.filter(r => !r.quiet && !_chulgoDispSeen.has(r.id) && (now - (+r.dispatchedAt || +r.createdAt || 0) < 120000) && _normName(r.dispatchedBy || r.sender) !== _normName((me && me.name) || ''));
+  const fresh = dispatched.filter(r => !chulgoQuiet(r) && !_chulgoDispSeen.has(r.id) && (now - (+r.dispatchedAt || +r.createdAt || 0) < 120000) && _normName(r.dispatchedBy || r.sender) !== _normName((me && me.name) || ''));
   dispatched.forEach(r => _chulgoDispSeen.add(r.id));
   if (!fresh.length) return;
   if (!_wantChulgoPush()) return;   // 기기별: '휴대폰 출고 지시 알림' 켠 기기에서만 알람 (전체 동기화 방지)
