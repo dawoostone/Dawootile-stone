@@ -27294,7 +27294,7 @@ function renderImp() {
       <td class="r">${d.fwd && d.fwd.total ? fmtWon((d.fwd.total.supply || 0) + (d.fwd.total.vat || 0)) : '<span style="color:var(--t3)">요청서 없음</span>'}</td></tr>`;
   }).join('');
   pg.innerHTML = `${IMP_CSS}<div class="ph"><div><h2><i class="ti ti-ship"></i>수입·통관</h2><p>출항 → 입항 → 창고 이동 → 업체별 청구·입금·출고 허가·운송</p></div>
-      <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="impMarksEdit()"><i class="ti ti-tags"></i>업체 약자표</button><button class="btn btn-pri btn-sm" onclick="impUpload()"><i class="ti ti-file-upload"></i>파일 올리기</button></div></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="impSiteOpen('')"><i class="ti ti-map-pin"></i>현장별 납품 내역</button><button class="btn btn-sm" onclick="impMarksEdit()"><i class="ti ti-tags"></i>업체 약자표</button><button class="btn btn-pri btn-sm" onclick="impUpload()"><i class="ti ti-file-upload"></i>파일 올리기</button></div></div>
     <div style="font-size:12px;color:var(--t2);background:var(--soft);border-radius:9px;padding:8px 11px;margin-bottom:10px;line-height:1.6"><i class="ti ti-info-circle"></i> <b>인보이스(엑셀)</b>를 올리면 선적 건이 생기고, <b>포워딩사 통관 예상 견적서(엑셀)</b>를 올리면 번호(2026-106)·입항일·업체별 금액이 같은 건에 붙습니다. 어느 파일이든 같은 «파일 올리기»로 올리면 됩니다.</div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
       <button class="chip ${f === 'open' ? 'active' : ''}" onclick="filters.impAll=false;renderImp()">진행중 <b style="opacity:.7">${all.filter(d => impStage(d).k !== '완료').length}</b></button>
@@ -28083,7 +28083,7 @@ function impPalHtml(d) {
       <td style="font-size:11.5px;max-width:420px">${sum(p)}</td>
       <td class="r">${p.qty}</td>
       <td style="font-size:11.5px;max-width:200px">${esc(p.sites.slice(0, 2).join(', '))}</td>
-      <td class="c"><span class="st" style="background:${s[2]};color:${s[1]}">${s[0]}</span>${p.at ? `<div style="font-size:10.5px;color:var(--t3)">${esc(String(p.at).slice(5))} ${esc(p.by || '')}</div>` : ''}${warn ? '<div style="font-size:10.5px;color:#c0341d">출고 허가 전</div>' : ''}${impStmtOfPal(d, p.key).map(x => `<div style="font-size:10.5px;color:#1b4fb0;font-weight:700;white-space:nowrap;cursor:pointer" onclick="impStmtPrint('${d.id}',${+x.seq})" title="거래명세표 다시 인쇄">명세표 ${esc(x.no)}</div>`).join('')}</td>
+      <td class="c"><span class="st" style="background:${s[2]};color:${s[1]}">${s[0]}</span>${p.at ? `<div style="font-size:10.5px;color:var(--t3)">${esc(String(p.at).slice(5))} ${esc(p.by || '')}</div>` : ''}${warn ? '<div style="font-size:10.5px;color:#c0341d">출고 허가 전</div>' : ''}${impStmtOfPal(d, p.key).map(x => `<div style="font-size:10.5px;color:#1b4fb0;font-weight:700;white-space:nowrap;cursor:pointer" onclick="impStmtPrint('${x.oid}',${+x.seq})" title="거래명세표 다시 인쇄">명세표 ${esc(x.no)}</div>`).join('')}</td>
       <td class="c nw">${btn}</td></tr>`;
   }).join('');
   const chip = (k, lb, n) => `<button class="chip ${sF === k ? 'active' : ''}" style="font-size:12px;padding:3px 10px" onclick="filters.impPalSt='${k}';renderImp()">${lb} <b style="opacity:.7">${n}</b></button>`;
@@ -28203,22 +28203,38 @@ async function impPalSet(id, keys, st) {
    · 부두 대기 파렛트는 발행하면서 «현장 출고»로 바꿀 수 있다 (체크 · 기본 켬)
    ══════════════════════════════════════════════════════════════════════ */
 let _impS = null;
-function impStmtOfPal(d, key) { return (d.stmts || []).filter(s => (s.keys || []).indexOf(key) >= 0); }
+/* ★ 12-15 (2) 사용자: "롯트랑 파렛넘버 컨넘버는 필요없음 긁어부스럼이니까 그냥 빼주고 / 중요한 게 물량임
+     거래명세표에서 항목 임의로 추가할 수도 있어야 함 (가공 내역) / 부분출고 → 걍 파렛별로 출고
+     다음 컨테이너에서 물량이 또 들어오면 같은 현장으로 묶어서 출고 → 한 명세표에 같이 + 현장별 누적 내역 둘 다"
+   · 줄 = 품목·규격(·부위)이 같으면 파렛트·컨테이너가 달라도 한 줄 (장·㎡ 합) — 인쇄에 롯트·파렛트·컨테이너·B/L 없음
+   · 항목 추가(가공 등): 품목·규격·수량·단위·단가 직접 → 금액 = 단가 × 수량
+   · 다른 선적 건의 부두 대기 파렛트도 한 명세표에 (s.refs[{impId,key}] · 자기 선적 건 파렛트는 s.keys 그대로)
+   · 현장별 납품 내역(impSiteOpen): 모든 선적 건 명세표를 공급받는자·현장으로 모아 물량 합계 */
+function impStmtAll() { const out = []; impList().forEach(d => (d.stmts || []).forEach(s => out.push({ d, s }))); return out; }
+function impStmtRefsOf(d, s) { return (s.keys || []).map(k => ({ impId: d.id, key: k })).concat((s.refs || []).filter(r => r && r.impId && r.key)); }
+function impStmtOfPal(d, key) { return impStmtAll().filter(x => impStmtRefsOf(x.d, x.s).some(r => r.impId === d.id && r.key === key)).map(x => ({ oid: x.d.id, seq: x.s.seq, no: x.s.no })); }
 function _impStmtNow() { const t = new Date(); return todayStr() + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); }
-/* 고른 파렛트의 물건 → 명세표 줄 (같은 파렛트 안 같은 품목·규격·롯트는 한 줄로 합침) */
-function impStmtLines(d, keys) {
-  const out = [];
-  impPallets(d).filter(p => keys.indexOf(p.key) >= 0).forEach(p => {
-    const m = {};
-    p.lines.forEach(x => {
+function impStmtPalOf(r) { const d = impDoc(r.impId); return d ? { d, p: impPallets(d).find(x => x.key === r.key) || null } : { d: null, p: null }; }
+function impStmtPalLabel(r, homeId) { const o = impStmtPalOf(r); const nm = o.p ? o.p.pal : String(r.key || '').split('|').pop(); return (r.impId !== homeId && o.d ? (o.d.no || '') + ' ' : '') + nm; }
+/* 파렛트들 → 명세표 줄 (품목·규격·부위가 같으면 한 줄) */
+function impStmtLinesOf(refs) {
+  const out = [], m = {};
+  refs.forEach(r => {
+    const o = impStmtPalOf(r); if (!o.p) return;
+    o.p.lines.forEach(x => {
       const spec = x.t ? [x.t, x.w, x.l].filter(v => v).join('×') : '';
       const name = [x.name, x.fin].filter(Boolean).join(' ');
-      const k = [name, spec, x.part || '', x.lot || ''].join('|');
-      if (!m[k]) { m[k] = { pal: p.pal, cont: p.cont || '', name, spec, part: x.part || '', lot: x.lot || '', qty: 0, m2: 0, up: 0 }; out.push(m[k]); }
+      const k = [name, spec, x.part || ''].join('|');
+      if (!m[k]) { m[k] = { k, name, spec, part: x.part || '', qty: 0, m2: 0, unit: '장', up: 0 }; out.push(m[k]); }
       m[k].qty += (+x.qty || 0); m[k].m2 = Math.round((m[k].m2 + (+x.m2 || 0)) * 1000) / 1000;
     });
   });
   return out;
+}
+/* 파렛트가 바뀌면 줄을 다시 만들되, 손으로 고친 품목 이름·단가는 그대로 */
+function impStmtRebuild(S) {
+  const old = {}; (S.lines || []).forEach(l => { old[l.k] = l; });
+  S.lines = impStmtLinesOf(S.refs).map(l => { const o = old[l.k]; if (o) { l.up = o.up || 0; if (o.name) l.name = o.name; } return l; });
 }
 function impStmtNew(id) {
   const d = impDoc(id); if (!d) return;
@@ -28226,89 +28242,146 @@ function impStmtNew(id) {
   if (!keys.length) { toast('명세표에 넣을 파렛트를 먼저 체크하세요'); return; }
   const P = impPallets(d).filter(p => keys.indexOf(p.key) >= 0);
   const mks = [...new Set(P.map(p => p.mark))];
-  _impS = { id, seq: 0, keys, mks, client: impClientOf(d, mks[0]) || '', site: [...new Set(P.flatMap(p => p.sites))].join(', '), siteAddr: '', date: todayStr(), car: '',
-    price: false, unit: 'm2', toOut: true, lines: impStmtLines(d, keys), dup: P.filter(p => impStmtOfPal(d, p.key).length).map(p => p.pal) };
+  _impS = { id, seq: 0, refs: keys.map(k => ({ impId: id, key: k })), client: impClientOf(d, mks[0]) || '', site: [...new Set(P.flatMap(p => p.sites))].join(', '), siteAddr: '', date: todayStr(), car: '',
+    price: false, unit: 'm2', toOut: true, lines: [], extra: [], addOpen: false };
+  impStmtRebuild(_impS);
   impStmtDraw();
 }
 function impStmtEdit(id, seq) {
   const d = impDoc(id); if (!d) return;
   const s = (d.stmts || []).find(x => +x.seq === +seq); if (!s) return;
-  _impS = { id, seq: +s.seq, no: s.no, keys: (s.keys || []).slice(), mks: [], client: s.client || '', site: s.site || '', siteAddr: s.siteAddr || '', date: s.date || todayStr(), car: s.car || '',
-    price: !!s.price, unit: s.unit || 'm2', toOut: false, lines: (s.lines || []).map(l => Object.assign({}, l)), dup: [] };
+  const saved = (s.lines || []).filter(l => !l.custom).map(l => Object.assign({}, l, { k: l.k || [l.name, l.spec, l.part || ''].join('|') }));
+  _impS = { id, seq: +s.seq, no: s.no, refs: impStmtRefsOf(d, s), client: s.client || '', site: s.site || '', siteAddr: s.siteAddr || '', date: s.date || todayStr(), car: s.car || '',
+    price: !!s.price, unit: s.unit || 'm2', toOut: false, lines: saved, extra: (s.lines || []).filter(l => l.custom).map(l => Object.assign({}, l)), addOpen: false };
+  const pal = impStmtLinesOf(_impS.refs);
+  if (pal.length) impStmtRebuild(_impS);   // 파렛트 자료가 있으면 다시 맞추고, 없으면(지워진 선적 건) 저장된 줄 그대로
   impStmtDraw();
 }
 function impStmtCalc(S) {
+  const all = S.lines.concat(S.extra);
   S.lines.forEach(l => { const b = S.unit === 'jang' ? (+l.qty || 0) : (+l.m2 || 0); l.amt = S.price ? Math.round((+l.up || 0) * b) : 0; l.vat = S.price ? Math.round(l.amt * 0.1) : 0; });
-  return { qty: S.lines.reduce((a, l) => a + (+l.qty || 0), 0), m2: Math.round(S.lines.reduce((a, l) => a + (+l.m2 || 0), 0) * 100) / 100, amt: S.lines.reduce((a, l) => a + l.amt, 0), vat: S.lines.reduce((a, l) => a + l.vat, 0) };
+  S.extra.forEach(l => { l.amt = S.price ? Math.round((+l.up || 0) * (+l.qty || 0)) : 0; l.vat = S.price ? Math.round(l.amt * 0.1) : 0; });
+  return { qty: S.lines.reduce((a, l) => a + (+l.qty || 0), 0), m2: Math.round(all.reduce((a, l) => a + (+l.m2 || 0), 0) * 100) / 100, amt: all.reduce((a, l) => a + l.amt, 0), vat: all.reduce((a, l) => a + l.vat, 0) };
 }
+/* 다른 선적 건(또는 이 건)의 «부두 대기» · 명세표 없는 파렛트 — 같은 업체·현장 먼저 */
+function impStmtCands(S) {
+  const inS = new Set(S.refs.map(r => r.impId + '#' + r.key)), used = new Set();
+  impStmtAll().forEach(x => impStmtRefsOf(x.d, x.s).forEach(r => used.add(r.impId + '#' + r.key)));
+  const cl = _normName(S.client || ''), site = String(S.site || '').trim();
+  const out = [];
+  impList().forEach(d => impPallets(d).forEach(p => {
+    const id = d.id + '#' + p.key; if (inS.has(id) || used.has(id) || p.st !== 'wait') return;
+    const c = impClientOf(d, p.mark) || '';
+    const sc = (cl && _normName(c) === cl ? 2 : 0) + (site && p.sites.some(x => site.indexOf(x) >= 0 || x.indexOf(site) >= 0) ? 1 : 0);
+    out.push({ d, p, c, sc });
+  }));
+  return out.sort((a, b) => b.sc - a.sc || impNoKey(b.d.no) - impNoKey(a.d.no)).slice(0, 80);
+}
+function impStmtAddRef(impId, key) { const S = _impS; if (!S) return; if (!S.refs.some(r => r.impId === impId && r.key === key)) S.refs.push({ impId, key }); impStmtRebuild(S); impStmtDraw(); }
+function impStmtDelRef(i) { const S = _impS; if (!S) return; if (S.refs.length <= 1 && !S.extra.length) { toast('파렛트가 하나는 있어야 합니다'); return; } S.refs.splice(i, 1); impStmtRebuild(S); impStmtDraw(); }
 function impStmtDraw() {
   const S = _impS; if (!S) return; const d = impDoc(S.id); if (!d) return;
   const T = impStmtCalc(S);
   const inp = 'font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;width:100%;min-width:0';
   const th = 'padding:6px 6px;border:1px solid #dfe3ea;background:#f3f5f8;white-space:nowrap;font-size:12px';
   const td = 'padding:5px 6px;border:1px solid #e6e9ef;font-size:12.5px';
-  const P = impPallets(d), byK = {}; P.forEach(p => { byK[p.key] = p; });
-  const waitN = S.seq ? 0 : S.keys.filter(k => byK[k] && byK[k].st === 'wait').length;
-  const inN = S.seq ? 0 : S.keys.filter(k => byK[k] && byK[k].st === 'in').length;
+  const ci = 'font-size:12.5px;padding:3px 6px;border:1.5px solid var(--bd2);border-radius:6px';
+  const pin = `font-size:12.5px;padding:3px 6px;border:1.5px solid #e0b84a;background:#fffbea;border-radius:6px;width:86px;text-align:right`;
   const names = [...new Set((state.clients || []).map(c => c.value).filter(Boolean))];
-  const pTh = S.price ? `<th style="${th};background:#fff4d6">단가 (${S.unit === 'jang' ? '장' : '㎡'})</th><th style="${th};background:#fff4d6">공급가액</th>` : '';
-  const rows = S.lines.map((l, i) => `<tr>
-      <td style="${td};text-align:center;font-weight:700">${esc(l.pal)}</td><td style="${td}">${esc(l.name)}${l.part ? `<div style="font-size:11px;color:var(--t3)">${esc(l.part)}</div>` : ''}</td>
-      <td style="${td};text-align:center;white-space:nowrap">${esc(l.spec)}</td><td style="${td};text-align:right">${+l.qty || 0}</td><td style="${td};text-align:right">${(+l.m2 || 0).toFixed(2)}</td><td style="${td};text-align:center;font-size:11.5px">${esc(l.lot)}</td>
-      ${S.price ? `<td style="${td};text-align:right"><input value="${l.up || ''}" inputmode="decimal" placeholder="0" oninput="_impS.lines[${i}].up=+this.value.replace(/[^0-9.]/g,'')||0;impStmtTot()" style="font-size:12.5px;padding:3px 6px;border:1.5px solid #e0b84a;background:#fffbea;border-radius:6px;width:86px;text-align:right"></td><td style="${td};text-align:right" id="ims-a${i}">${fmtWon(l.amt)}</td>` : ''}</tr>`).join('');
-  const warn = [];
-  if (S.mks.length > 1) warn.push(`업체가 섞여 있습니다 (${S.mks.join(', ')}) — 공급받는자를 확인하세요`);
-  if (S.dup.length) warn.push(`이미 명세표가 있는 파렛트: ${S.dup.join(', ')}`);
+  /* 경고 */
+  const warn = [], marks = new Set(), selfUsed = [];
+  S.refs.forEach(r => { const o = impStmtPalOf(r); if (o.p) { marks.add(impClientOf(o.d, o.p.mark) || o.p.mark); const u = impStmtOfPal(o.d, r.key).filter(x => !(x.oid === S.id && +x.seq === +S.seq)); if (u.length) selfUsed.push(impStmtPalLabel(r, S.id)); } });
+  if (marks.size > 1) warn.push(`업체가 섞여 있습니다 (${[...marks].join(', ')}) — 공급받는자를 확인하세요`);
+  if (selfUsed.length) warn.push(`이미 다른 명세표가 있는 파렛트: ${selfUsed.join(', ')}`);
+  const inN = S.refs.filter(r => { const o = impStmtPalOf(r); return o.p && o.p.st === 'in'; }).length;
   if (inN) warn.push(`«우리 창고 입고» 파렛트 ${inN}개 포함 — 재고에서 나가는 건 재고 출고도 따로 등록하세요`);
-  openModal(`<div class="sheet-h"><h3><i class="ti ti-file-text"></i>거래명세표 ${S.seq ? '고치기 · ' + esc(S.no || '') : '만들기'} <span style="font-size:13px;font-weight:500;color:var(--t3)">· ${esc(d.no || '')} · 파렛트 ${S.keys.length}개</span></h3><button class="x" onclick="closeModal()">×</button></div>
+  const waitN = S.seq ? 0 : S.refs.filter(r => { const o = impStmtPalOf(r); return o.p && o.p.st === 'wait'; }).length;
+  const foreign = S.refs.filter(r => r.impId !== S.id).length;
+  /* 파렛트 칩 */
+  const chips = S.refs.map((r, i) => `<span style="display:inline-flex;align-items:center;gap:3px;background:${r.impId === S.id ? '#eef3fb' : '#fff4e0'};border-radius:12px;padding:2px 4px 2px 9px;font-size:12px;font-weight:700;margin:0 4px 4px 0">${esc(impStmtPalLabel(r, S.id))}<button type="button" onclick="impStmtDelRef(${i})" style="border:0;background:none;cursor:pointer;color:#888;font-size:14px;padding:0 3px" title="빼기">×</button></span>`).join('');
+  const cands = S.addOpen ? impStmtCands(S) : [];
+  const candHtml = S.addOpen ? `<div style="border:1.5px solid #f0c060;background:#fffaf0;border-radius:9px;padding:6px 8px;margin:4px 0 8px">
+      <div style="font-size:12px;font-weight:800;color:#8a5a00;margin-bottom:4px">부두 대기 중이고 명세표가 없는 파렛트 <span style="font-weight:500;color:var(--t3)">· 같은 공급받는자·현장 먼저</span></div>
+      <div style="max-height:220px;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">선적</th><th style="${th}">업체</th><th style="${th}">파렛트</th><th style="${th}">내용</th><th style="${th}">현장</th><th style="${th}"></th></tr></thead><tbody>
+      ${cands.length ? cands.map(x => { const sm = {}; x.p.lines.forEach(l => { const k = [l.name, l.fin].filter(Boolean).join(' '); sm[k] = (sm[k] || 0) + (+l.qty || 0); });
+        return `<tr style="${x.sc ? 'background:#fffdf3' : ''}"><td style="${td};white-space:nowrap;font-weight:700">${esc(x.d.no || '')}</td><td style="${td};white-space:nowrap">${esc(x.c || x.p.mark)}</td><td style="${td};white-space:nowrap;font-weight:700">${esc(x.p.pal)}</td>
+          <td style="${td};font-size:11.5px">${Object.keys(sm).map(k => esc(k) + ' ' + sm[k]).join(' · ')}</td><td style="${td};font-size:11.5px">${esc(x.p.sites.join(', '))}</td>
+          <td style="${td};text-align:center"><button type="button" class="btn btn-sm btn-pri" style="padding:2px 10px" onclick="impStmtAddRef('${x.d.id}','${esc(x.p.key)}')">추가</button></td></tr>`; }).join('') : `<tr><td colspan="6" style="${td};text-align:center;color:var(--t3)">추가할 수 있는 파렛트가 없습니다</td></tr>`}
+      </tbody></table></div></div>` : '';
+  const pTh = S.price ? `<th style="${th};background:#fff4d6">단가</th><th style="${th};background:#fff4d6">공급가액</th>` : '';
+  const rows = S.lines.map((l, i) => `<tr>
+      <td style="${td}"><input value="${esc(l.name)}" oninput="_impS.lines[${i}].name=this.value" style="${ci};width:100%;min-width:150px">${l.part ? `<div style="font-size:11px;color:var(--t3)">${esc(l.part)}</div>` : ''}</td>
+      <td style="${td};text-align:center;white-space:nowrap">${esc(l.spec)}</td><td style="${td};text-align:right;white-space:nowrap">${+l.qty || 0}장</td><td style="${td};text-align:right">${(+l.m2 || 0).toFixed(2)}</td>
+      ${S.price ? `<td style="${td};text-align:right;white-space:nowrap"><input value="${l.up || ''}" inputmode="decimal" placeholder="0" oninput="_impS.lines[${i}].up=+this.value.replace(/[^0-9.]/g,'')||0;impStmtTot()" style="${pin}"><div style="font-size:10px;color:var(--t3)">${S.unit === 'jang' ? '장당' : '㎡당'}</div></td><td style="${td};text-align:right" id="ims-a${i}">${fmtWon(l.amt)}</td>` : ''}<td style="${td}"></td></tr>`).join('')
+    + S.extra.map((l, i) => `<tr style="background:#fbfaf4">
+      <td style="${td}"><input value="${esc(l.name || '')}" placeholder="예) 가공비 · 재단 · 운반비" oninput="_impS.extra[${i}].name=this.value" style="${ci};width:100%;min-width:150px"></td>
+      <td style="${td}"><input value="${esc(l.spec || '')}" placeholder="규격·내용" oninput="_impS.extra[${i}].spec=this.value" style="${ci};width:110px"></td>
+      <td style="${td};white-space:nowrap"><input value="${l.qty === '' || l.qty == null ? '' : l.qty}" inputmode="decimal" oninput="_impS.extra[${i}].qty=+this.value.replace(/[^0-9.]/g,'')||0;impStmtTot()" style="${ci};width:54px;text-align:right"><input value="${esc(l.unit || '')}" placeholder="식" oninput="_impS.extra[${i}].unit=this.value" style="${ci};width:40px;margin-left:3px"></td>
+      <td style="${td}"><input value="${l.m2 || ''}" inputmode="decimal" placeholder="-" oninput="_impS.extra[${i}].m2=+this.value.replace(/[^0-9.]/g,'')||0" style="${ci};width:62px;text-align:right" title="㎡ (있으면)"></td>
+      ${S.price ? `<td style="${td};text-align:right;white-space:nowrap"><input value="${l.up || ''}" inputmode="decimal" placeholder="0" oninput="_impS.extra[${i}].up=+this.value.replace(/[^0-9.]/g,'')||0;impStmtTot()" style="${pin}"><div style="font-size:10px;color:var(--t3)">수량당</div></td><td style="${td};text-align:right" id="ims-x${i}">${fmtWon(l.amt)}</td>` : ''}
+      <td style="${td};text-align:center"><button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" onclick="_impS.extra.splice(${i},1);impStmtDraw()"><i class="ti ti-x"></i></button></td></tr>`).join('');
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-file-text"></i>거래명세표 ${S.seq ? '고치기 · ' + esc(S.no || '') : '만들기'} <span style="font-size:13px;font-weight:500;color:var(--t3)">· ${esc(d.no || '')} · 파렛트 ${S.refs.length}개${foreign ? ' (다른 선적 건 ' + foreign + ')' : ''}</span></h3><button class="x" onclick="closeModal()">×</button></div>
     ${warn.map(w => `<div style="font-size:12px;background:#fff7d6;border-radius:7px;padding:5px 9px;margin-bottom:5px;font-weight:600"><i class="ti ti-alert-triangle"></i> ${esc(w)}</div>`).join('')}
     <datalist id="ims-cl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-    <div style="display:grid;grid-template-columns:92px 1fr 70px 1fr;gap:7px 9px;align-items:center;font-size:12.5px;margin:6px 0 10px">
-      <label style="font-weight:700;color:var(--t2)">공급받는자</label><div><input list="ims-cl" value="${esc(S.client)}" oninput="_impS.client=this.value" style="${inp}">${S.mks.length ? `<div style="font-size:11px;color:#0F6E56;margin-top:2px">파렛트 업체 ${esc(S.mks.join(', '))} 에서 자동</div>` : ''}</div>
+    <div style="display:grid;grid-template-columns:92px 1fr 70px 1fr;gap:7px 9px;align-items:center;font-size:12.5px;margin:6px 0 8px">
+      <label style="font-weight:700;color:var(--t2)">공급받는자</label><input list="ims-cl" value="${esc(S.client)}" oninput="_impS.client=this.value" style="${inp}">
       <label style="font-weight:700;color:var(--t2)">납품일</label><input type="date" value="${esc(S.date)}" onchange="_impS.date=this.value" style="${inp}">
       <label style="font-weight:700;color:var(--t2)">납품 현장</label><input value="${esc(S.site)}" oninput="_impS.site=this.value" placeholder="현장명" style="${inp}">
       <label style="font-weight:700;color:var(--t2)">차량·기사</label><input value="${esc(S.car)}" oninput="_impS.car=this.value" placeholder="차량번호 · 연락처" style="${inp}">
       <label style="font-weight:700;color:var(--t2)">현장 주소</label><input value="${esc(S.siteAddr)}" oninput="_impS.siteAddr=this.value" placeholder="(선택)" style="${inp};grid-column:span 3">
     </div>
-    <div style="max-height:46vh;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">파렛트</th><th style="${th}">품목</th><th style="${th}">규격</th><th style="${th}">장</th><th style="${th}">㎡</th><th style="${th}">롯트</th>${pTh}</tr></thead>
+    <div style="display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;margin-bottom:4px"><div style="font-size:12px;font-weight:700;color:var(--t2);padding-top:3px;white-space:nowrap">파렛트</div><div style="flex:1">${chips}</div>
+      <button type="button" class="btn btn-sm" style="border-color:#c98a00;color:#8a5a00;font-weight:700" onclick="_impS.addOpen=!_impS.addOpen;impStmtDraw()"><i class="ti ti-plus"></i> 다른 선적 건 파렛트 추가</button></div>
+    ${candHtml}
+    <div style="max-height:42vh;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">품목</th><th style="${th}">규격</th><th style="${th}">수량</th><th style="${th}">㎡</th>${pTh}<th style="${th}"></th></tr></thead>
       <tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="3" style="${td};background:#f7f8fa;font-weight:800;text-align:center">합계 · ${S.lines.length}줄</td><td style="${td};background:#f7f8fa;text-align:right;font-weight:800">${T.qty}</td><td style="${td};background:#f7f8fa;text-align:right;font-weight:800">${T.m2.toFixed(2)}</td><td style="${td};background:#f7f8fa"></td>
-      ${S.price ? `<td style="${td};background:#f7f8fa"></td><td style="${td};background:#f7f8fa;text-align:right;font-weight:800" id="ims-tot">${fmtWon(T.amt)}<div style="font-size:11px;color:var(--t3);font-weight:500">+VAT ${fmtWon(T.vat)}</div></td>` : ''}</tr></tfoot></table></div>
-    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12.5px;margin:9px 0 2px">
+      <tfoot><tr><td colspan="2" style="${td};background:#f7f8fa;font-weight:800;text-align:center">합계 · ${S.lines.length + S.extra.length}줄</td><td style="${td};background:#f7f8fa;text-align:right;font-weight:800">${T.qty}장</td><td style="${td};background:#f7f8fa;text-align:right;font-weight:800">${T.m2.toFixed(2)}</td>
+      ${S.price ? `<td style="${td};background:#f7f8fa"></td><td style="${td};background:#f7f8fa;text-align:right;font-weight:800" id="ims-tot">${fmtWon(T.amt)}<div style="font-size:11px;color:var(--t3);font-weight:500">+VAT ${fmtWon(T.vat)}</div></td>` : ''}<td style="${td};background:#f7f8fa"></td></tr></tfoot></table></div>
+    <button type="button" class="btn btn-ghost btn-sm" style="margin-top:5px" onclick="_impS.extra.push({custom:true,name:'',spec:'',qty:1,unit:'식',m2:0,up:0});impStmtDraw()"><i class="ti ti-plus"></i>항목 추가 (가공비 등)</button>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12.5px;margin:8px 0 2px">
       <label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" ${S.price ? 'checked' : ''} onchange="_impS.price=this.checked;impStmtDraw()" style="width:16px;height:16px"><b>금액 넣기</b> <span style="color:var(--t3)">(안 하면 수량만)</span></label>
-      ${S.price ? `<label style="display:flex;gap:5px;align-items:center">단가 기준 <select onchange="_impS.unit=this.value;impStmtDraw()" style="font-size:12.5px;padding:3px 6px;border:1.5px solid var(--bd2);border-radius:7px"><option value="m2" ${S.unit !== 'jang' ? 'selected' : ''}>㎡당</option><option value="jang" ${S.unit === 'jang' ? 'selected' : ''}>장당</option></select></label>` : ''}
+      ${S.price ? `<label style="display:flex;gap:5px;align-items:center">자재 단가 기준 <select onchange="_impS.unit=this.value;impStmtDraw()" style="font-size:12.5px;padding:3px 6px;border:1.5px solid var(--bd2);border-radius:7px"><option value="m2" ${S.unit !== 'jang' ? 'selected' : ''}>㎡당</option><option value="jang" ${S.unit === 'jang' ? 'selected' : ''}>장당</option></select></label>` : ''}
       ${waitN ? `<label style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" ${S.toOut ? 'checked' : ''} onchange="_impS.toOut=this.checked" style="width:16px;height:16px">부두 대기 파렛트 ${waitN}개 → <b style="color:#1b4fb0">현장 출고</b>로</label>` : ''}
     </div>
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn" style="flex:1" onclick="impStmtSave(false)"><i class="ti ti-device-floppy"></i>저장</button><button class="btn btn-pri" style="flex:1.6" onclick="impStmtSave(true)"><i class="ti ti-printer"></i>저장 + 인쇄</button></div>`);
-  try { el('sheet').style.maxWidth = '820px'; } catch (e) { }
+  try { el('sheet').style.maxWidth = '880px'; } catch (e) { }
 }
 function impStmtTot() {
   const S = _impS; if (!S) return; const T = impStmtCalc(S);
   S.lines.forEach((l, i) => { const c = el('ims-a' + i); if (c) c.textContent = fmtWon(l.amt); });
+  S.extra.forEach((l, i) => { const c = el('ims-x' + i); if (c) c.textContent = fmtWon(l.amt); });
   const t = el('ims-tot'); if (t) t.innerHTML = fmtWon(T.amt) + `<div style="font-size:11px;color:var(--t3);font-weight:500">+VAT ${fmtWon(T.vat)}</div>`;
 }
 async function impStmtSave(andPrint) {
   const S = _impS; if (!S) return; const d = impDoc(S.id); if (!d) return;
   const client = String(S.client || '').trim();
   if (!client) { toast('공급받는자를 넣어 주세요'); return; }
-  if (S.price && S.lines.some(l => !(+l.up > 0)) && !confirm('단가가 비어 있는 줄이 있습니다. 그대로 저장할까요?')) return;
+  if (S.extra.some(l => !String(l.name || '').trim())) { toast('추가한 항목의 이름을 넣어 주세요'); return; }
+  if (S.price && S.lines.concat(S.extra).some(l => !(+l.up > 0)) && !confirm('단가가 비어 있는 줄이 있습니다. 그대로 저장할까요?')) return;
   const w = andPrint ? window.open('', '_blank') : null;   // 팝업 차단을 피하려고 누르자마자 연다
   impStmtCalc(S);
   const ti0 = clientTaxInfo(client);
+  const L = S.lines.map(l => ({ k: l.k, name: String(l.name || '').trim(), spec: l.spec || '', part: l.part || '', qty: +l.qty || 0, unit: '장', m2: +l.m2 || 0, up: S.price ? (+l.up || 0) : 0, amt: l.amt || 0, vat: l.vat || 0 }))
+    .concat(S.extra.map(l => ({ custom: true, name: String(l.name || '').trim(), spec: String(l.spec || '').trim(), part: '', qty: +l.qty || 0, unit: String(l.unit || '').trim(), m2: +l.m2 || 0, up: S.price ? (+l.up || 0) : 0, amt: l.amt || 0, vat: l.vat || 0 })));
   const base = { date: S.date || todayStr(), client, ti: { bizNo: ti0.bizNo || '', corpName: ti0.corpName || '', ceo: ti0.ceo || '', addr: ti0.addr || '', bizType: ti0.bizType || '', bizClass: ti0.bizClass || '' },
-    site: String(S.site || '').trim(), siteAddr: String(S.siteAddr || '').trim(), car: String(S.car || '').trim(), price: !!S.price, unit: S.unit === 'jang' ? 'jang' : 'm2', keys: S.keys.slice(),
-    lines: S.lines.map(l => ({ pal: l.pal || '', cont: l.cont || '', name: l.name || '', spec: l.spec || '', part: l.part || '', lot: l.lot || '', qty: +l.qty || 0, m2: +l.m2 || 0, up: S.price ? (+l.up || 0) : 0, amt: l.amt || 0, vat: l.vat || 0 })) };
+    site: String(S.site || '').trim(), siteAddr: String(S.siteAddr || '').trim(), car: String(S.car || '').trim(), price: !!S.price, unit: S.unit === 'jang' ? 'jang' : 'm2',
+    keys: S.refs.filter(r => r.impId === S.id).map(r => r.key), refs: S.refs.filter(r => r.impId !== S.id).map(r => ({ impId: r.impId, key: r.key })),
+    pals: S.refs.map(r => impStmtPalLabel(r, S.id)), lines: L };
   const list = (d.stmts || []).map(x => Object.assign({}, x));
   let seq = S.seq;
   if (seq) { const i = list.findIndex(x => +x.seq === +seq); if (i < 0) { if (w) w.close(); toast('명세표를 찾을 수 없습니다'); return; } list[i] = Object.assign(list[i], base, { editAt: _impStmtNow(), editBy: (me && me.name) || '' }); }
   else { seq = list.reduce((a, x) => Math.max(a, +x.seq || 0), 0) + 1; list.push(Object.assign({ seq, no: (String(d.no || '').trim() || 'IMP') + '-' + String(seq).padStart(2, '0') }, base, { by: (me && me.name) || '', at: _impStmtNow() })); }
   try { await Store.update('appmeta', S.id, { stmts: list }); d.stmts = list; } catch (e) { if (w) w.close(); toast('저장 실패: ' + ((e && e.message) || e)); return; }
-  const toOut = !S.seq && S.toOut ? S.keys.filter(k => { const p = impPallets(d).find(x => x.key === k); return p && p.st === 'wait'; }) : [];
+  /* 부두 대기 → 현장 출고 (선적 건마다) */
+  const toOut = {};
+  if (!S.seq && S.toOut) S.refs.forEach(r => { const o = impStmtPalOf(r); if (o.p && o.p.st === 'wait') (toOut[r.impId] = toOut[r.impId] || []).push(r.key); });
   closeModal(); _impS = null;
   const s = list.find(x => +x.seq === +seq);
   toast(`거래명세표 ${s.no} 저장됨`);
   if (w) impStmtPrint(S.id, seq, w);
-  if (toOut.length) await impPalSet(S.id, toOut, 'out'); else renderImp();
+  const ids = Object.keys(toOut);
+  for (const iid of ids) { try { await impPalSet(iid, toOut[iid], 'out'); } catch (e) { } }
+  if (!ids.length) renderImp();
 }
 async function impStmtDel(id, seq) {
   const d = impDoc(id); if (!d) return;
@@ -28318,35 +28391,72 @@ async function impStmtDel(id, seq) {
   try { await Store.update('appmeta', id, { stmts: list }); d.stmts = list; } catch (e) { toast('삭제 실패: ' + ((e && e.message) || e)); return; }
   toast('지웠습니다'); renderImp();
 }
+function impStmtTotals(s) { const L = s.lines || []; return { qty: L.filter(l => !l.custom).reduce((a, l) => a + (+l.qty || 0), 0), m2: L.reduce((a, l) => a + (+l.m2 || 0), 0), amt: L.reduce((a, l) => a + (+l.amt || 0) + (+l.vat || 0), 0) }; }
 function impStmtListHtml(d) {
-  const L = (d.stmts || []).slice().sort((a, b) => (+a.seq || 0) - (+b.seq || 0)); if (!L.length) return '';
-  const rows = L.map(s => {
-    const pals = [...new Set((s.lines || []).map(l => l.pal).filter(Boolean))];
-    const q = (s.lines || []).reduce((a, l) => a + (+l.qty || 0), 0), m2 = (s.lines || []).reduce((a, l) => a + (+l.m2 || 0), 0);
-    const amt = (s.lines || []).reduce((a, l) => a + (+l.amt || 0) + (+l.vat || 0), 0);
-    return `<tr><td class="nw" style="font-weight:800">${esc(s.no)}</td><td class="c nw">${esc(String(s.date || '').slice(5))}</td><td class="nw" style="font-weight:700">${esc(s.client)}</td><td style="font-size:11.5px;max-width:240px">${esc(s.site || '')}${s.siteAddr ? `<div style="color:var(--t3)">${esc(s.siteAddr)}</div>` : ''}</td>
-      <td style="font-size:11.5px;max-width:200px">${esc(pals.join(', '))}</td><td class="r">${q}</td><td class="r">${m2.toFixed(2)}</td><td class="r">${s.price ? fmtWon(amt) : '<span style="color:var(--t3)">수량만</span>'}</td>
+  /* 이 선적 건 명세표 + 다른 선적 건 명세표 중 이 건 파렛트가 들어간 것 */
+  const L = impStmtAll().filter(x => x.d.id === d.id || (x.s.refs || []).some(r => r.impId === d.id)).sort((a, b) => String(a.s.date || '').localeCompare(String(b.s.date || '')) || (+a.s.seq || 0) - (+b.s.seq || 0));
+  if (!L.length) return '';
+  const rows = L.map(({ d: o, s }) => {
+    const T = impStmtTotals(s), pals = s.pals || impStmtRefsOf(o, s).map(r => impStmtPalLabel(r, o.id)), own = o.id === d.id;
+    return `<tr><td class="nw" style="font-weight:800">${esc(s.no)}${own ? '' : '<div style="font-size:10.5px;color:#8a5a00;font-weight:600">다른 선적 건 명세표</div>'}</td><td class="c nw">${esc(String(s.date || '').slice(5))}</td><td class="nw" style="font-weight:700">${esc(s.client)}</td>
+      <td style="font-size:11.5px;max-width:240px"><a href="javascript:void(0)" style="color:#1b4fb0" onclick="impSiteOpen(this.dataset.q)" data-q="${esc(s.site || s.client || '')}" title="이 현장 누적 납품 내역">${esc(s.site || '-')}</a>${s.siteAddr ? `<div style="color:var(--t3)">${esc(s.siteAddr)}</div>` : ''}</td>
+      <td style="font-size:11.5px;max-width:200px">${esc(pals.join(', '))}</td><td class="r">${T.qty}</td><td class="r">${T.m2.toFixed(2)}</td><td class="r">${s.price ? fmtWon(T.amt) : '<span style="color:var(--t3)">수량만</span>'}</td>
       <td style="font-size:11px;color:var(--t2)">${esc(s.car || '')}</td><td class="nw" style="font-size:11px;color:var(--t3)">${esc(String(s.at || '').slice(5))} ${esc(s.by || '')}${s.editAt ? `<div>고침 ${esc(String(s.editAt).slice(5))} ${esc(s.editBy || '')}</div>` : ''}</td>
-      <td class="c nw"><button class="sb b" onclick="impStmtPrint('${d.id}',${+s.seq})"><i class="ti ti-printer"></i> 인쇄</button> <button class="sb" onclick="impStmtEdit('${d.id}',${+s.seq})">고치기</button> <button class="sb" style="color:var(--red-t)" onclick="impStmtDel('${d.id}',${+s.seq})"><i class="ti ti-trash"></i></button></td></tr>`;
+      <td class="c nw"><button class="sb b" onclick="impStmtPrint('${o.id}',${+s.seq})"><i class="ti ti-printer"></i> 인쇄</button> <button class="sb" onclick="impStmtEdit('${o.id}',${+s.seq})">고치기</button> <button class="sb" style="color:var(--red-t)" onclick="impStmtDel('${o.id}',${+s.seq})"><i class="ti ti-trash"></i></button></td></tr>`;
   }).join('');
-  return `<div class="ih" id="imp-stmt"><i class="ti ti-file-text"></i>거래명세표 · 현장 납품 <span style="font-weight:500;font-size:12px;color:var(--t3)">${L.length}건 · 파렛트 처리 표에서 파렛트 체크 → «거래명세표»</span></div>
+  return `<div class="ih" id="imp-stmt"><i class="ti ti-file-text"></i>거래명세표 · 현장 납품 <span style="font-weight:500;font-size:12px;color:var(--t3)">${L.length}건 · 파렛트 처리 표에서 파렛트 체크 → «거래명세표»</span>
+      <button class="sb" style="margin-left:auto" onclick="impSiteOpen('')"><i class="ti ti-map-pin"></i> 현장별 납품 내역</button></div>
     <div class="iw"><table class="it"><thead><tr><th>번호</th><th>납품일</th><th>공급받는자</th><th>납품 현장</th><th>파렛트</th><th>장</th><th>㎡</th><th>금액 (VAT 포함)</th><th>차량·기사</th><th>발행</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
-/* 인쇄 양식 — 고객에게 가는 서류 (내부 용어 금지) */
+/* ── 현장별 납품 내역 — 모든 선적 건 명세표를 공급받는자·현장으로 모아 물량 합계 ── */
+let _impSiteQ = '';
+function impSiteOpen(q) {
+  if (q != null) _impSiteQ = q;
+  const qq = String(_impSiteQ || '').trim().toLowerCase();
+  const G = {}, order = [];
+  impStmtAll().forEach(({ d, s }) => {
+    const key = _normName(s.client || '') + '|' + String(s.site || '').replace(/\s+/g, '');
+    if (!G[key]) { G[key] = { client: s.client || '', site: s.site || '', addr: s.siteAddr || '', list: [], items: {}, iorder: [] }; order.push(key); }
+    const g = G[key]; g.list.push({ d, s }); if (!g.addr && s.siteAddr) g.addr = s.siteAddr;
+    (s.lines || []).forEach(l => { const k = (l.custom ? '*' : '') + l.name + '|' + (l.spec || '') + '|' + (l.custom ? (l.unit || '') : '장'); if (!g.items[k]) { g.items[k] = { name: l.name, spec: l.spec || '', unit: l.custom ? (l.unit || '') : '장', custom: !!l.custom, qty: 0, m2: 0 }; g.iorder.push(k); } g.items[k].qty += (+l.qty || 0); g.items[k].m2 += (+l.m2 || 0); });
+  });
+  const groups = order.map(k => G[k]).filter(g => !qq || (g.client + ' ' + g.site + ' ' + g.addr).toLowerCase().indexOf(qq) >= 0)
+    .map(g => { g.list.sort((a, b) => String(a.s.date || '').localeCompare(String(b.s.date || ''))); g.last = g.list[g.list.length - 1].s.date || ''; return g; })
+    .sort((a, b) => String(b.last).localeCompare(String(a.last)));
+  const th = 'padding:5px 7px;border:1px solid #dfe3ea;background:#f3f5f8;white-space:nowrap;font-size:12px';
+  const td = 'padding:4px 7px;border:1px solid #e6e9ef;font-size:12.5px';
+  const body = groups.map(g => {
+    const it = g.iorder.map(k => g.items[k]);
+    const tq = it.filter(x => !x.custom).reduce((a, x) => a + x.qty, 0), tm = it.reduce((a, x) => a + x.m2, 0);
+    return `<div style="border:1px solid #dfe3ea;border-radius:9px;margin-bottom:10px;overflow:hidden">
+      <div style="background:#f3f7ff;padding:7px 10px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-size:14px">${esc(g.site || '(현장 없음)')}</b><span style="font-size:12.5px;font-weight:700;color:#1b4fb0">${esc(g.client)}</span>${g.addr ? `<span style="font-size:11.5px;color:var(--t3)">${esc(g.addr)}</span>` : ''}
+        <span style="margin-left:auto;font-size:12.5px">명세표 <b>${g.list.length}</b>건 · <b>${tq}</b>장 · <b>${tm.toFixed(2)}</b>㎡</span></div>
+      <table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">품목</th><th style="${th}">규격</th><th style="${th}">수량</th><th style="${th}">㎡</th></tr></thead><tbody>
+      ${it.map(x => `<tr><td style="${td}">${esc(x.name)}</td><td style="${td};text-align:center;white-space:nowrap">${esc(x.spec)}</td><td style="${td};text-align:right;white-space:nowrap">${Math.round(x.qty * 100) / 100}${esc(x.unit)}</td><td style="${td};text-align:right">${x.m2 ? x.m2.toFixed(2) : ''}</td></tr>`).join('')}
+      </tbody></table>
+      <div style="padding:6px 10px;font-size:12px;display:flex;gap:6px;flex-wrap:wrap">${g.list.map(({ d, s }) => `<button class="btn btn-sm" style="font-size:12px" onclick="impStmtPrint('${d.id}',${+s.seq})" title="인쇄"><i class="ti ti-printer"></i> ${esc(s.no)} · ${esc(String(s.date || '').slice(5))} · ${impStmtTotals(s).m2.toFixed(1)}㎡</button>`).join('')}</div></div>`;
+  }).join('');
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-map-pin"></i>현장별 납품 내역 <span style="font-size:12.5px;font-weight:500;color:var(--t3)">· 거래명세표 기준 · 모든 선적 건</span></h3><button class="x" onclick="closeModal()">×</button></div>
+    <input value="${esc(_impSiteQ)}" placeholder="현장·공급받는자 검색" onchange="impSiteOpen(this.value)" style="width:100%;font-size:14px;padding:7px 10px;border:1.5px solid var(--bd2);border-radius:9px;margin-bottom:9px">
+    <div style="max-height:64vh;overflow:auto">${body || '<div style="text-align:center;color:var(--t3);padding:20px">거래명세표가 없습니다</div>'}</div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">닫기</button></div>`);
+  try { el('sheet').style.maxWidth = '820px'; } catch (e) { }
+}
+/* 인쇄 양식 — 고객에게 가는 서류 (내부 용어 · 롯트 · 파렛트 · 컨테이너 번호 없음, 물량 중심) */
 function impStmtDocHtml(d, s) {
   const co = companyInfo(), stampImg = companyStamp();
   const cur = clientTaxInfo(s.client), ti = Object.assign({}, cur, ...Object.keys(s.ti || {}).filter(k => s.ti[k]).map(k => ({ [k]: s.ti[k] })));
   const L = s.lines || [], pr = !!s.price, hasPart = L.some(l => l.part);
-  const conts = [...new Set(L.map(l => l.cont).filter(Boolean))];
-  const pals = [...new Set(L.map(l => l.pal).filter(Boolean))];
-  const tq = L.reduce((a, l) => a + (+l.qty || 0), 0), tm = L.reduce((a, l) => a + (+l.m2 || 0), 0);
+  const tq = L.filter(l => !l.custom).reduce((a, l) => a + (+l.qty || 0), 0), tm = L.reduce((a, l) => a + (+l.m2 || 0), 0);
   const ta = L.reduce((a, l) => a + (+l.amt || 0), 0), tv = L.reduce((a, l) => a + (+l.vat || 0), 0);
-  const compact = L.length <= 6;     // 줄이 적으면 A4 한 장에 2부
+  const compact = L.length <= 8;     // 줄이 적으면 A4 한 장에 2부
   const minRows = compact ? Math.max(L.length, 4) : L.length;
-  const ncol = 7 + (hasPart ? 1 : 0) + (pr ? 3 : 0);
+  const ncol = 5 + (hasPart ? 1 : 0) + (pr ? 3 : 0);
   const e = v => esc(v == null ? '' : String(v));
-  const body = L.map((l, i) => `<tr><td class="c">${i + 1}</td><td class="c">${e(l.pal)}</td><td>${e(l.name)}</td><td class="c sp">${e(l.spec)}</td><td class="r">${+l.qty || 0}</td><td class="r">${(+l.m2 || 0).toFixed(2)}</td><td class="c">${e(l.lot)}</td>${hasPart ? `<td>${e(l.part)}</td>` : ''}${pr ? `<td class="r">${l.up ? fmtWon(l.up) : ''}</td><td class="r">${fmtWon(l.amt)}</td><td class="r">${fmtWon(l.vat)}</td>` : ''}</tr>`).join('')
+  const qtyTxt = l => (Math.round((+l.qty || 0) * 100) / 100) + (l.custom ? (l.unit || '') : '장');
+  const body = L.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${e(l.name)}</td><td class="c sp">${e(l.spec)}</td><td class="r">${qtyTxt(l)}</td><td class="r">${l.m2 ? (+l.m2).toFixed(2) : ''}</td>${hasPart ? `<td>${e(l.part)}</td>` : ''}${pr ? `<td class="r">${l.up ? fmtWon(l.up) : ''}</td><td class="r">${fmtWon(l.amt)}</td><td class="r">${fmtWon(l.vat)}</td>` : ''}</tr>`).join('')
     + Array.from({ length: Math.max(0, minRows - L.length) }, (_, i) => `<tr><td class="c">${L.length + i + 1}</td>${'<td></td>'.repeat(ncol - 1)}</tr>`).join('');
+  const upH = s.unit === 'jang' ? '단가(장)' : '단가(㎡)';
   const copy = label => `<div class="copy">
     <div class="ttl"><div class="no">No. ${e(s.no)}<br>작성일자 ${e(s.date)}</div><h1>거래명세표</h1><div class="cp">${label}</div></div>
     <table class="box"><colgroup><col style="width:26px"><col style="width:62px"><col><col style="width:128px"><col style="width:26px"><col style="width:62px"><col><col style="width:110px"></colgroup>
@@ -28355,13 +28465,12 @@ function impStmtDocHtml(d, s) {
       <tr><td class="k">주소</td><td colspan="2" class="sm">${e(co.addr)}</td><td class="k">주소</td><td colspan="2" class="sm">${e(ti.addr || '')}</td></tr>
       <tr><td class="k">업태·종목</td><td colspan="2" class="sm">${e(co.biztype)}</td><td class="k">업태·종목</td><td colspan="2" class="sm">${e([ti.bizType, ti.bizClass].filter(Boolean).join(' · '))}</td></tr>
     </table>
-    <table class="site"><colgroup><col style="width:88px"><col><col style="width:66px"><col style="width:150px"></colgroup>
-      <tr><td class="k">납품 현장</td><td>${e(s.site || '')}${s.siteAddr ? ' — ' + e(s.siteAddr) : ''}</td><td class="k">납품일</td><td>${e(s.date)}</td></tr>
-      <tr><td class="k">B/L · 컨테이너</td><td class="sm">${e(d.blNo || '')}${conts.length ? ' · ' + e(conts.join(', ')) : ''}</td><td class="k">차량</td><td class="sm">${e(s.car || '')}</td></tr>
+    <table class="site"><colgroup><col style="width:76px"><col><col style="width:58px"><col style="width:96px"><col style="width:46px"><col style="width:150px"></colgroup>
+      <tr><td class="k">납품 현장</td><td>${e(s.site || '')}${s.siteAddr ? ' — ' + e(s.siteAddr) : ''}</td><td class="k">납품일</td><td>${e(s.date)}</td><td class="k">차량</td><td class="sm">${e(s.car || '')}</td></tr>
     </table>
-    <table class="it"><thead><tr><th style="width:28px">No</th><th style="width:54px">파렛트</th><th>품목</th><th>규격</th><th style="width:40px">장</th><th style="width:56px">㎡</th><th>롯트</th>${hasPart ? '<th>비고</th>' : ''}${pr ? `<th>단가${s.unit === 'jang' ? '(장)' : '(㎡)'}</th><th>공급가액</th><th>세액</th>` : ''}</tr></thead>
+    <table class="it"><thead><tr><th style="width:28px">No</th><th>품목</th><th>규격</th><th style="width:62px">수량</th><th style="width:70px">물량(㎡)</th>${hasPart ? '<th>비고</th>' : ''}${pr ? `<th>${upH}</th><th>공급가액</th><th>세액</th>` : ''}</tr></thead>
       <tbody>${body}</tbody>
-      <tfoot><tr><td colspan="4" class="c">합 계 (파렛트 ${pals.length} · ${L.length}품목)</td><td class="r">${tq}</td><td class="r">${tm.toFixed(2)}</td><td${hasPart ? ' colspan="2"' : ''}></td>${pr ? `<td></td><td class="r">${fmtWon(ta)}</td><td class="r">${fmtWon(tv)}</td>` : ''}</tr>
+      <tfoot><tr><td colspan="3" class="c">합 계 (${L.length}품목)</td><td class="r">${tq}장</td><td class="r">${tm.toFixed(2)}</td>${hasPart ? '<td></td>' : ''}${pr ? `<td></td><td class="r">${fmtWon(ta)}</td><td class="r">${fmtWon(tv)}</td>` : ''}</tr>
         ${pr ? `<tr><td colspan="${ncol}" class="r tot">합계금액 (공급가액 + 세액) &nbsp; <b>${fmtWon(ta + tv)} 원</b></td></tr>` : ''}</tfoot>
     </table>
     <div class="sign"><div class="msg">위 물품을 <b>이상 없이 인수하였음</b>을 확인합니다.<br><span class="g">파손·수량 차이가 있으면 비고에 적고 서명해 주세요.</span><br>비고 : ______________________________</div>
@@ -28388,10 +28497,10 @@ function impStmtDocHtml(d, s) {
   .box .stamp{position:absolute;right:2px;top:50%;transform:translateY(-50%);height:42px;width:auto;opacity:.92}
   .sm{font-size:10.5px}
   .site{table-layout:fixed;font-size:11.5px;margin-top:4px}
-  .site td{border:1px solid #333;padding:3px 6px;height:${compact ? 22 : 26}px}
-  .it{font-size:11px;margin-top:4px}
+  .site td{border:1px solid #333;padding:3px 6px;height:${compact ? 24 : 28}px}
+  .it{font-size:11.5px;margin-top:4px}
   .it th{border:1px solid #333;background:#eee;padding:3px 3px;font-weight:700;white-space:nowrap}
-  .it td{border:1px solid #333;padding:2px 4px;height:${compact ? 21 : 24}px}
+  .it td{border:1px solid #333;padding:2px 5px;height:${compact ? 22 : 25}px}
   .it td.c{text-align:center}.it td.r{text-align:right}
   .it tfoot td{font-weight:800;background:#faf7ee}
   .it td.tot{font-size:12.5px;padding-right:8px}
