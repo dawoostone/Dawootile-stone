@@ -27065,7 +27065,7 @@ function impBillLines(d, mk) {
     const orig = Math.round((l.supply || 0) + (l.vat || 0)), a = adj[l.name];
     return { name: l.name, label: impPrettyLine(l.name), orig, amt: a && a.amt != null && a.amt !== '' ? Math.round(+a.amt) : orig, off: !!(a && a.off), note: l.note || '' };
   });
-  (E.extra || []).forEach(x => { if (String(x.name || '').trim()) out.push({ name: x.name, label: x.name, orig: null, amt: Math.round(+x.amt || 0), off: false, extra: true }); });
+  (E.extra || []).forEach(x => { if (String(x.name || '').trim()) out.push({ name: x.name, label: impPrettyLine(x.name), orig: null, amt: Math.round(+x.amt || 0), off: false, extra: true }); });
   return out;
 }
 /* 견적서 품목 (항목별 줄) — 부가세는 줄마다 10%, 끝수는 첫 줄에서 맞춘다 */
@@ -27080,6 +27080,65 @@ function impBillItems(d, r) {
   const diff = vatT - items.reduce((a, it) => a + it.vat, 0); if (items.length && diff) items[0].vat += diff;
   items.forEach(it => { it.amt = it.supply + it.vat; });
   return items;
+}
+/* ── ★ 12-15 요청서 검토에서 비율·금액 고치기 ──
+   항목 기준: 업체 금액 = 전체 공급가 × 업체% 이면 «비율» · 관세는 «감정가» (감정가격 비율) · 나머지 «고정»
+   % 를 바꾸면 «비율» 항목만 새 % 로 다시 계산해서 청구 내역(billEdit.adj)에 넣는다. 원래 % 는 요청서 값 그대로 남는다 (d.pctEdit) */
+function impRevPct(d, mk) { const M = d.fwd && d.fwd.marks && d.fwd.marks[mk]; if (!M) return null; return (d.pctEdit && d.pctEdit[mk] != null) ? +d.pctEdit[mk] : (M.pct != null ? +M.pct : null); }
+function impRevBasis(d, mk, name) {
+  const F = d.fwd || {}, T = F.total || { lines: [] }, M = (F.marks || {})[mk]; if (!M) return 'fixed';
+  const tl = T.lines.find(l => l.name === name), ml = (M.lines || []).find(l => l.name === name); if (!tl) return 'fixed';
+  const base = +tl.supply || 0, v = ml ? (ml.supply || 0) + (ml.vat || 0) : 0;
+  if (/관세/.test(name)) return (T.assessed && M.assessed) ? 'assessed' : 'fixed';
+  if (/부가가치세/.test(name)) return 'fixed';
+  if (M.pct != null) return (base && v && Math.abs(v - Math.round(base * M.pct / 100)) <= 2) ? 'pct' : 'fixed';
+  return v ? 'pct' : 'fixed';
+}
+async function _impEditSave(d, mk, fn) {
+  const E = (d.billEdit && d.billEdit[mk]) || {}, adj = (E.adj || []).map(a => Object.assign({}, a)), extra = (E.extra || []).map(a => Object.assign({}, a));
+  const pct = Object.assign({}, d.pctEdit || {});
+  fn(adj, extra, pct);
+  const patch = { billEdit: Object.assign({}, d.billEdit || {}, { [mk]: { adj, extra } }), pctEdit: pct };
+  try { await Store.update('appmeta', d.id, patch); Object.assign(d, patch); } catch (e) { toast('저장 실패: ' + ((e && e.message) || e)); return false; }
+  return true;
+}
+async function impRevSet(id, mk, name, val) {
+  const d = impDoc(id); if (!d) return;
+  const M = d.fwd.marks[mk], ml = (M.lines || []).find(l => l.name === name), v = Math.round(+String(val).replace(/[^0-9.-]/g, '') || 0);
+  const ok = await _impEditSave(d, mk, (adj, extra) => {
+    if (ml) {
+      const o = Math.round((ml.supply || 0) + (ml.vat || 0)), k = adj.findIndex(a => a.name === name);
+      if (v === o) { if (k >= 0) { if (adj[k].off) adj[k].amt = o; else adj.splice(k, 1); } }
+      else if (k >= 0) { adj[k].amt = v; adj[k].off = false; } else adj.push({ name, amt: v, off: false });
+    } else {
+      const k = extra.findIndex(a => a.name === name);
+      if (!v) { if (k >= 0) extra.splice(k, 1); } else if (k >= 0) extra[k].amt = v; else extra.push({ name, amt: v });
+    }
+  });
+  if (ok) { toast(`${mk} · ${impPrettyLine(name)} ${fmtWon(v)}원`); renderImp(); }
+}
+async function impRevPctSet(id, mk, val) {
+  const d = impDoc(id); if (!d) return;
+  const F = d.fwd, M = F.marks[mk], T = F.total || { lines: [] };
+  const raw = String(val).trim(), p = raw === '' ? (M.pct != null ? +M.pct : null) : +raw.replace(/[^0-9.]/g, '');
+  if (p == null || isNaN(p)) { toast('% 를 숫자로 넣어 주세요'); renderImp(); return; }
+  const items = T.lines.filter(l => impRevBasis(d, mk, l.name) === 'pct');
+  if (!items.length) { toast('이 업체는 «비율»로 나눈 항목을 찾지 못했습니다 — 금액 칸을 직접 고쳐 주세요'); renderImp(); return; }
+  const ok = await _impEditSave(d, mk, (adj, extra, pct) => {
+    items.forEach(tl => {
+      const ml = (M.lines || []).find(l => l.name === tl.name), o = ml ? Math.round((ml.supply || 0) + (ml.vat || 0)) : 0, nv = Math.floor((+tl.supply || 0) * p / 100 + 1e-6);   // 포워딩사 계산처럼 원 미만 버림
+      const k = adj.findIndex(a => a.name === tl.name);
+      if (ml) { if (nv === o) { if (k >= 0 && !adj[k].off) adj.splice(k, 1); } else if (k >= 0) adj[k].amt = nv; else adj.push({ name: tl.name, amt: nv, off: false }); }
+    });
+    if (M.pct != null && p === +M.pct) delete pct[mk]; else pct[mk] = p;
+  });
+  if (ok) { toast(`${mk} 비율 ${p}% · ${items.map(l => impPrettyLine(l.name)).join(', ')} 다시 계산`); renderImp(); }
+}
+async function impRevReset(id, mk) {
+  const d = impDoc(id); if (!d) return;
+  if (!confirm(`${mk} — 비율·고친 금액을 모두 요청서대로 되돌릴까요?\n(청구 내역의 추가 항목·뺀 항목도 함께 되돌아갑니다)`)) return;
+  const ok = await _impEditSave(d, mk, (adj, extra, pct) => { adj.length = 0; extra.length = 0; delete pct[mk]; });
+  if (ok) { toast(`${mk} 요청서대로 되돌림`); renderImp(); }
 }
 let _impB = null;
 function impBillOpen(id, mk) {
@@ -27289,22 +27348,38 @@ function renderImpDetail(d) {
       <td class="c nw">${r.q ? `<a href="javascript:void 0" onclick="go('quote');setTimeout(()=>openQuoteView('${r.q.id}'),150)">${esc(r.q.docNo || '견적')}</a>${Math.abs((+r.q.supply || 0) - r.supply) > 1 ? `<div class="bad" style="font-size:10.5px">견적 ${fmtWon(r.q.supply)} (다름)</div>` : ''}` : '<span style="color:var(--t3)">-</span>'}</td>`}
       <td class="c">${r.self ? '' : pst}</td><td class="c nw">${r.self ? '' : rel}</td><td class="c nw">${r.self ? '' : done}</td></tr>`;
   }).join('');
-  /* 포워딩사 요청서 검토 */
+  /* 포워딩사 요청서 검토 — ★ 12-15 사용자: "포워딩사 요청서 검토에서 우리가 비율 등 수정할 수 있도록"
+     업체마다 % 칸(비율 따라가는 항목을 다시 계산) · 칸마다 금액 직접 고치기 → 청구 내역(billEdit)과 같은 값이라 견적서에 그대로 간다 */
   let rev = '';
   if (F.total) {
     const T = F.total, mks = Object.keys(F.marks || {});
     const names2 = [...new Set(T.lines.map(l => l.name).concat(mks.flatMap(m => F.marks[m].lines.map(l => l.name))))];
     const val = (sh, n) => { const l = (sh.lines || []).find(x => x.name === n); return l ? (l.supply || 0) + (l.vat || 0) : 0; };
-    const totAll = (T.supply || 0) + (T.vat || 0), totMk = mks.reduce((a, m) => a + Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)), 0);
+    const BLm = {}; mks.forEach(m => { BLm[m] = impBillLines(d, m); });
+    const cur = (m, n) => { const l = BLm[m].find(x => x.name === n); return l ? (l.off ? 0 : (+l.amt || 0)) : 0; };   // 고친 값 (뺀 항목은 0)
+    const totAll = (T.supply || 0) + (T.vat || 0), totMk = mks.reduce((a, m) => a + names2.reduce((x, n) => x + cur(m, n), 0) + BLm[m].filter(l => l.extra && names2.indexOf(l.name) < 0 && !l.off).reduce((x, l) => x + (+l.amt || 0), 0), 0);
     const chk = [];
     mks.forEach(m => { const r = R.find(x => x.mk === m); if (r && r.amtInv && Math.abs(F.marks[m].amt - r.amtInv) > 1) chk.push(`${m}: 요청서 물품 금액 ¥${fmtWon(F.marks[m].amt)} ≠ 인보이스 ¥${fmtWon(r.amtInv)}`); if (r && F.marks[m].qty && r.pals.length && F.marks[m].qty !== r.crates) chk.push(`${m}: 요청서 ${F.marks[m].qty}파렛트 / 인보이스 ${r.crates}`); });
-    names2.forEach(n => { const a = val(T, n), s2 = mks.reduce((x, m) => x + val(F.marks[m], n), 0); if (s2 > a + 1) chk.push(`${n}: 업체 몫 합계 ${fmtWon(s2)} > 전체 ${fmtWon(a)} (${fmtWon(s2 - a)} 더 많음)`); });
+    names2.forEach(n => { const a = val(T, n), s2 = mks.reduce((x, m) => x + cur(m, n), 0); if (s2 > a + 1) chk.push(`${n}: 업체 몫 합계 ${fmtWon(s2)} > 전체 ${fmtWon(a)} (${fmtWon(s2 - a)} 더 많음)`); });
     const dut = T.lines.find(l => /관세/.test(l.name));
-    if (dut && dut.supply && T.assessed) mks.forEach(m => { const ml = F.marks[m].lines.find(l => /관세/.test(l.name)); if (ml && ml.supply && F.marks[m].assessed) { const a = ml.supply / dut.supply, b = F.marks[m].assessed / T.assessed; if (Math.abs(a - b) > 0.02 && !/%/.test(ml.note || '')) chk.push(`${m}: 관세 비율 ${(a * 100).toFixed(1)}% · 감정가격 비율 ${(b * 100).toFixed(1)}%`); } });
-    rev = `<div class="ih"><i class="ti ti-file-search"></i>포워딩사 요청서 검토 <span style="font-weight:500;font-size:12px;color:var(--t3)">${esc(F.fileName || '')} · ${esc(F.date || '')} · 환율 ${F.rate || '-'}</span></div>
-      <div class="iw"><table class="it"><thead><tr><th>항목</th><th>전체</th>${mks.map(m => `<th>${esc(m)}</th>`).join('')}<th>다우 몫</th></tr></thead><tbody>
-      ${names2.map(n => { const a = val(T, n), s = mks.reduce((x, m) => x + val(F.marks[m], n), 0); return `<tr><td class="nw">${esc(n)}</td><td class="r">${a ? fmtWon(a) : ''}</td>${mks.map(m => { const v = val(F.marks[m], n), note = ((F.marks[m].lines.find(x => x.name === n) || {}).note) || ''; return `<td class="r">${v ? fmtWon(v) : (note ? `<span style="font-size:11px;color:var(--t3)">${esc(note)}</span>` : '')}${v && a ? `<div style="font-size:10px;color:var(--t3)">${(v / a * 100).toFixed(1)}%</div>` : ''}</td>`; }).join('')}<td class="r" style="color:${a - s < 0 ? '#c0341d;font-weight:800' : '#0F6E56'}">${a - s ? fmtWon(a - s) : ''}</td></tr>`; }).join('')}
-      </tbody><tfoot><tr><td>합계</td><td class="r">${fmtWon(totAll)}</td>${mks.map(m => `<td class="r">${fmtWon(Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)))}</td>`).join('')}<td class="r" style="color:#0F6E56">${fmtWon(totAll - totMk)}</td></tr></tfoot></table></div>
+    if (dut && dut.supply && T.assessed) mks.forEach(m => { const nm = (F.marks[m].lines.find(l => /관세/.test(l.name)) || {}).name || dut.name, v = cur(m, nm); if (v && F.marks[m].assessed) { const a = v / dut.supply, b = F.marks[m].assessed / T.assessed; if (Math.abs(a - b) > 0.02 && !/%/.test(((F.marks[m].lines.find(l => l.name === nm) || {}).note) || '')) chk.push(`${m}: 관세 비율 ${(a * 100).toFixed(1)}% · 감정가격 비율 ${(b * 100).toFixed(1)}%`); } });
+    const edited = m => !!((d.billEdit && d.billEdit[m] && ((d.billEdit[m].adj || []).length || (d.billEdit[m].extra || []).length)) || (d.pctEdit && d.pctEdit[m] != null));
+    const cellIn = 'width:92px;font-size:12px;padding:2px 5px;border:1px solid var(--bd2);border-radius:5px;text-align:right';
+    const head2 = mks.map(m => { const M = F.marks[m], p = impRevPct(d, m), kgS = T.kg && M.kg ? (M.kg / T.kg * 100).toFixed(1) : '', asS = T.assessed && M.assessed ? (M.assessed / T.assessed * 100).toFixed(1) : '';
+      return `<th style="font-weight:500;font-size:11px"><input value="${p == null ? '' : p}" placeholder="%" onchange="impRevPctSet('${d.id}','${esc(m)}',this.value)" style="width:46px;font-size:12px;font-weight:800;padding:1px 4px;border:1.5px solid ${d.pctEdit && d.pctEdit[m] != null ? '#e0b84a;background:#fff7d6' : 'var(--bd2)'};border-radius:5px;text-align:right">%
+        <div style="color:var(--t3);white-space:nowrap">${kgS ? '무게 ' + kgS + '%' : ''}${asS ? ' · 감정 ' + asS + '%' : ''}</div>${edited(m) ? `<button class="sb" style="margin-top:2px" onclick="impRevReset('${d.id}','${esc(m)}')">요청서대로</button>` : ''}</th>`; }).join('');
+    const rowsRev = names2.map(n => {
+      const a = val(T, n), s = mks.reduce((x, m) => x + cur(m, n), 0);
+      return `<tr><td class="nw">${esc(impPrettyLine(n))}</td><td class="r">${a ? fmtWon(a) : ''}</td>${mks.map(m => {
+        const o = val(F.marks[m], n), v = cur(m, n), bs = impRevBasis(d, m, n), note = ((F.marks[m].lines.find(x => x.name === n) || {}).note) || '';
+        const ch = v !== o;
+        return `<td class="r"><input value="${v ? v : ''}" placeholder="${note ? esc(note) : '-'}" onchange="impRevSet('${d.id}','${esc(m)}',${JSON.stringify(n).replace(/"/g, '&quot;')},this.value)" style="${cellIn};${ch ? 'background:#fff7d6;border-color:#e0b84a;font-weight:800' : ''}">
+          <div style="font-size:10px;color:var(--t3);white-space:nowrap">${bs === 'pct' ? '비율' : (bs === 'assessed' ? '감정가' : '')}${(() => { const ts = +((T.lines.find(x => x.name === n) || {}).supply) || a; return v && ts ? ' ' + (v / ts * 100).toFixed(1) + '%' : ''; })()}${ch ? ` <span style="color:#8a5a00">요청서 ${o ? fmtWon(o) : '없음'}</span>` : ''}</div></td>`; }).join('')}<td class="r" style="color:${a - s < 0 ? '#c0341d;font-weight:800' : '#0F6E56'}">${a - s ? fmtWon(a - s) : ''}</td></tr>`;
+    }).join('');
+    rev = `<div class="ih"><i class="ti ti-file-search"></i>포워딩사 요청서 검토 <span style="font-weight:500;font-size:12px;color:var(--t3)">${esc(F.fileName || '')} · ${esc(F.date || '')} · 환율 ${F.rate || '-'} · <b>% 칸</b>을 바꾸면 «비율» 항목이 다시 계산되고, <b>금액 칸</b>은 직접 고칠 수 있습니다 (청구 내역·견적서에 그대로 반영)</span></div>
+      <div class="iw"><table class="it"><thead><tr><th rowspan="2">항목</th><th rowspan="2">전체</th>${mks.map(m => `<th>${esc(m)}${impClientOf(d, m) ? ` <span style="font-weight:500;color:var(--t3)">${esc(impClientOf(d, m))}</span>` : ''}</th>`).join('')}<th rowspan="2">다우 몫</th></tr><tr>${head2}</tr></thead><tbody>
+      ${rowsRev}
+      </tbody><tfoot><tr><td>합계</td><td class="r">${fmtWon(totAll)}</td>${mks.map(m => { const r = R.find(x => x.mk === m), o = Math.round((F.marks[m].supply || 0) + (F.marks[m].vat || 0)); return `<td class="r">${fmtWon(r ? r.fwdTot : o)}${r && r.fwdTot !== o ? `<div style="font-size:10px;color:#8a5a00">요청서 ${fmtWon(o)}</div>` : ''}</td>`; }).join('')}<td class="r" style="color:#0F6E56">${fmtWon(totAll - totMk)}</td></tr></tfoot></table></div>
       <div style="font-size:12px;margin:-4px 0 10px;line-height:1.7">${chk.length ? chk.map(c => `<div class="bad" style="background:#fff7d6;border-radius:6px;padding:2px 8px;margin-bottom:3px;font-weight:600"><i class="ti ti-alert-triangle"></i> ${esc(c)}</div>`).join('') : '<span class="ok"><i class="ti ti-circle-check"></i> 업체 금액·파렛트 수가 인보이스와 맞습니다</span>'}</div>`;
   }
   /* 파렛트 표 */
