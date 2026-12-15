@@ -24249,7 +24249,7 @@ function openShipForm(pre) {
           받는 공장이 <b style="color:var(--tx)">업체명과 같음</b> <span style="font-weight:400;color:var(--t3);font-size:11.5px">(체크하면 위 업체명이 출고지로 들어갑니다)</span>
         </label>
       </div>
-      <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(어느 현장 자재인지 공장에 알려주는 칸 · 견적서에 적어두면 자동으로 들어옵니다)</span></label><input id="o-siteaddr" lang="ko" placeholder="예: OO시 OO구 OO동 OO현장" value="${esc((pre && pre.siteAddr) || '')}" autocomplete="off"></div>
+      <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(어느 현장 자재인지 공장에 알려주는 칸 · 견적서에 적어두면 자동으로 들어옵니다)</span></label><input id="o-siteaddr" lang="ko" placeholder="예: OO시 OO구 OO동 OO현장" value="${esc((pre && pre.siteAddr) || '')}" autocomplete="off" oninput="this.dataset.auto=''"><div id="o-site-sug" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"></div></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="o-noslip" style="width:18px;height:18px"> <i class="ti ti-file-off"></i>출고증 현장 반입 금지 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크하면 출고증 맨 위에 빨간 글씨로 크게 찍힙니다)</span></label></div>
       <div class="fld full"><label>메모 <span style="color:var(--t3);font-weight:500">(출고 전 특이사항 — 출고증 아래에 인쇄)</span></label><input id="o-note" placeholder="선택"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="o-damaged" style="width:18px;height:18px"> <i class="ti ti-alert-square-rounded"></i>파손 자재 출고 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크 시 파손 재고에서 차감 — 폐기·반품)</span></label></div>
@@ -24268,7 +24268,8 @@ function openShipForm(pre) {
     if (_dm) _dm.classList.remove('hidden');
   }
   const _tn = el('o-targetName');
-  if (_tn) _tn.addEventListener('input', () => { const ck = el('o-dest-same'); if (ck && ck.checked) { const t = el('o-dest-text'); if (t) t.value = (_tn.value || '').trim(); } });
+  if (_tn) _tn.addEventListener('input', () => { const ck = el('o-dest-same'); if (ck && ck.checked) { const t = el('o-dest-text'); if (t) t.value = (_tn.value || '').trim(); } shipSiteSuggest(); });
+  if (!_pa) shipSiteSuggest();
   mrowLotRefresh();
   shipDateHint();
 }
@@ -24313,7 +24314,36 @@ function shipParcelToggle() {
     try { parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { }
   } else w.classList.add('hidden');
 }
-function shipClientParcel() { try { if (el('o-pc-rcv')) parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { } }
+/* ★ 12-15 견적서에서 «출고» 안 누르고 출고 등록을 바로 열어도, 고른 거래처 견적서의 «현장 주소»가 들어가게
+   사용자: "현장주소가 견적서에 들어가있는데 출고증에 안나옴 / 이거는 나와줘야됨"
+   · 그 거래처(이름 띄어쓰기 무시 같음) 견적서 중 현장 주소가 적힌 것 — 최근 90일, 아직 출고 안 한 견적 먼저
+   · 아직 출고 안 한 견적의 현장 주소가 하나뿐이면 빈 칸에 자동으로 넣음 (손으로 적은 값 · 견적서에서 «출고»로 연 경우는 안 건드림)
+   · 아래에 견적별 현장 주소 단추 → 눌러서 바꿔 넣기 */
+function shipSiteCands(name) {
+  const nf = v => String(v || '').replace(/\s+/g, '');
+  const n = nf(name); if (!n) return [];
+  const lim = smpAddDays(todayStr(), -90);
+  const qs = (state.quotes || []).filter(q => nf(q.client) === n && String(q.siteAddr || '').trim() && (q.date || '') >= lim)
+    .sort((x, y) => (!!x.shipped - !!y.shipped) || String(y.date || '').localeCompare(String(x.date || '')));
+  const seen = new Set(), out = [];
+  qs.forEach(q => { const a = String(q.siteAddr).trim(); if (seen.has(a)) return; seen.add(a); out.push({ addr: a, docNo: q.docNo || '', date: q.date || '', shipped: !!q.shipped }); });
+  return out.slice(0, 6);
+}
+function shipSiteSuggest() {
+  const box = el('o-site-sug'), inp = el('o-siteaddr'); if (!box || !inp) return;
+  const C = shipSiteCands((el('o-targetName') || {}).value);
+  const cur = (inp.value || '').trim();
+  const open = C.filter(c => !c.shipped);
+  if (!_shipFromQuote && (!cur || inp.dataset.auto === '1') && open.length === 1) { inp.value = open[0].addr; inp.dataset.auto = '1'; }
+  else if (inp.dataset.auto === '1') { inp.value = ''; inp.dataset.auto = ''; }   // 거래처를 바꿨는데 하나로 안 정해지면 자동으로 넣었던 값은 비움
+  const now = (inp.value || '').trim();
+  box.innerHTML = C.length ? '<span style="font-size:11.5px;color:var(--t3);align-self:center">견적서 현장 주소:</span>' + C.map((c, i) => `<button type="button" class="btn btn-ghost btn-sm" style="font-size:11.5px;${c.addr === now ? 'border-color:var(--pri);color:var(--pri);font-weight:700' : ''}" onclick="shipSitePick(${i})" title="${esc(c.docNo)} · ${esc(c.date)}${c.shipped ? ' · 출고한 견적' : ''}">${esc(c.addr.length > 28 ? c.addr.slice(0, 28) + '…' : c.addr)}${c.shipped ? ' <span style="color:var(--t3)">(출고함)</span>' : ''}</button>`).join('') : '';
+}
+function shipSitePick(i) {
+  const C = shipSiteCands((el('o-targetName') || {}).value), c = C[i], inp = el('o-siteaddr'); if (!c || !inp) return;
+  inp.value = c.addr; inp.dataset.auto = ''; shipSiteSuggest();
+}
+function shipClientParcel() { try { shipSiteSuggest(); } catch (e) { } try { if (el('o-pc-rcv')) parcelPrefill('o-pc', ((el('o-targetName') || {}).value || '').trim()); } catch (e) { } }
 function shipDestValue() {
   const sel = el('o-dest'); if (!sel) return '';
   if (sel.value === '__manual') return (el('o-dest-text') && el('o-dest-text').value || '').trim();
