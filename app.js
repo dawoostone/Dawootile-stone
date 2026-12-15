@@ -26886,7 +26886,14 @@ function _impLabel(rows, re) {
 }
 /* 파일 종류: 포워딩사 «통관 예상 견적서» 인가 */
 /* ★ 12-15 109번 요청서 제목이 «통관비 예상 견적서» → 요청서로 못 알아보고 인보이스로 읽던 문제 */
-function impIsFwd(sheets) { return sheets.some(s => s.rows.slice(0, 8).some(r => r.some(c => /통관\s*비?\s*예상\s*견적서/.test(String(c))))); }
+/* ★ 12-15 사용자: "왜 파일 제목으로 구분하지? 그 파일이 통관내역인지 아닌지만 확인하면 되는데"
+   → 제목 글자 대신 «내용»으로 구분: 통관 비용 항목(적요·관세·부가가치세·통관수수료·D/O·감정가격·주간환율·B/L) 중 4가지 이상 있으면 통관 내역(요청서) */
+const IMP_FWD_KEYS = [/적\s*요/, /^\s*관\s*세\s*$/, /부\s*가\s*가\s*치\s*세/, /통\s*관\s*수\s*수\s*료/, /D\s*\/\s*O/i, /감\s*정\s*가\s*격/, /주\s*간\s*환\s*율/, /B\s*\/\s*L/i];
+function impIsFwdSheet(sh) {
+  const cells = sh.rows.slice(0, 60).flat().map(c => String(c == null ? '' : c));
+  return IMP_FWD_KEYS.filter(re => cells.some(c => re.test(c))).length >= 4;
+}
+function impIsFwd(sheets) { return sheets.some(impIsFwdSheet); }
 
 /* ── ① 인보이스·패킹리스트 ──────────────────────────────── */
 function impParseInvoice(sheets) {
@@ -26981,8 +26988,8 @@ function impParseFwd(sheets, fileName) {
   const out = { no: '', blNo: '', date: '', vessel: '', arrDate: '', cy: '', rate: 0, total: null, marks: {}, fileName: fileName || '' };
   sheets.forEach(sh => {
     const rows = sh.rows;
-    const title = rows.slice(0, 8).flat().map(c => String(c)).find(c => /견적서/.test(c)) || '';
-    if (!/견적서/.test(title)) return;
+    if (!impIsFwdSheet(sh)) return;
+    const title = rows.slice(0, 8).flat().map(c => String(c)).find(c => /견적서/.test(c)) || rows.slice(0, 8).flat().map(c => String(c)).find(c => impNormNo(c)) || String(sh.name || '');
     const lab = re => _impLabel(rows, re);
     const num = re => { for (const r of rows) for (let i = 0; i < r.length; i++) if (typeof r[i] === 'string' && re.test(r[i])) { for (let j = i + 1; j < r.length; j++) if (typeof r[j] === 'number' || /^[\d,.\s]+$/.test(String(r[j]).trim()) && String(r[j]).trim()) return _impNum(r[j]); } return 0; };
     const to = _impStr(lab(/^\s*TO\b/i));
