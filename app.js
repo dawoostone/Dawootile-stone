@@ -27817,10 +27817,10 @@ function impRestockHtml(d) {
   return `<div class="ih"><i class="ti ti-truck-delivery"></i>우리 창고 입고 물건 → 예정 입고 <span style="font-weight:500;font-size:12px;color:var(--t3)">재고 화면에 «입고 예정 n장 (날짜)»로 보입니다 · 예정일 ${esc(impEta(d) || '-')}${d.arrDate ? '' : ' (입항 예상)'}</span>
     ${d.dwIn ? `<span class="ok" style="font-size:12px">입고 처리됨 ${esc(String(d.dwIn.at || '').slice(5))}</span>` : `<button class="sb" style="margin-left:auto" onclick="impDwDone('${d.id}')">이미 입고함 (예정 입고 지우기)</button>`}</div>
     <datalist id="imp-inv">${opts}</datalist>
-    <div class="iw"><table class="it"><thead><tr><th>인보이스 품목</th><th>규격</th><th>장수</th><th style="min-width:220px">재고 품목</th><th>지금 재고</th><th>예정 입고</th></tr></thead><tbody>
+    <div class="iw"><table class="it"><thead><tr><th>인보이스 품목</th><th>규격</th><th>장수</th><th style="min-width:220px">재고 품목</th><th>가용 재고</th><th>예정 입고</th></tr></thead><tbody>
     ${plan.map(g => { const r = g.it && rs.find(x => x.itemId === g.it.id); return `<tr class="${g.it ? '' : 'wn'}"><td class="nw">${esc(g.name)}</td><td class="nw">${esc(g.spec)}</td><td class="r">${g.qty}장</td>
       <td><input class="mi" list="imp-inv" value="${g.it ? esc(invLabel(g.it)) : ''}" placeholder="재고에 없는 이름 — 품목 고르기" onchange="impMapInv('${d.id}','${esc(g.key)}',this.value)"></td>
-      <td class="r">${g.it ? (+g.it.jang || 0) + '장' : '-'}</td>
+      <td class="r">${g.it ? availJang(g.it) + '장' : '-'}</td>   <!-- ★ 12-15 사용자: "지금 재고를 가용재고로 바꿔서 보여줘" (재고 − 홀딩 − 파손) -->
       <td class="c">${r ? (r.done ? '<span class="ok">입고 완료</span>' : `<span style="color:#2f6fed;font-weight:700">${esc(String(r.expectedDate || '').slice(5))} 예정</span>`) : (g.it ? (d.dwIn ? '<span class="ok">입고 처리</span>' : '<span style="color:var(--t3)">-</span>') : '<span class="bad">품목을 골라야 뜹니다</span>')}</td></tr>`; }).join('')}
     </tbody></table></div>`;
 }
