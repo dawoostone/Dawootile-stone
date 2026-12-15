@@ -21311,103 +21311,83 @@ function printShipSlip(key, force) {
   const dayKeys = [...new Set(state.transactions.filter(t => t.type === 'out' && (t.date || '') === (g.date || '')).map(t => t.shipId || t.id))].sort();
   const seq = Math.max(1, dayKeys.indexOf(key) + 1);
   const docNo = (g.date || '').replace(/-/g, '') + '-' + seq;
-  const route = (g.dest || '') ? e(shipLoadAt(items)) + ' 상차 →<br>' + e(g.dest) + ' 하차' : '';
   /* 현장명·현장 주소 — 출고 등록 때 적은 값이 «최종»이다. 지웠으면 지운 채로 나간다.
      칸 자체가 없는 옛날 기록만 연결된 견적서에서 끌어온다. */
   const _lq = g.quoteId ? (state.quotes || []).find(x => x.id === g.quoteId) : null;
   const siteAddr = _slipVal(g, 'siteAddr', (_lq && _lq.siteAddr) || '');
   const noSlip = !!g.noSlip;
-  // 출고 확인 도장 (가운데에 출고일자)
-  const stamp = `<svg viewBox="0 0 200 200" width="150" height="150" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-    <defs><path id="arcTop" d="M 30,100 A 70,70 0 0 1 170,100"/></defs>
-    <circle cx="100" cy="100" r="94" fill="none" stroke="#111" stroke-width="4"/>
-    <text font-size="15" font-weight="700" fill="#111" letter-spacing="1"><textPath xlink:href="#arcTop" href="#arcTop" startOffset="50%" text-anchor="middle">주식회사 다우세라믹앤석재</textPath></text>
-    <text x="100" y="68" text-anchor="middle" font-size="30" font-weight="800" fill="#111">출고</text>
-    <line x1="32" y1="84" x2="168" y2="84" stroke="#111" stroke-width="3"/>
-    <text x="100" y="110" text-anchor="middle" font-size="17" font-weight="700" fill="#111">${e(g.date)}</text>
-    <line x1="32" y1="122" x2="168" y2="122" stroke="#111" stroke-width="3"/>
-    <text x="100" y="152" text-anchor="middle" font-size="30" font-weight="800" fill="#111">확인</text>
-  </svg>`;
-  const MINROWS = 8;
-  let rows = items.map((t, i) => `<tr>
-      <td class="c">${i + 1}</td>
-      <td class="l">${e(t.itemName)}</td>
-      <td class="c">${e(t.unit || (txUnit(t) === '개' ? '개' : '㎡'))}</td>
-      <td class="c">${e(t.spec)}</td>
-      <td class="r">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td>
-      <td class="r">${+t.jang || 0}</td>
-      <td class="l">${e([t.pattern, t.lot ? '롯트 ' + t.lot : ''].filter(Boolean).join(' · '))}</td>
-    </tr>`).join('');
-  for (let i = items.length; i < MINROWS; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
-  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>출고표 ${e(g.targetName)} ${e(g.date)}</title>
+  /* ★★ 2026-12-15 출고증 새 양식 — 사용자:
+     "우리가 종종 출고하는 창고(거봉이나 구리 등)가 다른 곳이라서 그게 노출되는데 굳이 노출 안됐으면 좋겠음
+      다만 기사님들 인수할 때 인수했다는 거에는 찍혀있었으면 함 어디서 싣었다고 / 하차지에만 노출 안되게
+      그리고 우리 거래처명도 우리가 받는 공장에 굳이 노출시키고 싶지 않아서" · "잘라서 쓰기 불편하니 그냥 한장씩"
+     → A4 두 장 (미니멀)
+       ① 상차 확인 · 기사 인수용 (회사 보관): 실제 상차 창고 · 하차지 · 차량 · 품목(롯트) · 창고 출고 확인 / 기사 인수 서명
+       ② 하차지 전달용 (공장·현장에 드림): 보내는 곳 = 다우세라믹(창고 이름 없음) · 받는 곳 = 공장이면 공장 이름 + 현장 구분, 거래처 이름 없음
+       · ① 에는 거래처 이름을 찍는다 — 사용자: "우리 출고증에는 업체명 나와도 됨 기사님이 가져가는거에도 나와도 됨"
+       · «출고증 현장 반입 금지» 건은 ② 를 뽑지 않고 ① 만 (빨간 경고)
+       · 창 제목(인쇄 머리글에 찍힐 수 있음)에도 거래처 이름을 넣지 않는다 */
+  const _nf = s => String(s || '').replace(/\s+/g, '');
+  const destName = String(g.dest || '').trim();
+  const isFac = !!destName && (state.factories || []).some(f => _nf(f.value) === _nf(destName));
+  const isPickup = destName === '업체 배차';
+  const req = (state.chulgoReqs || []).find(r => r.sourceShipId === key) || null;
+  const car = req ? [req.companyDispatch ? '업체 배차' : (req.driver || ''), req.loadTime ? req.loadTime + ' 상차' : ''].filter(Boolean).join(' · ') : '';
+  const loadAt = shipLoadAt(items);
+  const co = companyInfo();
+  const notes = [...new Set(items.map(t => (t.note || '').trim()).filter(Boolean))];
+  const hasPat = items.some(t => (t.pattern || '').trim());
+  const unitOf = t => { const u = txUnit(t); return u === '개' ? '개' : '장'; };
+  const totUnit = items.every(t => unitOf(t) === '개') ? '개' : '장';
+  const recvName = isFac ? destName : (isPickup ? (g.targetName || '') : (g.targetName || destName));
+  const recvSub = isFac ? (siteAddr ? '현장 구분 · ' + siteAddr : '가공 공장') : (isPickup ? '업체 배차 (직접 수령)' : [destName && destName !== g.targetName ? destName : '', siteAddr && siteAddr !== destName ? siteAddr : ''].filter(Boolean).join(' · '));
+  const dropName = isPickup ? '업체 배차' : (destName || '-');
+  const itemRows = (withLot) => items.map((t, i) => `<tr><td class="n">${i + 1}</td><td class="nm">${e(t.itemName)}</td><td>${e(t.spec)}</td><td class="q">${+t.jang || 0}<small>${unitOf(t)}</small></td><td class="r">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td>${withLot ? `<td class="lt">${e([t.lot ? t.lot : '', t.pattern || ''].filter(Boolean).join(' · '))}</td>` : (hasPat ? `<td class="lt">${e(t.pattern || '')}</td>` : '')}</tr>`).join('');
+  const table = (withLot) => `<table class="it"><thead><tr><th class="n">#</th><th>품명</th><th>규격</th><th class="q">수량</th><th class="r">㎡</th>${withLot ? '<th>롯트 · 패턴</th>' : (hasPat ? '<th>패턴</th>' : '')}</tr></thead>
+    <tbody>${itemRows(withLot)}</tbody>
+    <tfoot><tr><td></td><td colspan="2">합계 ${items.length}품목</td><td class="q">${totJang}<small>${totUnit}</small></td><td class="r">${totHebe.toFixed(2)}</td>${withLot || hasPat ? '<td></td>' : ''}</tr></tfoot></table>`;
+  const memo = notes.length ? `<div class="memo">${notes.map(n => e(n)).join('<br>')}</div>` : '';
+  const head = (tag, sub, dark) => `<div class="hh"><span class="tag${dark ? ' dark' : ''}">${tag}</span><span class="sub">${sub}</span><span class="no">No. ${docNo} · ${e(String(g.date || '').replace(/-/g, '.'))}</span></div>`;
+  const page1 = `<div class="pg">
+    ${noSlipBanner(noSlip)}
+    ${head('① 상차 확인 · 기사 인수용', '회사 보관 — 하차지에 두고 오지 않음', false)}
+    <div class="route"><div><div class="lb">상차 (실은 곳)</div><div class="pl">${e(loadAt)}</div></div><div class="ar">→</div><div><div class="lb">하차</div><div class="pl">${e(dropName)}</div>${isFac ? '<div class="ad">가공 공장</div>' : (siteAddr && siteAddr !== destName ? `<div class="ad">${e(siteAddr)}</div>` : '')}</div></div>
+    <div class="info">${car ? `<div><span>차량</span>${e(car)}</div>` : ''}<div><span>거래처</span>${e(g.targetName || '')}</div><div><span>담당</span>${e(g.by || '')}</div>${isFac && siteAddr ? `<div><span>현장</span>${e(siteAddr)}</div>` : ''}</div>
+    ${table(true)}
+    ${memo}
+    <div class="sg"><div><i>창고 출고 확인</i></div><div><i>기사 인수 (이름 · 서명 · 시간)</i></div></div>
+    <div class="ft">${e(co.name)} · ${e(co.tel || '')}</div>
+  </div>`;
+  const page2 = `<div class="pg">
+    ${head('② 하차지 전달용', (isFac ? '공장' : '현장') + '에 드리는 장', true)}
+    <div class="route"><div><div class="lb">보내는 곳</div><div class="pl"><img src="${DAWOO_LOGO}" style="height:30px;vertical-align:-6px" alt=""></div><div class="ad">${e(co.name)} · ${e(String(co.tel || '').replace(/Fax.*$/, '').replace(/Tel\s*\)\s*/, '').trim())}</div></div><div class="ar">→</div><div><div class="lb">받는 곳</div><div class="pl">${e(recvName)}</div>${recvSub ? `<div class="ad">${e(recvSub)}</div>` : ''}</div></div>
+    ${table(false)}
+    ${memo}
+    <div class="sg"><div><i>인수 확인 (이름 · 서명)</i></div></div>
+    <div class="ft">${e(co.name)} · ${e(co.addr || '')} · ${e(co.tel || '')}</div>
+  </div>`;
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>출고증 ${docNo}</title>
 <style>
-  *{box-sizing:border-box}
-  body{font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo',sans-serif;color:#111;margin:0;padding:22px 26px}
-  table{border-collapse:collapse;width:100%}
-  .top{table-layout:fixed}
-  .top td{border:1px solid #444;padding:8px 10px;vertical-align:middle}
-  .doc{padding:0!important;text-align:center}
-  .doc .dl{border-bottom:1px solid #444;padding:9px 6px;letter-spacing:4px;font-size:13px;font-weight:600}
-  .doc .dv{padding:9px 6px;font-size:13.5px}
-  .title{text-align:center;font-size:30px;font-weight:800;letter-spacing:16px}
-  .issue{text-align:center;font-size:13px}
-  .issue .ik{letter-spacing:3px;font-weight:600}
-  .issue .iv{font-size:14px;font-weight:600;margin-top:5px;white-space:nowrap}
-  .conm{text-align:center;font-size:18px;font-weight:800}
-  .recip{text-align:center;vertical-align:middle}
-  .recip .rn{font-size:24px;font-weight:800}
-  .recip .rt{font-size:15px;font-weight:600;margin-top:22px;word-break:keep-all;line-height:1.55}
-  .recip .rsite{font-size:14px;font-weight:600;margin-top:14px;padding-top:8px;border-top:1px dashed #999;word-break:keep-all;line-height:1.5}
+  *{box-sizing:border-box} @page{size:A4;margin:12mm}
+  body{font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif;color:#111;margin:0}
+  .pg{min-height:270mm;display:flex;flex-direction:column;padding:4mm 6mm}
+  .pg+.pg{page-break-before:always;break-before:page}
   ${NOSLIP_CSS}
-  .recip .rsk{display:block;font-size:10px;font-weight:700;letter-spacing:2px;color:#555;margin-bottom:3px}
-  .ck{text-align:center;font-weight:700;background:#f4f4f4;white-space:nowrap}
-  .cv{font-size:13.5px}
-  .cv .tel{font-size:12px;color:#333}
-  .web{text-align:center;font-weight:800;text-decoration:underline;letter-spacing:1px}
-  .items{table-layout:fixed;margin-top:14px}
-  .items th{border:1px solid #444;background:#eee;padding:8px 6px;font-size:13.5px;font-weight:700}
-  .items td{border:1px solid #444;padding:7px 6px;font-size:13px;height:31px}
-  .items td.c{text-align:center}.items td.r{text-align:right;padding-right:9px}.items td.l{text-align:left;padding-left:9px}
-  .items tfoot td{font-weight:800;background:#faf7ee}
-  .bottom{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:12px}
-  .who{table-layout:fixed;flex:1}
-  .who td{border:1px solid #444;padding:10px 10px;font-size:13px}
-  .who .wk{text-align:center;font-weight:700;background:#f4f4f4;width:16%}
-  .stamp{flex:none;width:150px;height:150px}
-  @media print{body{padding:8px 10px}}
-</style></head><body>
-  <table class="top">
-    <colgroup><col style="width:27%"><col style="width:14%"><col style="width:59%"></colgroup>
-    <tr>
-      <td class="doc"><div class="dl">문 서 번 호</div><div class="dv">${docNo}</div></td>
-      <td class="title" colspan="2">출 고 표</td>
-    </tr>
-    <tr>
-      <td class="issue"><div class="ik">발 행 일 자</div><div class="iv">${e(g.date)}</div></td>
-      <td class="conm" colspan="2">${companyInfo().name}</td>
-    </tr>
-    <tr>
-      <td class="recip" rowspan="6"><div class="rn">${e(g.targetName)}</div><div class="rt">${route}</div>${(siteAddr && siteAddr !== String(g.dest || '').trim()) ? `<div class="rsite"><span class="rsk">현장 주소</span>${e(siteAddr)}</div>` : ''}</td>
-      <td class="ck">주 소</td><td class="cv">${companyInfo().addr}<br><span class="tel">${companyInfo().tel}</span></td>
-    </tr>
-    <tr><td class="ck">업 태</td><td class="cv">${companyInfo().biztype}</td></tr>
-    <tr><td class="ck">대표이사</td><td class="cv">${companyInfo().ceo}</td></tr>
-    <tr><td class="ck">등록번호</td><td class="cv">${companyInfo().bizno}</td></tr>
-    <tr><td class="ck">E-mail</td><td class="cv">${companyInfo().email}</td></tr>
-    <tr><td class="web" colspan="2">${companyInfo().web}</td></tr>
-  </table>
-  ${noSlipBanner(noSlip)}
-  <table class="items">
-    <colgroup><col style="width:6%"><col style="width:30%"><col style="width:8%"><col style="width:16%"><col style="width:12%"><col style="width:10%"><col style="width:18%"></colgroup>
-    <thead><tr><th>NO</th><th>품명</th><th>단위</th><th>규격</th><th>면적</th><th>수량</th><th>비고</th></tr></thead>
-    <tbody>${rows}</tbody>
-    <tfoot><tr><td class="c" colspan="4">합 계</td><td class="r">${totHebe.toFixed(2)}</td><td class="r">${totJang}</td><td></td></tr></tfoot>
-  </table>
-  <div class="bottom">
-    <table class="who"><tr><td class="wk">담당자</td><td>${e(g.by)}</td></tr>${(() => { const notes = [...new Set(items.map(t => (t.note || '').trim()).filter(Boolean))]; return notes.length ? `<tr><td class="wk">메모</td><td style="white-space:pre-wrap">${notes.map(n => e(n)).join('\n')}</td></tr>` : ''; })()}</table>
-    <div class="stamp">${stamp}</div>
-  </div>
-</body></html>`;
+  .hh{display:flex;align-items:baseline;gap:12px;font-size:12.5px;border-bottom:1.5px solid #111;padding-bottom:8px}
+  .hh .sub{color:#888}.hh .no{margin-left:auto;color:#555}
+  .tag{font-weight:800;font-size:15px;border:1.5px solid #111;padding:2px 10px;border-radius:3px}.tag.dark{background:#111;color:#fff}
+  .route{display:flex;align-items:flex-end;gap:24px;margin-top:26px;padding-bottom:18px;border-bottom:1px solid #ddd}.route>div:not(.ar){flex:1;min-width:0}
+  .lb{font-size:12px;color:#888}.pl{font-size:28px;font-weight:800;margin-top:2px;word-break:keep-all}.ad{font-size:12.5px;color:#555;margin-top:3px}.ar{font-size:26px;color:#bbb;padding-bottom:22px}
+  .info{margin-top:14px;font-size:14px;line-height:1.9}.info span{display:inline-block;width:54px;color:#888;font-size:12.5px}
+  .it{width:100%;border-collapse:collapse;margin-top:24px;font-size:14px}
+  .it th{text-align:left;font-size:12px;color:#888;font-weight:600;padding:0 7px 8px;border-bottom:1.5px solid #111}
+  .it td{padding:11px 7px;border-bottom:1px solid #e4e4e4}
+  .it .n{width:28px;color:#aaa}.it .nm{font-weight:700}.it .q{text-align:right;font-weight:800;font-size:16px;white-space:nowrap}.it .q small{font-size:11px;font-weight:600;margin-left:2px}.it .r{text-align:right;white-space:nowrap}.it .lt{color:#666;font-size:12.5px}
+  .it th.q,.it th.r{text-align:right;font-size:12px;font-weight:600}
+  .it tfoot td{border-bottom:0;border-top:1.5px solid #111;font-weight:700;padding-top:11px}
+  .memo{margin-top:22px;font-size:14px;padding-left:12px;border-left:3px solid #111;line-height:1.6;white-space:pre-wrap}
+  .sg{margin-top:auto;padding-top:40px;display:flex;gap:30px}.sg div{flex:1;border-bottom:1px solid #111;height:56px;position:relative}.sg i{position:absolute;bottom:-20px;left:0;font-size:12px;color:#888;font-style:normal}
+  .ft{margin-top:34px;font-size:10.5px;color:#aaa}
+</style></head><body>${page1}${noSlip ? '' : page2}</body></html>`;
   const w = window.open('', '_blank');
   if (!w) { toast('팝업이 차단되었습니다. 팝업 허용 후 다시 시도하세요'); return; }
   w.document.write(html); w.document.close(); w.focus();
