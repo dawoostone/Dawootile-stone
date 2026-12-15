@@ -29224,7 +29224,8 @@ function parcelArea(addr) {
   if (i < 0) return '';
   const nx = T.slice(i + 1).map(t => t.replace(/[0-9\-]+(번지)?$/, '')).find(t => /^[가-힣0-9]+(동|읍|면|리|로|길|가)$/.test(t) && !/^[가-힣]{1,6}구$/.test(t)) || '';   // «개포로310»처럼 번지가 붙어도
   const b = nx ? short(nx.replace(/[0-9]+(번)?(길|가)$/, '').replace(/[0-9]+$/, ''), /(대로|동|읍|면|리|로|길|가)$/) : '';
-  return [a, b === a ? '' : b].filter(Boolean).join(' ');
+  const b2 = b.replace(/[0-9]+$/, '').length >= 2 ? b.replace(/[0-9]+$/, '') : b;   // «동백5로» → 동백
+  return [a, b2 === a ? '' : b2].filter(Boolean).join(' ');
 }
 function parcelBoxLabel(client, p) {
   p = p || {}; const area = parcelArea(p.addr), rcv = String(p.rcv || '').trim();
