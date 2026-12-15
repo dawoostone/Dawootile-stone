@@ -28311,7 +28311,10 @@ function renderSmp() {
       <td><b>${esc(s.client || '')}</b>${s.by ? `<div style="font-size:11px;color:var(--t3)">담당 ${esc(s.by)}</div>` : ''}</td>
       <td style="font-size:12px">${items || '-'}${s.memo ? `<div style="font-size:11px;color:var(--t3)">${esc(s.memo)}</div>` : ''}</td>
       <td class="c">${esc(s.method || '')}${s.parcel && s.parcel.sender === '대리' ? '<div style="font-size:10.5px;color:#8a5a00">대리발송</div>' : ''}${s.parcel && s.parcel.pay ? `<div style="font-size:10.5px;color:var(--t3)">${esc(s.parcel.pay)}</div>` : ''}</td>
-      <td class="c" style="font-size:11.5px;font-weight:700;color:${ws ? ws[1] : 'var(--t3)'}">${ws ? ws[0] : '-'}</td>
+      <td class="c nw" style="font-size:11.5px;font-weight:700;color:${ws ? ws[1] : 'var(--t3)'}">${!cr && s.method === '택배' && s.parcel   /* ★ 12-15 사용자: "여기서 완료를 하는 게 맞지 않아?" → 샘플 화면에서 바로 포장 완료 */
+        ? (s.packAt ? `포장 완료 ✓<div style="font-size:10.5px;color:var(--t3);font-weight:500">${esc(s.packBy || '')} ${new Date(+s.packAt).toTimeString().slice(0, 5)} · <a href="javascript:void(0)" style="color:var(--t3)" onclick="parcelPackSet('${s.id}',false)">되돌리기</a></div>`
+          : `<button class="btn btn-pri btn-sm" style="padding:3px 10px;font-size:12px" onclick="parcelPackSet('${s.id}',true)"><i class="ti ti-package"></i>포장 완료</button>`)
+        : (ws ? ws[0] : '-')}</td>
       <td class="c nw" style="font-size:12px">${qt ? `<a href="javascript:void(0)" style="color:#1b4fb0;font-weight:700" onclick="smpOpenQuote('${qt.id}')">${esc(qt.docNo || '견적')}</a>` : '-'}</td>
       <td class="c">${(isAdmin() || (me && s.by === me.name)) ? `<button class="btn btn-ghost btn-sm" style="padding:2px 7px;color:var(--red-t)" onclick="smpShipCancel('${s.id}')" title="출고 취소"><i class="ti ti-x"></i></button>` : ''}</td>
     </tr>`;
