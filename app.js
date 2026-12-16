@@ -21191,7 +21191,8 @@ function openOutEdit(id) {
       <div class="fld"><label>출고지</label><input id="oe-dest" lang="ko" value="${esc(t.dest || t.factory || '')}"></div>
       <div class="fld full"><label>출고 창고 <span style="color:var(--t3);font-weight:500">(물건이 나간 창고 — 출고증 «상차지»)</span></label>${depotPickHtml('oe-depot', t.depot || HOME_DEPOT, '')}
         ${(() => { const n = state.transactions.filter(x => x.type === 'out' && t.shipId && x.shipId === t.shipId && x.id !== t.id).length; return n ? `<label style="display:flex;align-items:center;gap:7px;margin-top:6px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="oe-depot-all" checked style="width:16px;height:16px">같은 출고증의 다른 자재 ${n}개도 같이 바꾸기</label>` : ''; })()}</div>
-      <div class="fld full"><label>메모</label><input id="oe-note" lang="ko" value="${esc(t.note || '')}"></div>
+      <div class="fld full"><label>인수인 연락처 <span style="color:var(--t3);font-weight:500">(같은 출고증 자재 모두 같이 바뀜)</span></label><input id="oe-rcvtel" inputmode="tel" value="${esc(t.rcvTel || '')}" autocomplete="off"></div>
+      <div class="fld full"><label>비고</label><input id="oe-note" lang="ko" value="${esc(t.note || '')}"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="oe-damaged" ${((t.damaged === true) || (t.damaged === undefined && /파손/.test(t.note || ''))) ? 'checked' : ''} style="width:18px;height:18px"> <i class="ti ti-alert-square-rounded"></i>파손 자재 출고 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크 시 파손 재고에서 차감)</span></label></div>
       <div class="fld full" style="font-size:11.5px;color:var(--t3);background:var(--soft);border-radius:9px;padding:9px 11px;line-height:1.5"><i class="ti ti-info-circle"></i> 롯트·패턴을 바꾸면 롯트별/패턴별 재고가 자동으로 다시 계산됩니다. 장수를 바꾸면 실재고도 함께 보정됩니다.</div>
     </div>
@@ -21218,6 +21219,12 @@ async function submitOutEdit(id) {
   const _dsel = el('oe-depot'), _dv = _dsel && _dsel.value && _dsel.value !== '__add' ? normDepot(_dsel.value) : '';
   if (_dv) patch.depot = _dv;
   await Store.update('transactions', id, patch);
+  const _rt = el('oe-rcvtel') ? (el('oe-rcvtel').value || '').trim() : null;   // 인수인 연락처는 출고증 한 장 단위 → 같은 출고증 자재 모두
+  if (_rt !== null) {
+    for (const x of state.transactions.filter(x => x.type === 'out' && (x.shipId || x.id) === (t.shipId || t.id) && String(x.rcvTel || '') !== _rt)) { try { await Store.update('transactions', x.id, { rcvTel: _rt }); } catch (e) { } }
+    const _cr = (state.chulgoReqs || []).find(r => r.sourceShipId === (t.shipId || t.id));
+    if (_cr && String(_cr.rcvTel || '') !== _rt) { try { await Store.update('chulgoReqs', _cr.id, { rcvTel: _rt }); } catch (e) { } }
+  }
   if (_dv && t.shipId && el('oe-depot-all') && el('oe-depot-all').checked) {   // 같은 출고증 자재도 같은 창고로 → 출고증 상차지가 한 곳으로
     for (const x of state.transactions.filter(x => x.type === 'out' && x.shipId === t.shipId && x.id !== t.id && normDepot(x.depot) !== _dv)) { try { await Store.update('transactions', x.id, { depot: _dv }); } catch (e) { } }
   }
@@ -21320,7 +21327,8 @@ function shipSlipData(key) {
   const destName = String(g.dest || '').trim();
   const _nf = s => String(s || '').replace(/\s+/g, '');
   const isFac = !!destName && (state.factories || []).some(f => _nf(f.value) === _nf(destName));
-  return { key, items, g, docNo, siteAddr, destName, isFac, isPickup: destName === '업체 배차', noSlip: !!g.noSlip };
+  const rcvTel = (items.map(t => String(t.rcvTel || '').trim()).find(Boolean)) || '';
+  return { key, items, g, docNo, siteAddr, rcvTel, destName, isFac, isPickup: destName === '업체 배차', noSlip: !!g.noSlip };
 }
 function printShipSlip(key, force) {
   const D = shipSlipData(key);
@@ -21378,19 +21386,25 @@ function shipSlipPageHtml(D, kind) {
   const destBig = D.isPickup ? client : (D.destName || client);
   const destSub = [D.isFac ? '가공 공장' : (D.isPickup ? '업체 배차 (직접 수령)' : ''),
     (D.siteAddr && D.siteAddr !== destBig) ? '현장 ' + D.siteAddr : ''].filter(Boolean).join(' · ');
-  const destCls = destBig.length > 30 ? ' l2' : (destBig.length > 16 ? ' l1' : '');   // 주소처럼 긴 하차지는 글씨를 줄여 두 줄 안에
+  /* ★ 12-16 양식 재구성 «1안» (사용자: "한눈에 안들어옴 / 하차지 글자 요만하고 주소지만 너무 크고 / 메모 잘 보이게 칸 / 인수인 연락처 칸 따로 / 메모는 비고란")
+     · 위쪽 정보 표: 왼쪽 굵은 칸 이름(하차지·현장·발주처·출고 창고·인수인 연락처·담당/출고일) + 오른쪽 내용 — 선만, 칠 없음
+     · 품목 표는 그대로 · 아래 «비고» 칸(테두리) · 기사님용 출고증은 위 여백을 더 줌 («창고 보관용» 글씨 자리) */
+  const destCls = destBig.length > 26 ? ' l2' : '';
   const rows = L.map(t => `<tr><td class="nm">${e(t.itemName)}</td><td class="g">${e(t.spec)}</td>${wh ? `<td class="g">${e(t.lot || '')}</td>` : ''}<td class="pt">${(t.pattern || '').trim() && t.pattern !== '-' ? shipSlipArrow(t.pattern) + e(t.pattern) : '<span class="g">—</span>'}</td><td class="n">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td><td class="n q">${fmtQty(+t.jang || 0)}${unitOf(t) === '개' ? '<small>개</small>' : ''}</td></tr>`).join('');
   const cols = wh ? 6 : 5;
   const notes = [...new Set(L.map(t => (t.note || '').trim()).filter(Boolean))];
-  const signs = wh ? ['창고 출고', '기사님 인수'] : ['인수 확인'];
-  return `<section class="pg ${tier}"><div class="in">
-    <div class="lh"><img src="${DAWOO_LOGO}" alt=""><div>출고증 No. ${e(D.docNo)}<br>${e(String(g.date || '').replace(/-/g, '. '))}</div></div>
+  const signs = wh ? ['창고 출고', '기사님 인수'] : ['인수자 확인 (성함 · 서명)'];
+  const dateTxt = String(g.date || '').replace(/-/g, '. ');
+  let info = `<tr class="big"><th>하차지</th><td colspan="3"><div class="dv${destCls}">${e(destBig || '-')}</div>${destSub ? `<div class="sub">${e(destSub)}</div>` : ''}</td></tr>`;
+  if (wh) info += `<tr><th>발주처</th><td>${e(client)}</td><th class="s">출고 창고</th><td>${e(shipLoadAt(L))}</td></tr>`;
+  info += `<tr><th>인수인 연락처</th><td class="tel">${e(D.rcvTel)}</td><th class="s">${wh ? '담당' : '출고일'}</th><td>${e(wh ? (g.by || '') : dateTxt)}</td></tr>`;
+  return `<section class="pg ${tier} ${wh ? 'wh' : 'dr'}"><div class="in">
+    <div class="lh"><img src="${DAWOO_LOGO}" alt=""><div><b>출고증</b><br>No. ${e(D.docNo)} · ${e(dateTxt)}</div></div>
     ${wh ? '<div class="mk">창고 보관용</div>' : '<div class="sp"></div>'}
-    <div class="to">하차지</div><div class="dest${destCls}">${e(destBig || '-')}</div>${destSub ? `<div class="ds">${e(destSub)}</div>` : ''}
-    ${wh ? `<div class="row"><div><span>출고 창고</span>${e(shipLoadAt(L))}</div><div><span>발주처</span>${e(g.targetName || '')}</div><div><span>담당</span>${e(g.by || '')}</div></div>` : ''}
-    <table><thead><tr><th>품명</th><th>규격</th>${wh ? '<th>롯트</th>' : ''}<th>패턴</th><th class="n">㎡</th><th class="n">수량 (${totUnit})</th></tr></thead><tbody>${rows}</tbody>
+    <table class="info">${info}</table>
+    <table class="it"><thead><tr><th>품명</th><th>규격</th>${wh ? '<th>롯트</th>' : ''}<th>패턴</th><th class="n">㎡</th><th class="n">수량 (${totUnit})</th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr class="tot"><td class="lbl" colspan="${cols - 2}">합계<small>${n}줄 · ${nItems}품목</small></td><td class="n">${tm.toFixed(2)} ㎡</td><td class="n q">${fmtQty(tq)}<small>${totUnit}</small></td></tr></tfoot></table>
-    ${notes.length ? `<div class="memo">메모 — ${notes.map(e).join(' / ')}</div>` : ''}
+    <div class="bigo"><b>비고</b><div>${notes.map(e).join('<br>')}</div></div>
     <div class="ft">${signs.map(x => `<div class="sg">${x}</div>`).join('')}<div class="co">${e(co.name)}<br>${e(String(co.tel || '').replace(/Fax.*$/, '').replace(/Tel\s*\)\s*/, '').trim())}${seal ? `<img class="seal" src="${seal}" alt="">` : '<span class="in2">(인)</span>'}</div></div>
   </div></section>`;
 }
@@ -21401,24 +21415,30 @@ function shipSlipDocHtml(D, pages) {
   body{margin:0;font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif;color:#1a1a1a;font-variant-numeric:tabular-nums}
   .pg{height:276mm;overflow:hidden;page-break-after:always;break-after:page;padding:6mm 8mm 4mm}.pg:last-child{page-break-after:auto;break-after:auto}
   .in{height:100%;display:flex;flex-direction:column;transform-origin:top left}
-  .lh{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:14px;border-bottom:1px solid #1a1a1a}.lh img{height:30px}.lh div{font-size:12px;color:#666;text-align:right;line-height:1.6}
-  .mk{margin-top:22px;font-size:32px;color:#c62828;font-weight:700;letter-spacing:3px;line-height:1.2}.sp{height:22px}
-  .to{font-size:13px;color:#8a8a8a;margin-top:6px}.dest{font-size:58px;font-weight:700;line-height:1.1;word-break:keep-all}.ds{font-size:15px;color:#444;margin-top:4px}
-  .row{display:flex;gap:40px;margin-top:20px;font-size:14px}.row span{display:block;font-size:12px;color:#8a8a8a;margin-bottom:2px}
-  table{width:100%;border-collapse:collapse;margin-top:30px;font-size:15px}
-  th{text-align:left;font-weight:400;color:#8a8a8a;font-size:12.5px;padding:0 6px 9px 0;border-bottom:1px solid #1a1a1a;white-space:nowrap}th.n{text-align:right;padding-right:0}
-  td{padding:13px 6px 13px 0;border-bottom:1px solid #e2e2e2;vertical-align:middle}td.n{text-align:right;white-space:nowrap;padding-right:0}td.g,.g{color:#8a8a8a}
-  td.q{font-size:30px;font-weight:700;width:96px}td.q small,tr.tot small{font-size:14px;font-weight:600;margin-left:2px}td.pt{font-size:16px;font-weight:700;white-space:nowrap}
-  tr.tot td{border-top:3px double #1a1a1a;border-bottom:0;padding-top:16px;font-weight:700}tr.tot .lbl{font-size:17px}tr.tot .lbl small{font-size:13px;color:#777;font-weight:400;margin-left:8px}tr.tot td.n{font-size:17px}tr.tot td.q{font-size:38px;font-weight:800}
-  .memo{margin-top:16px;font-size:14px;color:#333;white-space:pre-wrap}
-  .ft{margin-top:auto;padding-top:18px;display:flex;gap:36px;align-items:flex-end}.sg{flex:1;border-top:1px solid #1a1a1a;padding-top:7px;font-size:12px;color:#8a8a8a;height:64px}
+  .lh{display:flex;justify-content:space-between;align-items:flex-end;padding-bottom:12px;border-bottom:1.5px solid #1a1a1a}.lh img{height:30px}.lh div{font-size:12px;color:#555;text-align:right;line-height:1.55}.lh b{font-size:20px;color:#1a1a1a;letter-spacing:1px}
+  .mk{margin-top:16px;font-size:30px;color:#c62828;font-weight:800;letter-spacing:3px;line-height:1.2}
+  .sp{height:58px}   /* 기사님용 출고증 — «창고 보관용» 글씨 자리만큼 위 여백 */
+  table{width:100%;border-collapse:collapse}
+  table.info{margin-top:16px;border-top:1.5px solid #1a1a1a;border-bottom:1.5px solid #1a1a1a}
+  .info th{width:118px;text-align:left;font-size:15px;font-weight:800;padding:12px;border-bottom:1px solid #cfcfcf;border-right:1px solid #cfcfcf;vertical-align:middle;white-space:nowrap}
+  .info th.s{width:104px;border-left:1px solid #cfcfcf}
+  .info td{font-size:17px;padding:12px 14px;border-bottom:1px solid #cfcfcf;vertical-align:middle}
+  .info tr:last-child th,.info tr:last-child td{border-bottom:0}
+  .info .dv{font-size:25px;font-weight:800;line-height:1.3;word-break:keep-all}.info .dv.l2{font-size:21px}.info .sub{font-size:13.5px;color:#555;margin-top:3px}
+  .info td.tel{font-size:21px;font-weight:800}
+  table.it{margin-top:22px;font-size:15px}
+  .it th{text-align:left;font-weight:600;color:#666;font-size:12.5px;padding:0 6px 8px 0;border-bottom:1.5px solid #1a1a1a;white-space:nowrap}.it th.n{text-align:right;padding-right:0}
+  .it td{padding:11px 6px 11px 0;border-bottom:1px solid #dcdcdc;vertical-align:middle}.it td.n{text-align:right;white-space:nowrap;padding-right:0}td.g,.g{color:#777}
+  .it td.q{font-size:28px;font-weight:800;width:90px}.it td.q small,.it tr.tot small{font-size:13px;font-weight:700;margin-left:2px}.it td.pt{font-size:15px;font-weight:700;white-space:nowrap}
+  .it tr.tot td{border-top:3px double #1a1a1a;border-bottom:0;padding-top:13px;font-weight:800}.it tr.tot .lbl{font-size:16px}.it tr.tot .lbl small{font-size:12px;color:#777;font-weight:400;margin-left:8px}.it tr.tot td.n{font-size:16px}.it tr.tot td.q{font-size:34px}
+  .bigo{margin-top:18px;border:1.5px solid #1a1a1a;display:flex;min-height:64px}.bigo b{width:118px;flex:none;padding:12px;font-size:15px;border-right:1px solid #cfcfcf}.bigo div{padding:12px 14px;font-size:16px;flex:1;white-space:pre-wrap;line-height:1.5}
+  .ft{margin-top:auto;padding-top:18px;display:flex;gap:30px;align-items:flex-end}.sg{flex:1;border-top:1px solid #1a1a1a;padding-top:7px;font-size:12px;color:#777;height:60px}
   .co{position:relative;font-size:13px;line-height:1.6;text-align:right;padding-right:74px;white-space:nowrap;min-height:64px;display:flex;flex-direction:column;justify-content:flex-end}.co .seal{position:absolute;right:0;top:0;height:64px;width:auto;opacity:.9}.co .in2{position:absolute;right:20px;top:10px;color:#999}
   /* 품목이 많으면 단계별로 줄인다 */
-  .t1 .mk{font-size:26px;margin-top:14px}.t1 .dest{font-size:46px}.t1 .row{margin-top:12px}.t1 table{margin-top:18px;font-size:14px}.t1 td{padding:6px 6px 6px 0}.t1 td.q{font-size:22px}.t1 td.pt{font-size:14.5px}.t1 tr.tot td.q{font-size:30px}.t1 .sg{height:52px}
-  .t2 .mk{font-size:22px;margin-top:10px}.t2 .sp{height:10px}.t2 .dest{font-size:38px}.t2 .ds{font-size:13.5px}.t2 .row{margin-top:8px;font-size:13px}.t2 table{margin-top:12px;font-size:12.5px}.t2 th{padding-bottom:5px}.t2 td{padding:3px 6px 3px 0}.t2 td.q{font-size:17px;width:70px}.t2 td.pt{font-size:13px}.t2 td.pt svg{width:14px;height:14px}.t2 tr.tot td{padding-top:10px}.t2 tr.tot td.q{font-size:26px}.t2 .memo{margin-top:8px;font-size:13px}.t2 .sg{height:44px}.t2 .ft{padding-top:10px}
-  .t3 .lh img{height:24px}.t3 .mk{font-size:20px;margin-top:8px}.t3 .sp{height:6px}.t3 .dest{font-size:32px}.t3 .ds{font-size:12.5px}.t3 .row{margin-top:6px;font-size:12px}.t3 table{margin-top:8px;font-size:11.5px}.t3 th{padding-bottom:4px;font-size:11px}.t3 td{padding:2px 6px 2px 0}.t3 td.q{font-size:14px;width:60px}.t3 td.q small{font-size:10px}.t3 td.pt{font-size:12px}.t3 td.pt svg{width:12px;height:12px;vertical-align:-2px}.t3 tr.tot td{padding-top:8px}.t3 tr.tot td.q{font-size:22px}.t3 .memo{margin-top:6px;font-size:12px}.t3 .sg{height:40px}.t3 .ft{padding-top:8px}
+  .t1 .mk{font-size:24px;margin-top:10px}.t1 .sp{height:40px}.t1 table.info{margin-top:10px}.t1 .info th,.t1 .info td{padding:8px 12px}.t1 .info .dv{font-size:21px}.t1 table.it{margin-top:14px;font-size:14px}.t1 .it td{padding:6px 6px 6px 0}.t1 .it td.q{font-size:21px}.t1 .it td.pt{font-size:14px}.t1 .it tr.tot td.q{font-size:28px}.t1 .bigo{margin-top:12px;min-height:50px}.t1 .bigo b,.t1 .bigo div{padding:8px 12px}.t1 .sg{height:50px}
+  .t2 .mk{font-size:20px;margin-top:8px}.t2 .sp{height:24px}.t2 table.info{margin-top:8px}.t2 .info th,.t2 .info td{padding:5px 10px;font-size:13.5px}.t2 .info .dv{font-size:18px}.t2 .info td.tel{font-size:16px}.t2 table.it{margin-top:10px;font-size:12.5px}.t2 .it th{padding-bottom:5px}.t2 .it td{padding:3px 6px 3px 0}.t2 .it td.q{font-size:16px;width:66px}.t2 .it td.pt{font-size:12.5px}.t2 .it td.pt svg{width:14px;height:14px}.t2 .it tr.tot td{padding-top:8px}.t2 .it tr.tot td.q{font-size:24px}.t2 .bigo{margin-top:8px;min-height:40px}.t2 .bigo b,.t2 .bigo div{padding:6px 10px;font-size:13px}.t2 .sg{height:42px}.t2 .ft{padding-top:10px}
+  .t3 .lh img{height:24px}.t3 .mk{font-size:18px;margin-top:6px}.t3 .sp{height:16px}.t3 table.info{margin-top:6px}.t3 .info th,.t3 .info td{padding:3px 8px;font-size:12px}.t3 .info .dv{font-size:15px}.t3 .info td.tel{font-size:14px}.t3 .info .sub{font-size:11.5px}.t3 table.it{margin-top:8px;font-size:11.5px}.t3 .it th{padding-bottom:4px;font-size:11px}.t3 .it td{padding:2px 6px 2px 0}.t3 .it td.q{font-size:14px;width:56px}.t3 .it td.q small{font-size:10px}.t3 .it td.pt{font-size:11.5px}.t3 .it td.pt svg{width:12px;height:12px;vertical-align:-2px}.t3 .it tr.tot td{padding-top:6px}.t3 .it tr.tot td.q{font-size:20px}.t3 .bigo{margin-top:6px;min-height:32px}.t3 .bigo b,.t3 .bigo div{padding:4px 8px;font-size:12px}.t3 .sg{height:38px}.t3 .ft{padding-top:8px}
   /* 화면 미리보기도 인쇄와 같은 글자 영역(174×266mm)이라 화면에서 맞춘 비율이 인쇄에도 그대로 맞는다 */
-  .dest.l1{font-size:42px}.dest.l2{font-size:34px}.t1 .dest.l1,.t1 .dest.l2,.t2 .dest.l1,.t2 .dest.l2{font-size:30px}.t3 .dest.l1,.t3 .dest.l2{font-size:26px}
   @media screen{body{background:#eee}.pg{width:210mm;height:297mm;margin:10px auto;background:#fff;padding:16mm 18mm 15mm;box-shadow:0 2px 10px rgba(0,0,0,.15)}}
   </style></head><body>${pages.join('')}
   <script>
@@ -24259,7 +24279,8 @@ function openShipForm(pre) {
       </div>
       <div class="fld full"><label>현장 주소 <span style="color:var(--t3);font-weight:500">(어느 현장 자재인지 공장에 알려주는 칸 · 견적서에 적어두면 자동으로 들어옵니다)</span></label><input id="o-siteaddr" lang="ko" placeholder="예: OO시 OO구 OO동 OO현장" value="${esc((pre && pre.siteAddr) || '')}" autocomplete="off"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="o-noslip" style="width:18px;height:18px"> <i class="ti ti-file-off"></i>출고증 현장 반입 금지 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크하면 출고증 맨 위에 빨간 글씨로 크게 찍힙니다)</span></label></div>
-      <div class="fld full"><label>메모 <span style="color:var(--t3);font-weight:500">(출고 전 특이사항 — 출고증 아래에 인쇄)</span></label><input id="o-note" placeholder="선택"></div>
+      <div class="fld full"><label>인수인 연락처 <span style="color:var(--t3);font-weight:500">(하차지에서 물건 받는 분 — 출고증 «인수인 연락처» 칸)</span></label><input id="o-rcvtel" inputmode="tel" placeholder="예: 010-1234-5678 (선택)" autocomplete="off"></div>
+      <div class="fld full"><label>비고 <span style="color:var(--t3);font-weight:500">(출고 전 특이사항 — 출고증 «비고» 칸에 인쇄)</span></label><input id="o-note" placeholder="선택"></div>
       <div class="fld full" style="background:#fff2f0;border-radius:9px;padding:10px 12px"><label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:600;color:#b42318"><input type="checkbox" id="o-damaged" style="width:18px;height:18px"> <i class="ti ti-alert-square-rounded"></i>파손 자재 출고 <span style="font-weight:400;color:var(--t3);font-size:12px">(체크 시 파손 재고에서 차감 — 폐기·반품)</span></label></div>
     </div>
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="submitShip()"><i class="ti ti-check"></i>출고 등록</button></div>`);
@@ -24370,6 +24391,7 @@ async function submitShip() {
     const shipId = 'S' + Date.now();
     const note = el('o-note').value.trim();
     const siteAddr = ((el('o-siteaddr') && el('o-siteaddr').value) || '').trim();   // 출고증에 찍을 현장 주소
+    const rcvTel = ((el('o-rcvtel') && el('o-rcvtel').value) || '').trim();   // ★ 12-16 인수인 연락처 (출고증 칸)
     const noSlip = !!(el('o-noslip') && el('o-noslip').checked);                    // ★ 출고증 현장 반입 금지
     const _fromQuote = _shipFromQuote || '';                                        // 나중에 비워지므로 미리 담아둔다
     const damaged = !!(el('o-damaged') && el('o-damaged').checked);   // 파손 자재 출고
@@ -24384,7 +24406,7 @@ async function submitShip() {
       const _fdep = (el('o-depot') && el('o-depot').value || '').trim();
       const oDepot = normDepot((r.depot && r.depot.trim()) ? r.depot.trim() : (_fdep === '__add' ? '' : _fdep));   // 행별 창고 우선, 없으면 폼 상단 창고, 그것도 없으면 기본창고(본사)
       if (it) await Store.update('inventory', it.id, { jang: newJang });
-      await Store.add('transactions', { type: 'out', shipId, itemId: it ? it.id : '', itemName: it ? it.name : material, spec: it ? it.spec : '', hebe, jang, lot, pattern: r.pattern, depot: oDepot, dest, factory: dest, target: '', targetName, date, note, siteAddr, noSlip, quoteId: _fromQuote, damaged, createdAt: Date.now(), by: me.name });
+      await Store.add('transactions', { type: 'out', shipId, itemId: it ? it.id : '', itemName: it ? it.name : material, spec: it ? it.spec : '', hebe, jang, lot, pattern: r.pattern, depot: oDepot, dest, factory: dest, target: '', targetName, date, note, siteAddr, rcvTel, noSlip, quoteId: _fromQuote, damaged, createdAt: Date.now(), by: me.name });
       totalJang += jang;
       if (it && oldJang > 0 && newJang <= 0) zeroed.push(material);
     }
@@ -24415,7 +24437,7 @@ async function submitShip() {
         const inv = invFind(r.name, true);
         return { name: r.name, qty: r.qty, spec: (inv && inv.spec) ? String(inv.spec) : '', unit: inv ? itemUnit(itemCat(inv)) : '장', lot: (r.lot || '').trim(), pattern: (r.pattern || '').trim() };
       });
-      await Store.add('chulgoReqs', { docNo: chulgoNextDocNo('출고'), reqType: '출고', client: targetName, items: qItems, status: '대기열', stockApplied: true, sourceShipId: shipId, dispatchDest: dest, destOrig: dest, siteAddr: siteAddr, noSlip: noSlip, schedDate: date, memo: note || '', sender: (me && me.name) || '', createdAt: Date.now(), parcel: _parcel || null });
+      await Store.add('chulgoReqs', { docNo: chulgoNextDocNo('출고'), reqType: '출고', client: targetName, items: qItems, status: '대기열', stockApplied: true, sourceShipId: shipId, dispatchDest: dest, destOrig: dest, siteAddr: siteAddr, rcvTel: rcvTel, noSlip: noSlip, schedDate: date, memo: note || '', sender: (me && me.name) || '', createdAt: Date.now(), parcel: _parcel || null });
     } catch (e) { }
     // ★ shippedAt(저장 시각) 말고 화면에서 고른 '출고일(date)'도 같이 남긴다 — 견적 카드에 이 날짜를 보여준다
     if (_shipFromQuote) { try { await Store.update('quotes', _shipFromQuote, { shipped: true, shippedAt: Date.now(), shipDate: date }); } catch (e) { } _shipFromQuote = ''; }
