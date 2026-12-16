@@ -21370,8 +21370,15 @@ function shipSlipPageHtml(D, kind) {
   const totUnit = L.every(t => unitOf(t) === '개') ? '개' : '장';
   const nItems = new Set(L.map(t => (t.itemName || '') + '|' + (t.spec || ''))).size;
   const tier = n > 25 ? 't3' : (n > 15 ? 't2' : (n > 8 ? 't1' : ''));
-  const destBig = D.isFac ? D.destName : (g.targetName || D.destName);   // 공장이면 공장 이름만 (거래처 이름은 숨김), 아니면 거래처
-  const destSub = [D.isFac ? '가공 공장' : (D.isPickup ? '업체 배차 (직접 수령)' : (D.destName && D.destName !== g.targetName && D.destName !== D.siteAddr ? D.destName : '')), D.siteAddr ? '현장 ' + D.siteAddr : ''].filter(Boolean).join(' · ');
+  /* ★ 12-16 하차지 = 출고 등록 때 우리가 적은 «출고지» 그대로 (사용자: "하차지 신성그룹이 아니라 발주처가 신성그룹인거고 하차지는 밑에 적혀있는 내용")
+     · 거래처(발주처)는 하차지가 아님 → 창고 보관용은 «발주처» 칸, 출고증은 하차지 밑 작은 글씨 «발주처 …» (공장 하차면 숨김)
+     · 업체 배차만 하차지가 따로 없으니 거래처 이름 + «업체 배차 (직접 수령)» */
+  const client = String(g.targetName || '').trim();
+  const destBig = D.isPickup ? client : (D.destName || client);
+  const destSub = [D.isFac ? '가공 공장' : (D.isPickup ? '업체 배차 (직접 수령)' : ''),
+    (!wh && !D.isFac && !D.isPickup && client && client !== destBig) ? '발주처 ' + client : '',
+    (D.siteAddr && D.siteAddr !== destBig) ? '현장 ' + D.siteAddr : ''].filter(Boolean).join(' · ');
+  const destCls = destBig.length > 30 ? ' l2' : (destBig.length > 16 ? ' l1' : '');   // 주소처럼 긴 하차지는 글씨를 줄여 두 줄 안에
   const rows = L.map(t => `<tr><td class="nm">${e(t.itemName)}</td><td class="g">${e(t.spec)}</td>${wh ? `<td class="g">${e(t.lot || '')}</td>` : ''}<td class="pt">${(t.pattern || '').trim() && t.pattern !== '-' ? shipSlipArrow(t.pattern) + e(t.pattern) : '<span class="g">—</span>'}</td><td class="n">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td><td class="n q">${fmtQty(+t.jang || 0)}${unitOf(t) === '개' ? '<small>개</small>' : ''}</td></tr>`).join('');
   const cols = wh ? 6 : 5;
   const notes = [...new Set(L.map(t => (t.note || '').trim()).filter(Boolean))];
@@ -21379,8 +21386,8 @@ function shipSlipPageHtml(D, kind) {
   return `<section class="pg ${tier}"><div class="in">
     <div class="lh"><img src="${DAWOO_LOGO}" alt=""><div>출고증 No. ${e(D.docNo)}<br>${e(String(g.date || '').replace(/-/g, '. '))}</div></div>
     ${wh ? '<div class="mk">창고 보관용</div>' : '<div class="sp"></div>'}
-    <div class="to">하차지</div><div class="dest">${e(destBig || '-')}</div>${destSub ? `<div class="ds">${e(destSub)}</div>` : ''}
-    ${wh ? `<div class="row"><div><span>출고 창고</span>${e(shipLoadAt(L))}</div><div><span>거래처</span>${e(g.targetName || '')}</div><div><span>담당</span>${e(g.by || '')}</div></div>` : ''}
+    <div class="to">하차지</div><div class="dest${destCls}">${e(destBig || '-')}</div>${destSub ? `<div class="ds">${e(destSub)}</div>` : ''}
+    ${wh ? `<div class="row"><div><span>출고 창고</span>${e(shipLoadAt(L))}</div><div><span>발주처</span>${e(g.targetName || '')}</div><div><span>담당</span>${e(g.by || '')}</div></div>` : ''}
     <table><thead><tr><th>품명</th><th>규격</th>${wh ? '<th>롯트</th>' : ''}<th>패턴</th><th class="n">㎡</th><th class="n">수량 (${totUnit})</th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr class="tot"><td class="lbl" colspan="${cols - 2}">합계<small>${n}줄 · ${nItems}품목</small></td><td class="n">${tm.toFixed(2)} ㎡</td><td class="n q">${fmtQty(tq)}<small>${totUnit}</small></td></tr></tfoot></table>
     ${notes.length ? `<div class="memo">메모 — ${notes.map(e).join(' / ')}</div>` : ''}
@@ -21411,6 +21418,7 @@ function shipSlipDocHtml(D, pages) {
   .t2 .mk{font-size:22px;margin-top:10px}.t2 .sp{height:10px}.t2 .dest{font-size:38px}.t2 .ds{font-size:13.5px}.t2 .row{margin-top:8px;font-size:13px}.t2 table{margin-top:12px;font-size:12.5px}.t2 th{padding-bottom:5px}.t2 td{padding:3px 6px 3px 0}.t2 td.q{font-size:17px;width:70px}.t2 td.pt{font-size:13px}.t2 td.pt svg{width:14px;height:14px}.t2 tr.tot td{padding-top:10px}.t2 tr.tot td.q{font-size:26px}.t2 .memo{margin-top:8px;font-size:13px}.t2 .sg{height:44px}.t2 .ft{padding-top:10px}
   .t3 .lh img{height:24px}.t3 .mk{font-size:20px;margin-top:8px}.t3 .sp{height:6px}.t3 .dest{font-size:32px}.t3 .ds{font-size:12.5px}.t3 .row{margin-top:6px;font-size:12px}.t3 table{margin-top:8px;font-size:11.5px}.t3 th{padding-bottom:4px;font-size:11px}.t3 td{padding:2px 6px 2px 0}.t3 td.q{font-size:14px;width:60px}.t3 td.q small{font-size:10px}.t3 td.pt{font-size:12px}.t3 td.pt svg{width:12px;height:12px;vertical-align:-2px}.t3 tr.tot td{padding-top:8px}.t3 tr.tot td.q{font-size:22px}.t3 .memo{margin-top:6px;font-size:12px}.t3 .sg{height:40px}.t3 .ft{padding-top:8px}
   /* 화면 미리보기도 인쇄와 같은 글자 영역(174×266mm)이라 화면에서 맞춘 비율이 인쇄에도 그대로 맞는다 */
+  .dest.l1{font-size:42px}.dest.l2{font-size:34px}.t1 .dest.l1,.t1 .dest.l2,.t2 .dest.l1,.t2 .dest.l2{font-size:30px}.t3 .dest.l1,.t3 .dest.l2{font-size:26px}
   @media screen{body{background:#eee}.pg{width:210mm;height:297mm;margin:10px auto;background:#fff;padding:16mm 18mm 15mm;box-shadow:0 2px 10px rgba(0,0,0,.15)}}
   </style></head><body>${pages.join('')}
   <script>
