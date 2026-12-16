@@ -21340,7 +21340,7 @@ function shipSlipDlgDraw() {
     <div style="font-size:12.5px;color:var(--t2);margin-bottom:10px">${esc(D.g.targetName || '')} → ${esc(D.destName || '-')} · 출고 창고 ${esc(shipLoadAt(D.items))} · ${D.items.length}줄</div>
     ${row('wh', '창고 보관용', '실은 창고·거래처·롯트 찍힘 · 창고 출고 + 기사님 인수 서명', '#c62828')}
     ${S.noSlip ? `<div style="font-size:12.5px;background:#fff0ee;color:#b42318;border-radius:9px;padding:9px 12px;margin-bottom:8px;font-weight:600"><i class="ti ti-file-off"></i> 출고증 현장 반입 금지 건 — 창고 보관용만 인쇄합니다</div>`
-      : row('dr', '출고증', '기사님이 가져가 ' + (D.isFac ? '공장' : '현장') + '에 드림 · 창고 이름' + (D.isFac ? '·거래처 이름' : '') + ' 안 나옴 · 직인 찍힘')}
+      : row('dr', '출고증', '기사님이 가져가 ' + (D.isFac ? '공장' : '현장') + '에 드림 · 창고·발주처 이름 안 나옴 · 직인 찍힘')}
     <div style="font-size:12.5px;background:#fff7e0;border-radius:9px;padding:9px 12px;line-height:1.6">한 번 인쇄로 <b>${tot}장</b>이 순서대로 나옵니다. <b>프린터 창의 «매수»는 1</b>로 두세요.${S.noSlip ? '' : '<br>매수는 이 기기에 기억됩니다.'}</div>
     <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button>${S.noSlip ? '' : `<button class="btn" style="flex:1.2" onclick="shipSlipGo(true)">출고증만 다시</button>`}<button class="btn btn-pri" style="flex:1.6" ${tot ? '' : 'disabled'} onclick="shipSlipGo(false)"><i class="ti ti-printer"></i>인쇄 (${tot}장)</button></div>`);
 }
@@ -21371,12 +21371,12 @@ function shipSlipPageHtml(D, kind) {
   const nItems = new Set(L.map(t => (t.itemName || '') + '|' + (t.spec || ''))).size;
   const tier = n > 25 ? 't3' : (n > 15 ? 't2' : (n > 8 ? 't1' : ''));
   /* ★ 12-16 하차지 = 출고 등록 때 우리가 적은 «출고지» 그대로 (사용자: "하차지 신성그룹이 아니라 발주처가 신성그룹인거고 하차지는 밑에 적혀있는 내용")
-     · 거래처(발주처)는 하차지가 아님 → 창고 보관용은 «발주처» 칸, 출고증은 하차지 밑 작은 글씨 «발주처 …» (공장 하차면 숨김)
+     · 거래처(발주처)는 하차지가 아님 → 창고 보관용에만 «발주처» 칸. 출고증(기사님이 가져가는 장)에는 발주처 안 찍음
+       (사용자 12-16: "거래처 노출 안되려고 양식을 바꾼건데")
      · 업체 배차만 하차지가 따로 없으니 거래처 이름 + «업체 배차 (직접 수령)» */
   const client = String(g.targetName || '').trim();
   const destBig = D.isPickup ? client : (D.destName || client);
   const destSub = [D.isFac ? '가공 공장' : (D.isPickup ? '업체 배차 (직접 수령)' : ''),
-    (!wh && !D.isFac && !D.isPickup && client && client !== destBig) ? '발주처 ' + client : '',
     (D.siteAddr && D.siteAddr !== destBig) ? '현장 ' + D.siteAddr : ''].filter(Boolean).join(' · ');
   const destCls = destBig.length > 30 ? ' l2' : (destBig.length > 16 ? ' l1' : '');   // 주소처럼 긴 하차지는 글씨를 줄여 두 줄 안에
   const rows = L.map(t => `<tr><td class="nm">${e(t.itemName)}</td><td class="g">${e(t.spec)}</td>${wh ? `<td class="g">${e(t.lot || '')}</td>` : ''}<td class="pt">${(t.pattern || '').trim() && t.pattern !== '-' ? shipSlipArrow(t.pattern) + e(t.pattern) : '<span class="g">—</span>'}</td><td class="n">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td><td class="n q">${fmtQty(+t.jang || 0)}${unitOf(t) === '개' ? '<small>개</small>' : ''}</td></tr>`).join('');
