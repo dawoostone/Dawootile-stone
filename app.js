@@ -21409,6 +21409,10 @@ function isParcelDest(d) { return String(d || '').trim() === SHIP_PARCEL; }
 const SLIP_CNT_KEY = 'dw_slip_counts_v1';
 function shipSlipCounts() { try { const v = JSON.parse(localStorage.getItem(SLIP_CNT_KEY) || '{}'); return { wh: v.wh >= 0 ? +v.wh : 1, dr: v.dr >= 0 ? +v.dr : 2 }; } catch (e) { return { wh: 1, dr: 2 }; } }
 function shipSlipCountsSave(c) { try { localStorage.setItem(SLIP_CNT_KEY, JSON.stringify(c)); } catch (e) { } }
+/* ★ 12-16 출고증 데이터는 한 모양(D)으로 — 일반 출고(shipSlipData) · 세면대(basinSlipData) 둘 다 같은 양식으로 찍는다
+   사용자: "세면대 출고증은 양식이 안바뀌었음 / 우리 출고증에 원래 나오던 정보 대체로 다 나와야하는데 왜 다 빠졌는지? 출고예정일 등등"
+   D = { kind, key, docNo, date, client, destBig, destSub, isFac, siteAddr, depot, by, rcvTel, notes[], noSlip,
+         rows[{ name, spec, lot, pattern, m2, qty, unit, memo }], hasM2, hasPat, hasMemo, nItems } */
 function shipSlipData(key) {
   const items = state.transactions.filter(t => t.type === 'out' && (t.shipId || t.id) === key)
     .sort((a, b) => (a.itemName || '').localeCompare(b.itemName || '') || String(a.pattern || '').localeCompare(String(b.pattern || '')));
@@ -21421,26 +21425,53 @@ function shipSlipData(key) {
   const destName = String(g.dest || '').trim();
   const _nf = s => String(s || '').replace(/\s+/g, '');
   const isFac = !!destName && (state.factories || []).some(f => _nf(f.value) === _nf(destName));
-  const rcvTel = (items.map(t => String(t.rcvTel || '').trim()).find(Boolean)) || '';
-  return { key, items, g, docNo, siteAddr, rcvTel, destName, isFac, isPickup: destName === '업체 배차', noSlip: !!g.noSlip };
+  const isPickup = destName === '업체 배차';
+  const client = String(g.targetName || '').trim();
+  /* 하차지 = 출고 등록 때 적은 «출고지» 그대로 · 발주처(거래처)는 창고 보관용에만 · 업체 배차만 거래처 이름 */
+  const destBig = isPickup ? client : (destName || client);
+  const unitOf = t => (txUnit(t) === '개' ? '개' : '장');
+  const rows = items.map(t => ({ name: t.itemName || '', spec: t.spec || '', lot: t.lot || '', pattern: (t.pattern || '').trim() === '-' ? '' : (t.pattern || '').trim(), m2: +t.hebe || 0, qty: +t.jang || 0, unit: unitOf(t) }));
+  return { kind: 'ship', key, items, g, docNo, date: g.date || '', client, destBig, destName,
+    destSub: isFac ? '가공 공장' : (isPickup ? '업체 배차 (직접 수령)' : ''), isFac, isPickup, siteAddr,
+    depot: shipLoadAt(items), by: g.by || '', rcvTel: (items.map(t => String(t.rcvTel || '').trim()).find(Boolean)) || '',
+    notes: [...new Set(items.map(t => (t.note || '').trim()).filter(Boolean))], noSlip: !!g.noSlip,
+    rows, hasM2: true, hasPat: true, hasMemo: false, nItems: new Set(items.map(t => (t.itemName || '') + '|' + (t.spec || ''))).size };
 }
+/* 세면대 출고증 — 예전 «세면대 출고표» 내용(출고예정일·현장주소·주문/견적 번호·폽업·트랩·반입 금지)을 새 양식으로 */
+function basinSlipData(id, dOver) {
+  const b = (state.basins || []).find(x => x.id === id); if (!b) return null;
+  const date = dOver || (b.shipDate ? String(b.shipDate).slice(0, 10) : '') || todayStr();
+  const sameDay = (state.basins || []).filter(x => x.id === id || (x.stage === '완료' && (x.shipDate || '') === date)).map(x => x.id).sort();
+  const docNo = date.replace(/-/g, '') + '-B' + Math.max(1, sameDay.indexOf(id) + 1);
+  const rows = basinItems(b).map(it => ({ name: it.stone || '세면대', spec: it.spec || '', qty: parseInt(it.qty, 10) || 0, unit: '개', memo: [it.orderNo ? '주문 ' + it.orderNo : '', it.quoteNo ? '견적 ' + it.quoteNo : ''].filter(Boolean).join(' / ') }))
+    .concat(basinPartsOf(b).map(pt => ({ name: pt.name, spec: '', qty: +pt.qty || 0, unit: '개', memo: '폽업·트랩' })));
+  const addr = String(b.address || '').trim(), client = String(b.vendor || '').trim();
+  return { kind: 'basin', key: id, basinId: id, docNo, date, client, destBig: addr || client, destName: addr, destSub: '', isFac: false, isPickup: false,
+    siteAddr: '', depot: '다우세라믹', by: (me && me.name) || '', rcvTel: String(b.rcvTel || '').trim(),
+    notes: b.note ? [String(b.note).trim()] : [], noSlip: !!b.noSlip,
+    rows, hasM2: false, hasPat: false, hasMemo: true, nItems: rows.length };
+}
+function _slipDataOf(S) { return S.basin ? basinSlipData(S.basin, S.date) : shipSlipData(S.key); }
 function printShipSlip(key, force) {
   const D = shipSlipData(key);
   if (!D) { toast('출고 내역을 찾을 수 없습니다'); return; }
   if (isParcelDest(D.g.dest) && !force) { toast('택배 발송 건은 출고증을 뽑지 않습니다'); return; }
+  _slipDlgOpen({ key }, D);
+}
+function _slipDlgOpen(base, D) {
   const c = shipSlipCounts();
-  _slipDlg = { key, wh: D.noSlip ? Math.max(1, c.wh) : c.wh, dr: D.noSlip ? 0 : c.dr, noSlip: D.noSlip };
+  _slipDlg = Object.assign(base, { wh: D.noSlip ? Math.max(1, c.wh) : c.wh, dr: D.noSlip ? 0 : c.dr, noSlip: D.noSlip });
   shipSlipDlgDraw();
 }
 let _slipDlg = null;
 function shipSlipDlgDraw() {
-  const S = _slipDlg; if (!S) return; const D = shipSlipData(S.key); if (!D) return;
+  const S = _slipDlg; if (!S) return; const D = _slipDataOf(S); if (!D) return;
   const step = (k) => `<span style="display:inline-flex;align-items:center;border:1px solid var(--bd2);border-radius:8px;overflow:hidden;margin-left:auto"><button type="button" class="btn btn-ghost btn-sm" style="border-radius:0;width:34px" onclick="_slipDlg.${k}=Math.max(0,_slipDlg.${k}-1);shipSlipDlgDraw()">−</button><b style="width:36px;text-align:center;font-size:15px">${S[k]}</b><button type="button" class="btn btn-ghost btn-sm" style="border-radius:0;width:34px" onclick="_slipDlg.${k}=Math.min(9,_slipDlg.${k}+1);shipSlipDlgDraw()">+</button></span>`;
   const row = (k, title, sub, col) => `<div style="display:flex;align-items:center;gap:12px;padding:11px 12px;border:1.5px solid var(--bd2);border-radius:10px;margin-bottom:8px"><div><b style="font-size:15px;${col ? 'color:' + col : ''}">${title}</b><div style="font-size:12px;color:var(--t3)">${sub}</div></div>${step(k)}</div>`;
   const tot = S.wh + S.dr;
-  openModal(`<div class="sheet-h"><h3><i class="ti ti-printer"></i>출고증 인쇄 · No. ${esc(D.docNo)}</h3><button class="x" onclick="closeModal()">×</button></div>
-    <div style="font-size:12.5px;color:var(--t2);margin-bottom:10px">${esc(D.g.targetName || '')} → ${esc(D.destName || '-')} · 출고 창고 ${esc(shipLoadAt(D.items))} · ${D.items.length}줄</div>
-    ${row('wh', '창고 보관용', '실은 창고·거래처·롯트 찍힘 · 창고 출고 + 기사님 인수 서명', '#c62828')}
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-printer"></i>${D.kind === 'basin' ? '세면대 ' : ''}출고증 인쇄 · No. ${esc(D.docNo)}</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12.5px;color:var(--t2);margin-bottom:10px">${esc(D.client)} → ${esc(D.destBig || '-')} · 출고예정일 ${esc(D.date)} · 출고 창고 ${esc(D.depot)} · ${D.rows.length}줄</div>
+    ${row('wh', '창고 보관용', '실은 창고·발주처·롯트 찍힘 · 창고 출고 + 기사님 인수 서명', '#c62828')}
     ${S.noSlip ? `<div style="font-size:12.5px;background:#fff0ee;color:#b42318;border-radius:9px;padding:9px 12px;margin-bottom:8px;font-weight:600"><i class="ti ti-file-off"></i> 출고증 현장 반입 금지 건 — 창고 보관용만 인쇄합니다</div>`
       : row('dr', '출고증', '기사님이 가져가 ' + (D.isFac ? '공장' : '현장') + '에 드림 · 창고·발주처 이름 안 나옴 · 직인 찍힘')}
     <div style="font-size:12.5px;background:#fff7e0;border-radius:9px;padding:9px 12px;line-height:1.6">한 번 인쇄로 <b>${tot}장</b>이 순서대로 나옵니다. <b>프린터 창의 «매수»는 1</b>로 두세요.${S.noSlip ? '' : '<br>매수는 이 기기에 기억됩니다.'}</div>
@@ -21449,7 +21480,7 @@ function shipSlipDlgDraw() {
 function shipSlipGo(onlyDr) {
   const S = _slipDlg; if (!S) return;
   if (!S.noSlip) shipSlipCountsSave({ wh: S.wh, dr: S.dr });
-  const D = shipSlipData(S.key); if (!D) return;
+  const D = _slipDataOf(S); if (!D) return;
   const nWh = onlyDr ? 0 : S.wh, nDr = S.noSlip ? 0 : (onlyDr ? Math.max(1, S.dr) : S.dr);
   if (!(nWh + nDr)) { toast('인쇄할 장 수를 정해 주세요'); return; }
   const w = window.open('', '_blank'); if (!w) { toast('팝업이 차단되었습니다. 팝업 허용 후 다시 시도하세요'); return; }
@@ -21464,42 +21495,39 @@ function shipSlipArrow(p) {
   const tr = m[1] === '좌' ? ' transform="scale(-1,1) translate(-24,0)"' : '';
   return `<svg width="18" height="18" viewBox="0 0 24 24" style="vertical-align:-3px;margin-right:5px"><g${tr} fill="none" stroke="#1a1a1a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 L19 5"/><path d="M9 5 H19 V15"/></g></svg>`;
 }
+/* 출고증 한 장 — «1안» 정보 표 + 품목 표 + 비고 + 서명·회사 정보
+   ★ 12-16 예전 «출고표»에 있던 정보 되살림: 출고예정일 · 담당자 · 현장 주소(따로 한 줄) · NO · 회사 정보(주소·전화·팩스·대표이사·등록번호·업태·메일·홈페이지)
+     · 반입 금지 건은 창고 보관용 맨 위에 빨간 경고 · 출고증(기사님용)에는 여전히 출고 창고·발주처 이름 없음 */
 function shipSlipPageHtml(D, kind) {
-  const wh = kind === 'wh', e = s => esc(s == null ? '' : String(s)), g = D.g, co = companyInfo(), seal = companyStamp();
-  const L = D.items, n = L.length;
-  const unitOf = t => (txUnit(t) === '개' ? '개' : '장');
-  const tq = L.reduce((a, t) => a + (+t.jang || 0), 0), tm = L.reduce((a, t) => a + (+t.hebe || 0), 0);
-  const totUnit = L.every(t => unitOf(t) === '개') ? '개' : '장';
-  const nItems = new Set(L.map(t => (t.itemName || '') + '|' + (t.spec || ''))).size;
+  const wh = kind === 'wh', e = s => esc(s == null ? '' : String(s)), co = companyInfo(), seal = companyStamp();
+  const L = D.rows, n = L.length;
+  const tq = L.reduce((a, r) => a + (+r.qty || 0), 0), tm = L.reduce((a, r) => a + (+r.m2 || 0), 0);
+  const totUnit = L.length && L.every(r => r.unit === '개') ? '개' : '장';
   const tier = n > 25 ? 't3' : (n > 15 ? 't2' : (n > 8 ? 't1' : ''));
-  /* ★ 12-16 하차지 = 출고 등록 때 우리가 적은 «출고지» 그대로 (사용자: "하차지 신성그룹이 아니라 발주처가 신성그룹인거고 하차지는 밑에 적혀있는 내용")
-     · 거래처(발주처)는 하차지가 아님 → 창고 보관용에만 «발주처» 칸. 출고증(기사님이 가져가는 장)에는 발주처 안 찍음
-       (사용자 12-16: "거래처 노출 안되려고 양식을 바꾼건데")
-     · 업체 배차만 하차지가 따로 없으니 거래처 이름 + «업체 배차 (직접 수령)» */
-  const client = String(g.targetName || '').trim();
-  const destBig = D.isPickup ? client : (D.destName || client);
-  const destSub = [D.isFac ? '가공 공장' : (D.isPickup ? '업체 배차 (직접 수령)' : ''),
-    (D.siteAddr && D.siteAddr !== destBig) ? '현장 ' + D.siteAddr : ''].filter(Boolean).join(' · ');
-  /* ★ 12-16 양식 재구성 «1안» (사용자: "한눈에 안들어옴 / 하차지 글자 요만하고 주소지만 너무 크고 / 메모 잘 보이게 칸 / 인수인 연락처 칸 따로 / 메모는 비고란")
-     · 위쪽 정보 표: 왼쪽 굵은 칸 이름(하차지·현장·발주처·출고 창고·인수인 연락처·담당/출고일) + 오른쪽 내용 — 선만, 칠 없음
-     · 품목 표는 그대로 · 아래 «비고» 칸(테두리) · 기사님용 출고증은 위 여백을 더 줌 («창고 보관용» 글씨 자리) */
-  const destCls = destBig.length > 26 ? ' l2' : '';
-  const rows = L.map(t => `<tr><td class="nm">${e(t.itemName)}</td><td class="g">${e(t.spec)}</td>${wh ? `<td class="g">${e(t.lot || '')}</td>` : ''}<td class="pt">${(t.pattern || '').trim() && t.pattern !== '-' ? shipSlipArrow(t.pattern) + e(t.pattern) : '<span class="g">—</span>'}</td><td class="n">${t.hebe ? (+t.hebe).toFixed(2) : ''}</td><td class="n q">${fmtQty(+t.jang || 0)}${unitOf(t) === '개' ? '<small>개</small>' : ''}</td></tr>`).join('');
-  const cols = wh ? 6 : 5;
-  const notes = [...new Set(L.map(t => (t.note || '').trim()).filter(Boolean))];
+  const showLot = wh && D.hasPat;
+  const destCls = String(D.destBig || '').length > 26 ? ' l2' : '';
+  const dateTxt = String(D.date || '').replace(/-/g, '. ');
+  const head = `<th class="no">NO</th><th>품명</th><th>규격</th>${showLot ? '<th>롯트</th>' : ''}${D.hasPat ? '<th>패턴</th>' : ''}${D.hasM2 ? '<th class="n">면적 (㎡)</th>' : ''}<th class="n">수량 (${totUnit})</th>${D.hasMemo ? '<th class="mm">비고</th>' : ''}`;
+  const cols = 3 + (showLot ? 1 : 0) + (D.hasPat ? 1 : 0) + (D.hasM2 ? 1 : 0) + 1 + (D.hasMemo ? 1 : 0);
+  const rows = L.map((r, i) => `<tr><td class="no">${i + 1}</td><td class="nm">${e(r.name)}</td><td class="g">${e(r.spec)}</td>${showLot ? `<td class="g">${e(r.lot)}</td>` : ''}${D.hasPat ? `<td class="pt">${r.pattern ? shipSlipArrow(r.pattern) + e(r.pattern) : '<span class="g">—</span>'}</td>` : ''}${D.hasM2 ? `<td class="n">${r.m2 ? r.m2.toFixed(2) : ''}</td>` : ''}<td class="n q">${fmtQty(+r.qty || 0)}${r.unit === '개' && totUnit !== '개' ? '<small>개</small>' : ''}</td>${D.hasMemo ? `<td class="g mm">${e(r.memo || '')}</td>` : ''}</tr>`).join('');
+  const qtyCol = cols - (D.hasMemo ? 1 : 0);   // 수량 칸 위치 (1부터)
+  const totCells = (D.hasM2 ? `<td class="lbl" colspan="${qtyCol - 2}">합계<small>${n}줄 · ${D.nItems}품목</small></td><td class="n">${tm.toFixed(2)} ㎡</td>` : `<td class="lbl" colspan="${qtyCol - 1}">합계<small>${n}줄</small></td>`) + `<td class="n q">${fmtQty(tq)}<small>${totUnit}</small></td>` + (D.hasMemo ? '<td></td>' : '');
+  let info = `<tr class="big"><th>하차지</th><td colspan="3"><div class="dv${destCls}">${e(D.destBig || '-')}</div>${D.destSub ? `<div class="sub">${e(D.destSub)}</div>` : ''}</td></tr>`;
+  if (D.siteAddr && D.siteAddr !== D.destBig) info += `<tr><th>현장 주소</th><td colspan="3">${e(D.siteAddr)}</td></tr>`;
+  if (wh) info += `<tr><th>발주처</th><td>${e(D.client)}</td><th class="s">출고 창고</th><td>${e(D.depot)}</td></tr>`;
+  info += `<tr><th>출고예정일</th><td class="dt">${e(dateTxt)}</td><th class="s">담당자</th><td>${e(D.by)}</td></tr>`;
+  info += `<tr><th>인수인 연락처</th><td class="tel" colspan="3">${e(D.rcvTel)}</td></tr>`;
   const signs = wh ? ['창고 출고', '기사님 인수'] : ['인수자 확인 (성함 · 서명)'];
-  const dateTxt = String(g.date || '').replace(/-/g, '. ');
-  let info = `<tr class="big"><th>하차지</th><td colspan="3"><div class="dv${destCls}">${e(destBig || '-')}</div>${destSub ? `<div class="sub">${e(destSub)}</div>` : ''}</td></tr>`;
-  if (wh) info += `<tr><th>발주처</th><td>${e(client)}</td><th class="s">출고 창고</th><td>${e(shipLoadAt(L))}</td></tr>`;
-  info += `<tr><th>인수인 연락처</th><td class="tel">${e(D.rcvTel)}</td><th class="s">${wh ? '담당' : '출고일'}</th><td>${e(wh ? (g.by || '') : dateTxt)}</td></tr>`;
+  const tel = String(co.tel || '').replace(/\s*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();   // «Tel ) 070…　Fax ) 0503…» → «Tel 070… Fax 0503…»
+  const coLines = [co.addr, tel, ['대표이사 ' + (co.ceo || ''), '등록번호 ' + (co.bizno || '')].join(' · '), [co.biztype ? '업태 ' + co.biztype : '', co.web].filter(Boolean).join(' · '), co.email].filter(Boolean);
   return `<section class="pg ${tier} ${wh ? 'wh' : 'dr'}"><div class="in">
-    <div class="lh"><img src="${DAWOO_LOGO}" alt=""><div><b>출고증</b><br>No. ${e(D.docNo)} · ${e(dateTxt)}</div></div>
+    <div class="lh"><img src="${DAWOO_LOGO}" alt=""><div><b>${D.kind === 'basin' ? '세면대 ' : ''}출고증</b><br>No. ${e(D.docNo)} · 출고예정일 ${e(dateTxt)}</div></div>
     ${wh ? '<div class="mk">창고 보관용</div>' : '<div class="sp"></div>'}
+    ${wh && D.noSlip ? '<div class="nsl">출고증 현장 반입 금지 — 출고증을 현장에 두고 오지 마세요</div>' : ''}
     <table class="info">${info}</table>
-    <table class="it"><thead><tr><th>품명</th><th>규격</th>${wh ? '<th>롯트</th>' : ''}<th>패턴</th><th class="n">㎡</th><th class="n">수량 (${totUnit})</th></tr></thead><tbody>${rows}</tbody>
-      <tfoot><tr class="tot"><td class="lbl" colspan="${cols - 2}">합계<small>${n}줄 · ${nItems}품목</small></td><td class="n">${tm.toFixed(2)} ㎡</td><td class="n q">${fmtQty(tq)}<small>${totUnit}</small></td></tr></tfoot></table>
-    <div class="bigo"><b>비고</b><div>${notes.map(e).join('<br>')}</div></div>
-    <div class="ft">${signs.map(x => `<div class="sg">${x}</div>`).join('')}<div class="co">${e(co.name)}<br>${e(String(co.tel || '').replace(/Fax.*$/, '').replace(/Tel\s*\)\s*/, '').trim())}${seal ? `<img class="seal" src="${seal}" alt="">` : '<span class="in2">(인)</span>'}</div></div>
+    <table class="it"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody><tfoot><tr class="tot">${totCells}</tr></tfoot></table>
+    <div class="bigo"><b>비고</b><div>${D.notes.map(e).join('<br>')}</div></div>
+    <div class="ft">${signs.map(x => `<div class="sg">${x}</div>`).join('')}<div class="co"><b>${e(co.name)}</b>${coLines.map(x => '<br>' + e(x)).join('')}${seal ? `<img class="seal" src="${seal}" alt="">` : '<span class="in2">(인)</span>'}</div></div>
   </div></section>`;
 }
 function shipSlipDocHtml(D, pages) {
@@ -21527,7 +21555,9 @@ function shipSlipDocHtml(D, pages) {
   .it tr.tot td{border-top:3px double #1a1a1a;border-bottom:0;padding-top:13px;font-weight:800}.it tr.tot .lbl{font-size:16px}.it tr.tot .lbl small{font-size:12px;color:#777;font-weight:400;margin-left:8px}.it tr.tot td.n{font-size:16px}.it tr.tot td.q{font-size:34px}
   .bigo{margin-top:18px;border:1.5px solid #1a1a1a;display:flex;min-height:64px}.bigo b{width:118px;flex:none;padding:12px;font-size:15px;border-right:1px solid #cfcfcf}.bigo div{padding:12px 14px;font-size:16px;flex:1;white-space:pre-wrap;line-height:1.5}
   .ft{margin-top:auto;padding-top:18px;display:flex;gap:30px;align-items:flex-end}.sg{flex:1;border-top:1px solid #1a1a1a;padding-top:7px;font-size:12px;color:#777;height:60px}
-  .co{position:relative;font-size:13px;line-height:1.6;text-align:right;padding-right:74px;white-space:nowrap;min-height:64px;display:flex;flex-direction:column;justify-content:flex-end}.co .seal{position:absolute;right:0;top:0;height:64px;width:auto;opacity:.9}.co .in2{position:absolute;right:20px;top:10px;color:#999}
+  .co{position:relative;font-size:11px;color:#444;line-height:1.5;text-align:right;padding-right:74px;white-space:nowrap;min-height:64px}.co b{font-size:13.5px;color:#1a1a1a}.co .seal{position:absolute;right:0;top:0;height:64px;width:auto;opacity:.9}.co .in2{position:absolute;right:20px;top:10px;color:#999}
+  .nsl{margin-top:10px;border:2.5px solid #c62828;color:#c62828;text-align:center;font-size:19px;font-weight:800;padding:8px 10px;letter-spacing:1px}
+  .it th.no,.it td.no{width:34px;text-align:center;padding-right:6px;color:#777}.info td.dt{font-size:18px;font-weight:800}.it th.mm,.it td.mm{padding-left:18px;width:190px;font-size:12.5px}.sg{min-width:120px}
   /* 품목이 많으면 단계별로 줄인다 */
   .t1 .mk{font-size:24px;margin-top:10px}.t1 .sp{height:40px}.t1 table.info{margin-top:10px}.t1 .info th,.t1 .info td{padding:8px 12px}.t1 .info .dv{font-size:21px}.t1 table.it{margin-top:14px;font-size:14px}.t1 .it td{padding:6px 6px 6px 0}.t1 .it td.q{font-size:21px}.t1 .it td.pt{font-size:14px}.t1 .it tr.tot td.q{font-size:28px}.t1 .bigo{margin-top:12px;min-height:50px}.t1 .bigo b,.t1 .bigo div{padding:8px 12px}.t1 .sg{height:50px}
   .t2 .mk{font-size:20px;margin-top:8px}.t2 .sp{height:24px}.t2 table.info{margin-top:8px}.t2 .info th,.t2 .info td{padding:5px 10px;font-size:13.5px}.t2 .info .dv{font-size:18px}.t2 .info td.tel{font-size:16px}.t2 table.it{margin-top:10px;font-size:12.5px}.t2 .it th{padding-bottom:5px}.t2 .it td{padding:3px 6px 3px 0}.t2 .it td.q{font-size:16px;width:66px}.t2 .it td.pt{font-size:12.5px}.t2 .it td.pt svg{width:14px;height:14px}.t2 .it tr.tot td{padding-top:8px}.t2 .it tr.tot td.q{font-size:24px}.t2 .bigo{margin-top:8px;min-height:40px}.t2 .bigo b,.t2 .bigo div{padding:6px 10px;font-size:13px}.t2 .sg{height:42px}.t2 .ft{padding-top:10px}
@@ -24241,100 +24271,12 @@ function basinExportExcel() {
   toast('엑셀 ' + rows.length + '줄 다운로드');
 }
 /* 세면대 출고증 — 회사 양식 재사용 + 현장주소 표시 (단일 발주 건 발행) */
+/* ★ 12-16 세면대 출고증도 일반 출고증과 같은 새 양식 · 같은 매수 창 (창고 보관용 1 + 출고증 2 · 반입 금지면 창고 보관용만)
+   사용자: "세면대 출고증은 양식이 안바뀌었음" — 예전 «세면대 출고표»의 출고예정일·현장주소·주문/견적 번호·폽업·트랩·비고는 그대로 찍힌다 */
 function printBasinSlip(id, dOver) {
-  const b = (state.basins || []).find(x => x.id === id);
-  if (!b) { toast('발주 내역을 찾을 수 없습니다'); return; }
-  const e = s => esc(s == null ? '' : String(s));
-  const date = dOver || b.shipDate || todayStr();
-  const sameDay = (state.basins || []).filter(x => x.id === id || (x.stage === '완료' && (x.shipDate || '') === date)).map(x => x.id).sort();
-  const seq = Math.max(1, sameDay.indexOf(id) + 1);
-  const docNo = date.replace(/-/g, '') + '-B' + seq;
-  const route = b.address ? '다우세라믹 상차 →<br>' + e(b.address) + ' 하차' : '';
-  const stamp = `<svg viewBox="0 0 200 200" width="150" height="150" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-    <defs><path id="arcTop" d="M 30,100 A 70,70 0 0 1 170,100"/></defs>
-    <circle cx="100" cy="100" r="94" fill="none" stroke="#111" stroke-width="4"/>
-    <text font-size="15" font-weight="700" fill="#111" letter-spacing="1"><textPath xlink:href="#arcTop" href="#arcTop" startOffset="50%" text-anchor="middle">주식회사 다우세라믹앤석재</textPath></text>
-    <text x="100" y="68" text-anchor="middle" font-size="30" font-weight="800" fill="#111">출고</text>
-    <line x1="32" y1="84" x2="168" y2="84" stroke="#111" stroke-width="3"/>
-    <text x="100" y="110" text-anchor="middle" font-size="17" font-weight="700" fill="#111">${e(date)}</text>
-    <line x1="32" y1="122" x2="168" y2="122" stroke="#111" stroke-width="3"/>
-    <text x="100" y="152" text-anchor="middle" font-size="30" font-weight="800" fill="#111">확인</text>
-  </svg>`;
-  const items = basinItems(b);
-  const _parts = basinPartsOf(b);
-  const MINROWS = Math.max(8, items.length + _parts.length);
-  let rows = items.map((it, i) => `<tr><td class="c">${i + 1}</td><td class="l">${e(it.stone)}</td><td class="c">개</td><td class="c">${e(it.spec)}</td><td class="r">${e(it.qty)}</td><td class="l">${e([it.orderNo ? '주문 ' + it.orderNo : '', it.quoteNo ? '견적 ' + it.quoteNo : ''].filter(Boolean).join(' / '))}</td></tr>`).join('');
-  rows += _parts.map((pt, k) => `<tr><td class="c">${items.length + k + 1}</td><td class="l">${e(pt.name)}</td><td class="c">개</td><td class="c"></td><td class="r">${e(pt.qty)}</td><td class="l">폽업·트랩</td></tr>`).join('');
-  for (let i = items.length + _parts.length; i < MINROWS; i++) rows += `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
-  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>세면대 출고표 ${e(b.vendor)} ${e(date)}</title>
-<style>
-  *{box-sizing:border-box}
-  body{font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo',sans-serif;color:#111;margin:0;padding:22px 26px}
-  table{border-collapse:collapse;width:100%}
-  .top{table-layout:fixed}
-  .top td{border:1px solid #444;padding:8px 10px;vertical-align:middle}
-  .doc{padding:0!important;text-align:center}
-  .doc .dl{border-bottom:1px solid #444;padding:9px 6px;letter-spacing:4px;font-size:13px;font-weight:600}
-  .doc .dv{padding:9px 6px;font-size:13.5px}
-  .title{text-align:center;font-size:30px;font-weight:800;letter-spacing:16px}
-  .issue{text-align:center;font-size:13px}
-  .issue .ik{letter-spacing:3px;font-weight:600}
-  .issue .iv{font-size:14px;font-weight:600;margin-top:5px;white-space:nowrap}
-  .conm{text-align:center;font-size:18px;font-weight:800}
-  .recip{text-align:center;vertical-align:middle}
-  .recip .rn{font-size:24px;font-weight:800}
-  .recip .rt{font-size:15px;font-weight:600;margin-top:22px;word-break:keep-all;line-height:1.55}
-  ${NOSLIP_CSS}
-  .ck{text-align:center;font-weight:700;background:#f4f4f4;white-space:nowrap}
-  .cv{font-size:13.5px}
-  .cv .tel{font-size:12px;color:#333}
-  .web{text-align:center;font-weight:800;text-decoration:underline;letter-spacing:1px}
-  .items{table-layout:fixed;margin-top:14px}
-  .items th{border:1px solid #444;background:#eee;padding:8px 6px;font-size:13.5px;font-weight:700}
-  .items td{border:1px solid #444;padding:7px 6px;font-size:13px;height:31px}
-  .items td.c{text-align:center}.items td.r{text-align:right;padding-right:9px}.items td.l{text-align:left;padding-left:9px}
-  .bottom{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:12px}
-  .who{table-layout:fixed;flex:1}
-  .who td{border:1px solid #444;padding:10px 10px;font-size:13px}
-  .who .wk{text-align:center;font-weight:700;background:#f4f4f4;width:16%}
-  .stamp{flex:none;width:150px;height:150px}
-  @media print{body{padding:8px 10px}}
-</style></head><body>
-  <table class="top">
-    <colgroup><col style="width:27%"><col style="width:14%"><col style="width:59%"></colgroup>
-    <tr>
-      <td class="doc"><div class="dl">문 서 번 호</div><div class="dv">${docNo}</div></td>
-      <td class="title" colspan="2">출 고 표</td>
-    </tr>
-    <tr>
-      <td class="issue"><div class="ik">출고예정일</div><div class="iv">${e(date)}</div></td>
-      <td class="conm" colspan="2">${companyInfo().name}</td>
-    </tr>
-    <tr>
-      <td class="recip" rowspan="6"><div class="rn">${e(b.vendor)}</div><div class="rt">${route}</div></td>
-      <td class="ck">주 소</td><td class="cv">${companyInfo().addr}<br><span class="tel">${companyInfo().tel}</span></td>
-    </tr>
-    <tr><td class="ck">업 태</td><td class="cv">${companyInfo().biztype}</td></tr>
-    <tr><td class="ck">대표이사</td><td class="cv">${companyInfo().ceo}</td></tr>
-    <tr><td class="ck">등록번호</td><td class="cv">${companyInfo().bizno}</td></tr>
-    <tr><td class="ck">E-mail</td><td class="cv">${companyInfo().email}</td></tr>
-    <tr><td class="web" colspan="2">${companyInfo().web}</td></tr>
-  </table>
-  ${noSlipBanner(!!b.noSlip)}
-  <table class="items">
-    <colgroup><col style="width:6%"><col style="width:32%"><col style="width:10%"><col style="width:22%"><col style="width:12%"><col style="width:18%"></colgroup>
-    <thead><tr><th>NO</th><th>품명</th><th>단위</th><th>규격</th><th>수량</th><th>비고</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>
-  <div class="bottom">
-    <table class="who"><tr><td class="wk">담당자</td><td>${e(me ? me.name : '')}</td></tr><tr><td class="wk">현장주소</td><td>${e(b.address || '')}</td></tr>${b.note ? `<tr><td class="wk">비 고</td><td>${e(b.note)}</td></tr>` : ''}</table>
-    <div class="stamp">${stamp}</div>
-  </div>
-</body></html>`;
-  const w = window.open('', '_blank');
-  if (!w) { toast('팝업이 차단되었습니다. 팝업 허용 후 다시 시도하세요'); return; }
-  w.document.write(html); w.document.close(); w.focus();
-  setTimeout(() => { try { w.print(); } catch (e) { } }, 350);
+  const D = basinSlipData(id, dOver);
+  if (!D) { toast('발주 내역을 찾을 수 없습니다'); return; }
+  _slipDlgOpen({ basin: id, date: D.date }, D);
 }
 let _shipFromQuote = '';
 function openShipForm(pre) {
