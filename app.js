@@ -28882,6 +28882,7 @@ function renderSmp() {
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
           ${chip('재고', '관리 중인 컬러')}${chip('발주', '발주 필요')}${chip('입고 예정', '입고 예정')}${chip('전체', '전체 컬러')}
           <button class="smchip ${bulk ? 'on' : ''}" onclick="filters.smpBulk=!filters.smpBulk;renderSmp()"><i class="ti ti-list-numbers"></i> 묶음 수 한꺼번에 입력</button>
+          <button class="smchip" style="border-color:#0F6E56;color:#0F6E56;font-weight:700" onclick="smpAddColor()"><i class="ti ti-plus"></i> 컬러 추가</button>
           <input id="smp-q" placeholder="컬러 검색" value="${esc(filters.smpQ || '')}" oninput="smpQType(this.value)" style="flex:1;min-width:120px;font-size:14px;padding:6px 10px;border:1.5px solid var(--bd2);border-radius:9px">
         </div>
         ${bulk ? `<div style="background:#fffaf0;border:1.5px solid #f0c060;border-radius:9px;padding:8px 11px;font-size:12.5px;margin-bottom:8px;color:#8a5a00">창고에서 센 <b>안 뜯은 묶음 수</b>를 칸에 넣고 저장하세요 (없는 컬러는 0). 비워 둔 컬러는 그대로 둡니다. 다른 컬러는 검색창에 이름을 치세요.
@@ -28923,11 +28924,40 @@ async function smpOpenBdl(c, n) {
   smpRefresh(); return true;
 }
 function smpRefresh() { try { if (tab === 'smp') renderSmp(); else if (tab === 'chulgo') renderChulgo(); } catch (e) { } }
-async function smpAddColor() {
-  const v = (prompt('추가할 샘플 컬러 이름') || '').trim(); if (!v) return;
-  if (smpColors().some(c => c === v)) { toast('이미 있는 컬러입니다'); return; }
-  const cfg = smpCfg(); await smpCfgSave({ extra: (cfg.extra || []).concat([v]) });
-  filters.smpQ = v; toast('컬러 추가됨 · ' + v); renderSmp();
+/* ★ 12-16 샘플 화면에서 바로 «컬러 추가» (사용자: "샘플 컬러 샘플 탭에서 바로 추가할수있게")
+   · 예전엔 «묶음 수 한꺼번에 입력» 안에만 있던 버튼 → 컬러 목록 위 칩 줄에 항상 보이게
+   · 이름 + (선택) 지금 안 뜯은 묶음 수 → 묶음 수를 넣으면 바로 «관리 중인 컬러»에 뜸
+   · 같은 이름이면 막고, 띄어쓰기·괄호만 다른 비슷한 컬러가 있으면 알려 줌 */
+function smpAddColor() {
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-plus"></i>샘플 컬러 추가</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div class="smf">${SMP_CSS}
+      <label>컬러 이름</label><input id="smp-nc" lang="ko" placeholder="예) 카무스 화이트 (매트)" autocomplete="off" oninput="smpAddColorHint()">
+      <div id="smp-nc-hint" style="font-size:12px;min-height:16px;margin-top:4px"></div>
+      <label>지금 안 뜯은 묶음 수 <span style="color:var(--t3);font-weight:500">(선택 · 넣으면 바로 «관리 중인 컬러»에 뜸)</span></label><input id="smp-nc-q" type="number" inputmode="numeric" min="0" placeholder="비워 두면 목록에만 추가">
+    </div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" onclick="smpAddColorSave()"><i class="ti ti-check"></i>추가</button></div>`);
+  setTimeout(() => { try { el('smp-nc').focus(); } catch (e) { } }, 60);
+}
+function smpAddColorHint() {
+  const v = ((el('smp-nc') || {}).value || '').trim(), h = el('smp-nc-hint'); if (!h) return;
+  if (!v) { h.innerHTML = ''; return; }
+  const all = smpColors();
+  if (all.includes(v)) { h.innerHTML = '<span style="color:#c0341d;font-weight:700">이미 있는 컬러입니다</span>'; return; }
+  const sim = all.filter(c => smpBase(c) === smpBase(v) || (smpBase(v).length >= 2 && smpBase(c).indexOf(smpBase(v)) >= 0)).slice(0, 5);
+  h.innerHTML = sim.length ? '<span style="color:#8a5a00">비슷한 컬러: ' + sim.map(esc).join(' · ') + '</span>' : '';
+}
+async function smpAddColorSave() {
+  const v = ((el('smp-nc') || {}).value || '').trim(); if (!v) { toast('컬러 이름을 넣어 주세요'); return; }
+  if (smpColors().includes(v)) { toast('이미 있는 컬러입니다'); return; }
+  const qs = String((el('smp-nc-q') || {}).value || '').trim(), n = qs === '' ? null : parseInt(qs, 10);
+  if (n !== null && !(n >= 0)) { toast('묶음 수는 0 이상 숫자로 넣어 주세요'); return; }
+  if (_busy) return; _busy = true;
+  try {
+    const cfg = smpCfg(); await smpCfgSave({ extra: (cfg.extra || []).concat([v]) });
+    if (n !== null) await Store.add('appmeta', { key: 'smpIn', kind: '조정', lines: [{ c: v, qty: n }], date: todayStr(), note: '컬러 추가', by: (me && me.name) || '', createdAt: Date.now() });
+  } finally { _busy = false; }
+  closeModal(); filters.smpBulk = false; filters.smpQ = v; filters.smpF = n !== null ? '재고' : '전체';
+  toast('컬러 추가됨 · ' + v + (n !== null ? ' · 안 뜯은 묶음 ' + n : '')); setTimeout(() => { try { renderSmp(); } catch (e) { } }, 250);
 }
 function smpAdjOpen(c) {
   const q = smpQty(c);
