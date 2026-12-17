@@ -29425,7 +29425,8 @@ function parcelParse(text) {
   const out = { rcv: '', tel: '', tel2: '', addr: '', addr2: '' };
   const phones = []; t = t.replace(_PC_PHONE_RE, m => { const p = _pcPhone(m); if (p) { phones.push(p); return '\n'; } return m; });
   out.tel = phones[0] || ''; out.tel2 = phones.find(p => p !== out.tel) || '';
-  const LB = [['rcv', /^(받는\s*(분|사람|이)|수령인|수취인|수령자|성함|이름|담당자?|고객명?)\s*[:：)\]]?\s*/], ['addr2', /^(상세\s*주소|상세)\s*[:：)\]]?\s*/], ['addr', /^(주소|배송지|도로명\s*주소|도로명|지번\s*주소|받는\s*주소)\s*[:：)\]]?\s*/], ['skip', /^(연락처|전화\s*번호|전화|휴대\s*폰|핸드폰|휴대\s*전화|H\.?P|tel|phone|기타\s*연락처)\s*\d?\s*[:：)\]]?\s*/i]];
+  const SEP = '\\s*(?:[:：)\\]]\\s*|\\s+|$)';   // 머리말 뒤에는 «:» 나 띄어쓰기가 있어야 (고객님 → «고객» 머리말로 잘못 떼지 않게)
+  const LB = [['rcv', new RegExp('^(받는\\s*(분|사람|이)|수령인|수취인|수령자|성함|이름|담당자?|고객명?)' + SEP)], ['addr2', new RegExp('^(상세\\s*주소|상세)' + SEP)], ['addr', new RegExp('^(주소|배송지|도로명\\s*주소|도로명|지번\\s*주소|받는\\s*주소)' + SEP)], ['skip', new RegExp('^(연락처|전화\\s*번호|전화|휴대\\s*폰|핸드폰|휴대\\s*전화|H\\.?P|tel|phone|기타\\s*연락처)\\s*\\d?' + SEP, 'i')]];
   const chunks = [];
   t.split(/\n|\t|\s[\/|]\s|[\/|](?=\D)/).forEach(raw => {
     let c = raw.replace(/^[\s\-•·*▶▷,]+|[\s,]+$/g, '').replace(/^[\[(]?\d{5}[\])]?\s+/, '').replace(/^우편\s*번호\s*[:：]?\s*\d{5}\s*/, ''); if (!c || /^[\[(]?\d{5}[\])]?$/.test(c)) return;   // 우편번호는 뺌
@@ -29439,7 +29440,9 @@ function parcelParse(text) {
   if (!addr) {
     const i = chunks.findIndex((x, j) => !used.has(j) && _PC_ADDR_RE.test(x.c));
     if (i >= 0) {
-      used.add(i); const c = chunks[i].c, k = c.search(_PC_ADDR_RE);
+      used.add(i); const c = chunks[i].c; let k = c.search(_PC_ADDR_RE);
+      /* «수원시 팔달구 …»처럼 시·도 이름 없이 시부터 쓴 주소 — 앞의 «○○시·○○군·○○도» 낱말도 주소로 */
+      for (let g = 0; g < 3; g++) { const mm = c.slice(0, k).match(/([가-힣]+(?:특별시|광역시|특별자치시|특별자치도|시|군|도))\s*$/); if (!mm) break; k -= mm[0].length; }
       addr = c.slice(k).trim();
       const pre = c.slice(0, k).replace(/[\s,:：]+$/, '').trim();
       if (pre && !out.rcv && pre.length <= 30 && /[가-힣A-Za-z]/.test(pre)) out.rcv = pre;
