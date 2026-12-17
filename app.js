@@ -5253,8 +5253,123 @@ function restockCardHtml() {
       </div></div>`;
   }).join('') : `<div class="empty"><i class="ti ti-calendar-off"></i>예정된 입고가 없습니다</div>`;
   return `<div class="card" style="margin-top:14px">
-    <div class="card-h"><h3><i class="ti ti-truck-delivery"></i>예정 입고 (재입고 예정)${list.length ? ` <span style="font-size:12px;font-weight:500;color:var(--t3)">${list.length}건</span>` : ''}</h3><button class="btn btn-sm" onclick="openRestockForm()"><i class="ti ti-plus"></i>예정 등록</button></div>
+    <div class="card-h"><h3><i class="ti ti-truck-delivery"></i>예정 입고 (재입고 예정)${list.length ? ` <span style="font-size:12px;font-weight:500;color:var(--t3)">${list.length}건</span>` : ''}</h3><button class="btn btn-sm" onclick="openRestockForm()"><i class="ti ti-plus"></i>예정 등록</button> <button class="btn btn-sm" onclick="rpOpen()" title="주문·출항 엑셀 줄을 복사해 붙여넣으면 재고 품목에 맞춰 한꺼번에"><i class="ti ti-clipboard-text"></i>엑셀 붙여넣기</button></div>
     <div id="restock-scroll" data-keepscroll style="max-height:300px;overflow-y:auto;-webkit-overflow-scrolling:touch">${rows}</div></div>`;
+}
+
+/* ══════════════════════════════════════════════════════════
+   ★ 12-17 예정 입고 «엑셀 붙여넣기» — 중국 쪽 주문·적재 엑셀(업체 / 중국명 / 한글명 / 규격 / 장수)을 복사해 붙여넣으면
+     재고 품목에 맞춰 예정 입고를 한꺼번에 잡는다
+   사용자: "엑셀 캡처해서 올리면 이 자재 주문했고 언제 출항한다고 적혀있는 건데 이걸 예정입고로 잡아놔줄 수 있음?"
+          → 답: 예정일은 «14일 뒤» · 올릴 때 가감할 수 있게 · 우리 것(DW)만 등록
+   · 줄마다: 업체(DW·DW-L&C·WOT·TMS…) · 한글 이름 칸 · 규격(12x1600x3200) · 장수(규격 뒤 숫자)
+   · «12月 第2个柜 12-11日装柜» 같은 머리 줄이 있으면 컨테이너 이름(12월 2번째 컨테이너)·적재일(12/11)을 읽음
+   · 예정일 기본 = 적재일(없으면 오늘) + 14일 · −7/−1/+1/+7 로 가감 · 직접 고르기도
+   · 품목 맞추기: 이름(띄어쓰기·마감·같은말 무시) + 규격(두께·크기 같으면 가산, 다르면 감산) · DW-L&C 는 «(L&C)» 품목 우선 · 유광→폴리싱
+   · 기본 체크 = 업체 DW · DW-L&C 이고 품목이 맞은 줄 (WOT·TMS·DW-WOT 등은 꺼 둠, 켜면 등록)
+   · 같은 품목 여러 줄은 장수 합침 · 저장은 «주문함» 예정 입고와 같은 방식(ordPlan) → 그 컨테이너 인보이스를 수입·통관에 올리면 인보이스 기록으로 바뀜
+   ══════════════════════════════════════════════════════════ */
+let _rp = null;
+function rpOpen() {
+  _rp = { text: '', rows: null, base: todayStr(), date: smpAddDays(todayStr(), 14), note: '' };
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-clipboard-text"></i>예정 입고 — 엑셀 붙여넣기</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div id="rp-body"></div>
+    <div class="frm-foot"><button class="btn" style="flex:1" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:2" id="rp-go" onclick="rpSave()" disabled><i class="ti ti-check"></i>예정 입고 등록</button></div>`);
+  try { el('sheet').style.maxWidth = '980px'; } catch (e) { }
+  rpDraw();
+}
+function _rpDims(s) { const n = String(s || '').match(/\d+(\.\d+)?/g) || []; return n.map(Number).sort((a, b) => a - b).join('x'); }
+function rpParse(text) {
+  const out = { rows: [], note: '', base: '' };
+  String(text || '').replace(/\r/g, '').split('\n').forEach(line => {
+    const raw = line.trim(); if (!raw) return;
+    const cm = raw.match(/(\d{1,2})\s*月\s*第?\s*(\d+)\s*个?\s*柜/); if (cm && !out.note) out.note = cm[1] + '월 ' + cm[2] + '번째 컨테이너';
+    const lm = raw.match(/(\d{1,2})\s*[-\/.月]\s*(\d{1,2})\s*日?\s*(装柜|装|출항|적재|开船|船期)/); if (lm && !out.base) { const y = +todayStr().slice(0, 4), mo = +lm[1], da = +lm[2]; let yy = y; if (mo >= 11 && +todayStr().slice(5, 7) <= 2) yy = y - 1; out.base = yy + '-' + String(mo).padStart(2, '0') + '-' + String(da).padStart(2, '0'); }
+    let cells = raw.split('\t').map(c => c.trim()).filter(Boolean); if (cells.length < 3) cells = raw.split(/\s{2,}/).map(c => c.trim()).filter(Boolean);
+    const si = cells.findIndex(c => /\d+\s*[x×*X]\s*\d+\s*[x×*X]\s*\d+/.test(c)); if (si < 0) return;
+    const qc = cells.slice(si + 1).find(c => /^\d+$/.test(c)); const qty = qc ? parseInt(qc, 10) : 0; if (!(qty > 0)) return;
+    const brand = (cells.slice(0, si).find(c => /^[A-Z]{2,5}(-[A-Z&]{1,6})?$/.test(c)) || '').toUpperCase();
+    const ko = cells.slice(0, si).filter(c => /[가-힣]/.test(c)); const lat = cells.slice(0, si).filter(c => /[A-Za-z]{3,}/.test(c) && c.toUpperCase() !== brand);
+    const name = ko.length ? ko[ko.length - 1] : (lat[0] || ''); if (!name) return;
+    out.rows.push({ brand, name, spec: cells[si].replace(/\s+/g, ''), qty });
+  });
+  return out;
+}
+function rpMatch(row) {
+  const inv = (state.inventory || []).filter(i => i && i.name && !/파손|반제품|샘플|SAMPLE/i.test(i.name));
+  let nm = String(row.name).replace(/(\d+)\s*티(?![가-힣])/g, '$1T').replace(/유광/g, '폴리싱').replace(/무광/g, '매트').replace(/\s+\d{2}\s*$/, '');   // «키프로스 그레이 88» 끝 번호 떼기
+  const fin = (nm.match(SMP_FIN_RE) || [''])[0], want = _rpDims(row.spec), lnc = /L&C/i.test(row.brand || '');
+  const tb = _smpNorm(nm.replace(SMP_FIN_DEL, ' ').replace(/\b\d+(\.\d+)?\s*T\b/gi, ' '));
+  if (!tb) return { st: 'none', it: null, cands: [] };
+  const sc = inv.map(i => {
+    const cb = _smpNorm(String(i.name).replace(SMP_FIN_DEL, ' ')); let v = 0;
+    if (cb === tb) v = 100; else if (cb.startsWith(tb) || tb.startsWith(cb)) v = 85 - Math.abs(cb.length - tb.length) * 2;
+    else if (cb.indexOf(tb) >= 0 || tb.indexOf(cb) >= 0) v = 75 - Math.abs(cb.length - tb.length) * 2;
+    else { const sim = 1 - _smpLev(tb, cb) / Math.max(tb.length, cb.length); if (sim >= 0.6) v = Math.round(sim * 70); }
+    if (!v) return null;
+    v += _rpDims(i.spec) === want ? 20 : -30;
+    if (fin) v += String(i.name).indexOf(fin) >= 0 ? 6 : -4;
+    const iL = /L&C/i.test(i.name); if (lnc) v += iL ? 8 : -2; else if (iL) v -= 6;
+    return { it: i, v };
+  }).filter(Boolean).sort((a, b) => b.v - a.v);
+  if (!sc.length) return { st: 'none', it: null, cands: [] };
+  const top = sc[0], cands = sc.slice(0, 5).map(x => x.it);
+  const tie = sc.filter(x => x.v === top.v).length > 1;
+  return { st: (top.v >= 110 && !tie) ? 'ok' : 'pick', it: top.it, cands };
+}
+function rpRun() {
+  const ta = el('rp-text'); if (!_rp || !ta) return;
+  _rp.text = ta.value; const P = rpParse(ta.value);
+  if (!P.rows.length) { toast('규격(12x1600x3200)과 장수가 있는 줄을 못 찾았습니다'); return; }
+  if (P.note && !(el('rp-note') || {}).value) _rp.note = P.note; else _rp.note = (el('rp-note') || {}).value || _rp.note;
+  if (P.base) { _rp.base = P.base; _rp.date = smpAddDays(P.base, 14); }
+  _rp.rows = P.rows.map(r => { const m = rpMatch(r); const ours = r.brand === 'DW' || r.brand === 'DW-L&C' || !r.brand; return Object.assign(r, { st: m.st, itemId: m.it ? m.it.id : '', cands: m.cands.map(i => i.id), on: ours && !!m.it }); });
+  rpDraw();
+}
+function rpDate(d) { if (!_rp) return; _rp.date = smpAddDays(_rp.date || todayStr(), d); rpDraw(); }
+function rpDraw() {
+  const box = el('rp-body'); if (!box || !_rp) return;
+  const P = _rp, invById = id => (state.inventory || []).find(i => i.id === id);
+  const dl = `<datalist id="rp-inv">${(state.inventory || []).filter(i => i.name && !/파손|반제품/.test(i.name)).map(i => `<option value="${esc(i.name)}">${esc(i.spec || '')}</option>`).join('')}</datalist>`;
+  const rows = (P.rows || []).map((r, i) => {
+    const it = invById(r.itemId), b = r.st === 'ok' ? '<span class="pill" style="background:#e3f4ec;color:#0F6E56;font-size:11px">맞음</span>' : r.itemId ? '<span class="pill" style="background:#fff4e0;color:#8a5a00;font-size:11px">확인</span>' : '<span class="pill" style="background:#fde8e6;color:#c0341d;font-size:11px">재고에 없음</span>';
+    const alt = r.st !== 'ok' ? r.cands.filter(id => id !== r.itemId).slice(0, 3).map(id => { const x = invById(id); return x ? `<button type="button" class="btn btn-ghost btn-sm" style="font-size:11px;padding:1px 7px" onclick="_rp.rows[${i}].itemId='${id}';_rp.rows[${i}].st='ok';_rp.rows[${i}].on=true;rpDraw()">${esc(x.name)}</button>` : ''; }).join('') : '';
+    return `<tr style="${r.on ? '' : 'opacity:.5'}"><td style="text-align:center"><input type="checkbox" ${r.on ? 'checked' : ''} onchange="_rp.rows[${i}].on=this.checked;rpDraw()" style="width:17px;height:17px"></td>
+      <td style="font-size:12px;white-space:nowrap">${esc(r.brand || '-')}</td><td style="font-size:12.5px">${esc(r.name)}</td><td style="font-size:12px;white-space:nowrap;color:var(--t3)">${esc(r.spec)}</td><td style="text-align:right;font-weight:800">${r.qty}</td>
+      <td>${b} <input list="rp-inv" value="${esc(it ? it.name : '')}" placeholder="재고 품목 고르기" onchange="const x=(state.inventory||[]).find(q=>q.name===this.value.trim());_rp.rows[${i}].itemId=x?x.id:'';_rp.rows[${i}].st=x?'ok':'none';_rp.rows[${i}].on=!!x;rpDraw()" style="min-width:190px;font-size:13px;padding:4px 7px">${it ? `<span style="font-size:11px;color:var(--t3)"> ${esc(it.spec || '')}</span>` : ''}${alt ? `<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${alt}</div>` : ''}</td></tr>`;
+  }).join('');
+  const sel = (P.rows || []).filter(r => r.on && r.itemId), nItems = new Set(sel.map(r => r.itemId)).size, nQ = sel.reduce((a, r) => a + r.qty, 0);
+  const dd = daysFromNow(P.date);
+  box.innerHTML = dl + `<div style="font-size:12.5px;color:var(--t2);margin-bottom:6px">엑셀에서 줄을 그대로 복사해 붙여넣으세요 (업체 · 중국명 · 한글명 · 규격 · 장수). «12月 第2个柜 12-11日装柜» 머리 줄도 같이 넣으면 컨테이너 이름·적재일을 읽습니다.</div>
+    <textarea id="rp-text" rows="${P.rows ? 3 : 8}" style="width:100%;font-size:13px;padding:8px 10px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical" placeholder="DW	意大利米白洞	트라버티노 아이보리	6x1200x2700	14">${esc(P.text || '')}</textarea>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 10px"><button type="button" class="btn btn-sm btn-pri" onclick="rpRun()"><i class="ti ti-wand"></i>재고 품목에 맞추기</button></div>
+    <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;background:#fff8e6;border:1.5px solid #f0d48a;border-radius:10px;padding:9px 12px">
+      <div><div style="font-size:12px;font-weight:700;color:#8a5a00">입고 예정일 <span style="font-weight:500">(${P.base === todayStr() ? '오늘' : esc(P.base.slice(5).replace('-', '/')) + ' 적재'} + 14일 기본)</span></div>
+        <div style="display:flex;gap:4px;align-items:center;margin-top:4px"><button type="button" class="btn btn-sm" onclick="rpDate(-7)">−7</button><button type="button" class="btn btn-sm" onclick="rpDate(-1)">−1</button>
+        <input type="date" value="${esc(P.date)}" onchange="_rp.date=this.value;rpDraw()" style="font-size:14px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px"><button type="button" class="btn btn-sm" onclick="rpDate(1)">+1</button><button type="button" class="btn btn-sm" onclick="rpDate(7)">+7</button>
+        <span style="font-size:12px;color:var(--t3)">${dd != null ? (dd >= 0 ? 'D-' + dd : (-dd) + '일 지남') : ''}</span></div></div>
+      <div style="flex:1;min-width:200px"><div style="font-size:12px;font-weight:700;color:#8a5a00">컨테이너 / 메모</div><input id="rp-note" value="${esc(P.note || '')}" oninput="_rp.note=this.value" placeholder="예) 12월 2번째 컨테이너" style="width:100%;margin-top:4px;font-size:14px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px"></div></div>
+    ${P.rows ? `<div style="max-height:46vh;overflow:auto;margin-top:10px;border:1px solid var(--bd);border-radius:9px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--soft);font-size:11.5px;color:var(--t3)"><th style="padding:6px">등록</th><th>업체</th><th>엑셀 이름</th><th>규격</th><th style="text-align:right">장수</th><th style="text-align:left;padding-left:6px">재고 품목</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div style="font-size:11.5px;color:var(--t3);margin-top:6px">우리 것(DW · DW-L&C)만 기본으로 체크됩니다. 같은 품목 여러 줄은 장수를 합쳐 한 건으로 · 이 컨테이너 인보이스를 수입·통관에 올리면 그 기록으로 바뀝니다.</div>` : ''}`;
+  const go = el('rp-go'); if (go) { go.disabled = !nItems || !P.date; go.innerHTML = `<i class="ti ti-check"></i>예정 입고 등록${nItems ? ` (${nItems}품목 · ${nQ}장)` : ''}`; }
+}
+async function rpSave() {
+  const P = _rp; if (!P || !P.rows) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(P.date || '')) { toast('입고 예정일을 정해 주세요'); return; }
+  const note = String((el('rp-note') || {}).value || P.note || '').trim();
+  const sum = new Map(); P.rows.filter(r => r.on && r.itemId).forEach(r => sum.set(r.itemId, (sum.get(r.itemId) || 0) + r.qty));
+  if (!sum.size) { toast('등록할 줄을 체크해 주세요'); return; }
+  const dup = [...sum.keys()].filter(id => (state.restocks || []).some(r => !r.done && r.itemId === id && note && r.note === note));
+  if (dup.length && !confirm('같은 메모(' + note + ')로 이미 잡힌 품목이 ' + dup.length + '개 있습니다. 그래도 더 등록할까요?')) return;
+  if (_busy) return; _busy = true; let n = 0;
+  try {
+    for (const [id, q] of sum) {
+      const it = (state.inventory || []).find(i => i.id === id); if (!it) continue;
+      await Store.add('restocks', { itemName: it.name, itemId: it.id, spec: it.spec || '', jang: q, expectedDate: P.date, note: note || '엑셀 붙여넣기', done: false, ordPlan: true, src: 'paste', createdAt: Date.now(), by: (me && me.name) || '' }); n++;
+    }
+  } finally { _busy = false; }
+  closeModal(); _rp = null; toast('예정 입고 ' + n + '품목 등록 (' + P.date + ')');
+  try { if (tab === 'stock') renderStock(); } catch (e) { }
 }
 
 /* ===================================================================
@@ -28741,6 +28856,7 @@ function smpBasinKinds() {
 function smpIns() { return smpMeta('smpIn'); }
 /* 재고 품목 이름 → 샘플 컬러 이름 (두께·원산지·번호 괄호는 빼고, 마감 괄호는 남긴다) */
 const SMP_FIN_RE = /매트|폴리|레더|크롬|새틴|글로시|러프|허니/;
+const SMP_FIN_DEL = /폴리싱|매트|폴리|레더|크롬|새틴|글로시|러프|허니/g;   // 이름 비교할 때 마감 낱말 통째로 지우기 («폴리싱»에서 «싱»이 남지 않게)
 function smpColorOf(name) {
   const s = String(name || '');
   const fins = (s.match(/\(([^)]*)\)/g) || []).map(x => x.replace(/[()]/g, '').trim()).filter(x => SMP_FIN_RE.test(x));
@@ -29104,9 +29220,9 @@ function smpPasteParse(text) {
 function smpMatchColor(src) {
   const cl = smpColors(), st = smpStockMap();
   const finM = String(src).match(SMP_FIN_RE), fin = finM ? finM[0] : '';
-  const tb = _smpNorm(String(src).replace(SMP_FIN_RE, ' '));
+  const tb = _smpNorm(String(src).replace(SMP_FIN_DEL, ' '));
   if (!tb) return { st: 'none', c: '', cands: [] };
-  const toks = _smpNormTok(String(src).replace(SMP_FIN_RE, ' ')).split(/[\s\-_.,·]+/).filter(k => k.length >= 2);
+  const toks = _smpNormTok(String(src).replace(SMP_FIN_DEL, ' ')).split(/[\s\-_.,·]+/).filter(k => k.length >= 2);
   const sc = cl.map(c => {
     const cb = _smpNorm(c); let v = 0;
     if (cb === tb) v = 100;
