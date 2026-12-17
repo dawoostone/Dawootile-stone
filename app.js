@@ -29072,12 +29072,108 @@ async function smpInSave() {
 
 /* ══════════════ 샘플 출고 등록 ══════════════ */
 let _smpShipLines = [], _smpMethod = '택배';
+/* ══════════════════════════════════════════════════════════
+   ★ 12-17 샘플 출고 — 컬러 목록 «붙여넣기로 한꺼번에»
+   사용자: "샘플 출고하는 거 하나하나 넣기 너무 번거로운데 / 로마팬텀아이보리 / 트라버틴 아이보리 / … 이런식으로 우리가 복붙하면 알아서 매칭해줄 수 없는지?"
+   · 줄바꿈·쉼표·/ 로 나눔 · 앞 번호(1. -  •) 떼고 · 끝의 «2장 / x2 / ×2 / 2» 는 장수 (없으면 1장)
+   · 샘플 컬러 목록(smpColors)과 맞춤: 띄어쓰기·괄호 무시 같은 이름 → 앞/포함 → 글자 비슷함(편집거리) 순
+     마감(매트·폴리싱…)을 적었으면 그 마감 컬러를 먼저 · 같은 이름 마감만 다른 게 여럿이면 묶음 있는 쪽, 그래도 여럿이면 «골라 주세요»
+   · 바로 넣지 않고 확인 표(맞춘 컬러·장수 고칠 수 있음) → [출고 목록에 넣기] — 이미 있는 컬러는 장수만 더함
+   ══════════════════════════════════════════════════════════ */
+let _smpPaste = null;   // null = 닫힘 · { text, rows:[{src, c, qty, st:'ok'|'pick'|'none', cands:[]}] }
+function smpPasteToggle() { _smpPaste = _smpPaste ? null : { text: '', rows: null }; smpPasteDraw(); if (_smpPaste) setTimeout(() => { try { el('smp-paste-t').focus(); } catch (e) { } }, 50); }
+const SMP_SYN = [[/트라버티노|트래버틴|트라베르틴|트레버틴|트라버틴/g, '트라버틴'], [/깔라까따|칼라까타|깔라카타|까라까따/g, '칼라카타'], [/스테튜아리오|스타츄아리오|스태츄아리오/g, '스타투아리오'], [/아이보리|아이보리이/g, '아이보리']];
+function _smpNormTok(v) { let t = String(v || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\b\d+(\.\d+)?\s*t\b/g, ' '); SMP_SYN.forEach(([re, to]) => { t = t.replace(re, to); }); return t; }
+function _smpNorm(v) { return _smpNormTok(v).replace(/[\s\-_.,·'"]/g, ''); }
+function _smpLev(a, b) {
+  if (a === b) return 0; if (!a.length) return b.length; if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[b.length];
+}
+function smpPasteParse(text) {
+  const out = [];
+  String(text || '').split(/[\n,，\/;]+/).forEach(raw => {
+    let t = raw.replace(/^\s*(\d+\s*[.)]|[-•·*▶▷]|\d+\s+(?=\D))\s*/, '').trim(); if (!t) return;
+    let qty = 1; const m = t.match(/\s*(?:[x×*]\s*(\d+)|(\d+)\s*(?:장|ea|EA|개|pcs)?)\s*$/);
+    if (m && t.length > m[0].length) { const q = parseInt(m[1] || m[2], 10); if (q > 0 && q < 100) { qty = q; t = t.slice(0, t.length - m[0].length).trim(); } }
+    if (t) out.push({ src: t, qty });
+  });
+  return out;
+}
+function smpMatchColor(src) {
+  const cl = smpColors(), st = smpStockMap();
+  const finM = String(src).match(SMP_FIN_RE), fin = finM ? finM[0] : '';
+  const tb = _smpNorm(String(src).replace(SMP_FIN_RE, ' '));
+  if (!tb) return { st: 'none', c: '', cands: [] };
+  const toks = _smpNormTok(String(src).replace(SMP_FIN_RE, ' ')).split(/[\s\-_.,·]+/).filter(k => k.length >= 2);
+  const sc = cl.map(c => {
+    const cb = _smpNorm(c); let v = 0;
+    if (cb === tb) v = 100;
+    else if (cb.startsWith(tb) || tb.startsWith(cb)) v = 85 - Math.abs(cb.length - tb.length) * 2;
+    else if (cb.indexOf(tb) >= 0 || tb.indexOf(cb) >= 0) v = 75 - Math.abs(cb.length - tb.length) * 2;
+    else if (toks.length > 1 && toks.every(k => cb.indexOf(k) >= 0)) v = cb.length === tb.length ? 92 : 80 - Math.abs(cb.length - tb.length) * 2;   // 낱말 순서만 다름 (트라버틴 아이보리 ↔ 아이보리 트라버틴)
+    else { const sim = 1 - _smpLev(tb, cb) / Math.max(tb.length, cb.length); if (sim >= 0.6) v = Math.round(sim * 70); }
+    if (!v) return null;
+    if (fin) v += c.indexOf(fin) >= 0 ? 6 : -3;
+    return { c, v, base: cb, left: (st.get(c) || {}).qty || 0 };
+  }).filter(Boolean).sort((a, b) => b.v - a.v || b.left - a.left || a.c.length - b.c.length);
+  if (!sc.length) return { st: 'none', c: '', cands: [] };
+  const top = sc[0], cands = sc.slice(0, 5).map(x => x.c);
+  const ties = sc.filter(x => x.v === top.v);
+  if (ties.length > 1) {   // 마감만 다른 같은 이름 등 — 묶음 있는 게 하나면 그걸로
+    const withStock = ties.filter(x => x.left > 0);
+    if (withStock.length === 1) return { st: 'pick', c: withStock[0].c, cands };   // 마감만 다른 게 여럿 — 묶음 있는 쪽을 먼저 넣되 «확인»으로 보여 줌
+    return { st: 'pick', c: top.c, cands };
+  }
+  return { st: top.v >= 85 && !(fin && top.c.indexOf(fin) < 0) ? 'ok' : 'pick', c: top.c, cands };   // 적은 마감이 없는 컬러면 «확인»
+}
+function smpPasteRun() {
+  const ta = el('smp-paste-t'); if (!_smpPaste || !ta) return;
+  _smpPaste.text = ta.value;
+  const items = smpPasteParse(ta.value);
+  if (!items.length) { toast('붙여넣은 컬러가 없습니다'); return; }
+  _smpPaste.rows = items.map(x => Object.assign({ src: x.src, qty: x.qty }, smpMatchColor(x.src)));
+  smpPasteDraw();
+}
+function smpPasteDraw() {
+  const box = el('smp-paste'); if (!box) return;
+  const P = _smpPaste; if (!P) { box.innerHTML = ''; return; }
+  const badge = r => r.st === 'ok' ? '<span class="smb ok" style="font-size:10.5px">맞음</span>' : r.st === 'pick' ? '<span class="smb low" style="font-size:10.5px;background:#fff4e0;color:#8a5a00">확인</span>' : '<span class="smb low" style="font-size:10.5px">못 찾음</span>';
+  const st = smpStockMap();
+  const rows = P.rows ? P.rows.map((r, i) => `<tr style="${r.skip ? 'opacity:.45' : ''}">
+      <td style="font-size:12.5px;color:var(--t2)">${esc(r.src)}</td>
+      <td>${badge(r)}</td>
+      <td><input list="smp-cl" value="${esc(r.c)}" placeholder="컬러 고르기" onchange="_smpPaste.rows[${i}].c=this.value.trim();_smpPaste.rows[${i}].st=this.value.trim()?'ok':'none';smpPasteDraw()" style="min-width:170px;font-size:13.5px;padding:4px 7px">
+        ${r.c ? `<span style="font-size:11px;color:${((st.get(r.c) || {}).qty || 0) > 0 ? 'var(--t3)' : '#c0341d'}">${(st.get(r.c) || {}).qty || 0}묶음</span>` : ''}
+        ${r.st !== 'ok' && r.cands.length > 1 ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${r.cands.filter(c => c !== r.c).slice(0, 4).map(c => `<button type="button" class="smchip" style="font-size:11px;padding:1px 7px" data-c="${esc(c)}" onclick="_smpPaste.rows[${i}].c=this.dataset.c;_smpPaste.rows[${i}].st='ok';smpPasteDraw()">${esc(c)}</button>`).join('')}</div>` : ''}</td>
+      <td class="nw"><input type="number" inputmode="numeric" min="0" value="${r.qty}" onchange="_smpPaste.rows[${i}].qty=Math.max(0,parseInt(this.value,10)||0)" style="width:56px;font-size:13.5px;padding:4px 6px;text-align:right">장</td>
+      <td class="c"><button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${r.skip ? '다시 넣기' : '빼기'}" onclick="_smpPaste.rows[${i}].skip=!_smpPaste.rows[${i}].skip;smpPasteDraw()"><i class="ti ti-${r.skip ? 'arrow-back-up' : 'x'}"></i></button></td></tr>`).join('') : '';
+  const nOk = P.rows ? P.rows.filter(r => !r.skip && r.c && r.qty > 0).length : 0, nBad = P.rows ? P.rows.filter(r => !r.skip && (!r.c || r.st === 'pick')).length : 0;
+  box.innerHTML = `<div style="border:1.5px solid #b5d4f4;background:#f6faff;border-radius:10px;padding:10px 12px;margin-bottom:8px">
+    <textarea id="smp-paste-t" rows="5" placeholder="예)&#10;로마팬텀아이보리&#10;트라버틴 아이보리 2장&#10;칼라카타 오로 x2" style="width:100%;font-size:14px;padding:8px 10px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical">${esc(P.text || '')}</textarea>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn btn-sm btn-pri" onclick="smpPasteRun()"><i class="ti ti-wand"></i>컬러 맞추기</button><button type="button" class="btn btn-sm btn-ghost" onclick="smpPasteToggle()">닫기</button><span style="font-size:11px;color:var(--t3)">한 줄에 한 컬러 (쉼표도 됨) · 끝에 «2장» «x2» 적으면 장수 · 없으면 1장</span></div>
+    ${P.rows ? `<div class="smw" style="margin-top:8px"><table class="smt"><thead><tr><th>붙여넣은 글</th><th></th><th>맞춘 컬러</th><th>장수</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:7px"><button type="button" class="btn btn-sm btn-pri" ${nOk ? '' : 'disabled'} onclick="smpPasteApply()"><i class="ti ti-arrow-down"></i>출고 목록에 넣기 (${nOk}색)</button>${nBad ? `<span style="font-size:11.5px;color:#8a5a00">«확인»·«못 찾음» ${nBad}줄 — 맞는 컬러를 고르거나 빼 주세요</span>` : '<span style="font-size:11.5px;color:#0F6E56">모두 맞췄습니다</span>'}</div>` : ''}
+  </div>`;
+}
+function smpPasteApply() {
+  const P = _smpPaste; if (!P || !P.rows) return;
+  const all = smpColors(), add = P.rows.filter(r => !r.skip && r.c && r.qty > 0);
+  const unknown = add.filter(r => all.indexOf(r.c) < 0).map(r => r.c);
+  if (unknown.length && !confirm('샘플 컬러 목록에 없는 이름이 있습니다:\n' + unknown.join(', ') + '\n\n그대로 넣을까요? (아니면 취소 후 목록에서 고르세요)')) return;
+  _smpShipLines = _smpShipLines.filter(l => l.c);   // 빈 줄은 지우고
+  add.forEach(r => { const ex = _smpShipLines.find(l => l.c === r.c); if (ex) ex.qty = (+ex.qty || 0) + r.qty; else _smpShipLines.push({ c: r.c, qty: r.qty }); });
+  if (!_smpShipLines.length) _smpShipLines.push({ c: '', qty: 1 });
+  _smpPaste = null; smpPasteDraw(); smpLinesDraw(); smpParcelItemAuto();
+  toast(add.length + '색 넣었습니다');
+}
 let _smpBasins = [], _smpEtc = [], _smpMode = '';
 function smpShipOpen(pre) {
   pre = pre || {};
   _smpMode = pre.mode === 'etc' ? 'etc' : '';
   const etcM = _smpMode === 'etc';
-  _smpShipLines = etcM ? [] : (pre.lines ? pre.lines.slice() : [{ c: '', qty: 1 }]);
+  _smpShipLines = etcM ? [] : (pre.lines ? pre.lines.slice() : [{ c: '', qty: 1 }]); _smpPaste = null;
   _smpBasins = pre.basins ? pre.basins.slice() : (+pre.basinQty ? [{ c: '', qty: +pre.basinQty }] : []);
   _smpEtc = pre.etc ? pre.etc.slice() : (etcM ? [{ name: '', qty: 1, unit: '개' }] : []);
   _smpMethod = pre.method || '택배';
@@ -29098,6 +29194,8 @@ function smpShipOpen(pre) {
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:2px 0 6px;font-size:12.5px"><b style="color:#127352"><i class="ti ti-flame"></i> 잘나가는 컬러로 채우기</b>
         ${SMP_SETS.map(n => `<button type="button" class="smchip" ${hot.length ? '' : 'disabled'} onclick="smpHotFill(${n})" title="${esc(hot.slice(0, n).map((r, i) => (i + 1) + '. ' + r.c).join('\n'))}">${n}색</button>`).join('')}
         <span style="font-size:11px;color:var(--t3)">${hot.length ? '최근 6개월 출고 ㎡ 순 · 묶음 0 컬러는 빼고 다음 순위 · 컬러당 1장' : '최근 6개월 출고 기록이 없어 순위를 못 만듭니다'}</span></div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px;font-size:12.5px"><button type="button" class="smchip" style="border-color:#1b4fb0;color:#1b4fb0;font-weight:700" onclick="smpPasteToggle()"><i class="ti ti-clipboard-text"></i> 붙여넣기로 한꺼번에</button><span style="font-size:11px;color:var(--t3)">카톡·메모의 컬러 목록을 그대로 붙여넣으면 알아서 맞춰 줍니다</span></div>
+      <div id="smp-paste"></div>
       <div class="smw" style="margin-bottom:4px"><table class="smt"><thead><tr><th>컬러</th><th>안 뜯은 묶음</th><th>보낼 장수</th><th></th></tr></thead><tbody id="smp-lines"></tbody></table></div>
       <button type="button" class="btn btn-ghost btn-sm" onclick="smpLineAdd()"><i class="ti ti-plus"></i>컬러 추가</button>
       <label>세면대 샘플 <span style="font-weight:500;color:var(--t3)">— 종류별 · 기록만</span></label>
