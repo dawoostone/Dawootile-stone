@@ -29374,11 +29374,13 @@ function parcelFormHtml(px, v, full) {
   const inp = (k, ph, extra) => `<input id="${px}-${k}" value="${esc(v[k] == null ? '' : v[k])}" placeholder="${esc(ph || '')}" ${extra || ''}>`;
   if (!full) return `<div style="border:1.5px solid #c9daf8;background:#f6f9ff;border-radius:10px;padding:4px 12px 10px;margin-top:10px">
       <div style="font-weight:800;font-size:13px;margin-top:8px;color:#1b4fb0"><i class="ti ti-motorbike"></i> 퀵 — 받는 곳 (창고 포장 지시서에 찍힘 · 선택)</div>
+      ${parcelPasteBoxHtml(px)}
       <div class="row"><div><label>받는 분</label>${inp('rcv', '예) 김도연 디자이너님')}</div><div><label>연락처</label>${inp('tel', '010-0000-0000', 'inputmode="tel"')}</div></div>
       <div class="row"><div style="flex:2"><label>주소</label>${inp('addr', '도로명 주소')}</div><div><label>상세주소</label>${inp('addr2', '층·호수·회사명')}</div></div></div>`;
   const pay = v.pay || '';
   return `<div style="border:1.5px solid #f0c060;background:#fffaf0;border-radius:10px;padding:4px 12px 10px;margin-top:10px">
       <div style="font-weight:800;font-size:13px;margin-top:8px;color:#8a5a00"><i class="ti ti-truck"></i> 택배 (경동) 정보</div>
+      ${parcelPasteBoxHtml(px)}
       <label>보내는 사람</label>
       <div class="smseg" id="${px}-snd">${['우리', '대리'].map(s => `<button type="button" class="${(v.sender || '우리') === s ? 'on' : ''}" onclick="parcelSender('${px}','${s}')">${s === '우리' ? '다우 (우리가 보냄) → 경동 엑셀' : '거래처 대리발송 → 복사 문구'}</button>`).join('')}</div>
       <div id="${px}-sndname-w" style="${(v.sender || '우리') === '대리' ? '' : 'display:none'}"><label>보내는 사람 이름 <span style="color:var(--red-t)">*</span> <span style="font-weight:500;color:var(--t3)">(송장에 찍힐 거래처 이름)</span></label>${inp('sndname', '고른 거래처가 자동으로 들어갑니다', 'oninput="this.dataset.auto=\'0\'"')}</div>
@@ -29389,6 +29391,79 @@ function parcelFormHtml(px, v, full) {
       <div class="row"><div style="flex:1.6"><label>품목명</label>${inp('item', '세라믹 샘플', 'oninput="this.dataset.auto=\'0\'"')}</div><div><label>박스 수</label>${inp('qty', '1', 'type="number" inputmode="numeric"')}</div><div><label>물품가액 (만원)</label>${inp('price', '10', 'type="number" inputmode="numeric"')}</div><div><label>운임 (원)</label>${inp('fee', '6000', 'type="number" inputmode="numeric"')}</div></div>
       <label>택배 메모 (선택)</label>${inp('memo', '경동 엑셀 «메모» 칸')}
     </div>`;
+}
+/* ══════════════════════════════════════════════════════════
+   ★ 12-17 받는 분·연락처·주소 «붙여넣기» → 알아서 칸에 나눠 넣기
+   사용자: "받는 사람 연락처랑 주소지 같은 것도 복사해서 넣으면 알아서 인식해서 매칭해줘"
+   · 전화번호(010·02·031… / +82) → 연락처, 두 번째 번호 → 기타 연락처 (퀵은 연락처만)
+   · «받는분·수령인·이름·연락처·주소·상세주소» 같은 머리말이 있으면 그걸 따르고, 없으면
+     시·도 이름이나 «○○구 ○○로 12» 모양으로 주소를 찾고 나머지 짧은 글을 받는 분으로
+   · 주소는 도로명 번호(…로 12 / …길 3-4)나 지번(…동 123-4) 뒤를 상세주소로 나눔 «(개포동, ○○아파트)» 괄호는 주소에 붙임
+   · 찾은 것만 덮어씀 (못 찾은 칸은 그대로) · 채운 칸은 잠깐 노랗게
+   ══════════════════════════════════════════════════════════ */
+function parcelPasteBoxHtml(px) {
+  return `<div style="margin:6px 0 2px"><a href="javascript:void(0)" style="font-size:12.5px;font-weight:700;color:#1b4fb0" onclick="const w=el('${px}-pst-w');w.style.display=w.style.display==='none'?'':'none';if(w.style.display==='')el('${px}-pst').focus()"><i class="ti ti-clipboard-text"></i> 받는 분 · 연락처 · 주소 붙여넣기로 채우기</a>
+    <div id="${px}-pst-w" style="display:none;margin-top:5px"><textarea id="${px}-pst" rows="3" placeholder="카톡·문자에 온 내용을 그대로 붙여넣으세요&#10;예) 김도연 010-1234-5678&#10;서울 강남구 개포로 310 (개포동) 3층 삼보인테리어" style="width:100%;font-size:13.5px;padding:7px 9px;border:1.5px solid var(--bd2);border-radius:9px;resize:vertical"></textarea>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:4px"><button type="button" class="btn btn-sm btn-pri" onclick="parcelPasteFill('${px}')"><i class="ti ti-wand"></i>칸에 나눠 넣기</button><span style="font-size:11px;color:var(--t3)">넣은 뒤 칸을 한 번 확인해 주세요</span></div></div></div>`;
+}
+const _PC_PHONE_RE = /(?:\+?82[\s.\-]?0?1\d|\(?0\d{1,2}\)?)[\s.\-)]*\d{3,4}[\s.\-]*\d{4}(?!\d)/g;
+const _PC_ADDR_RE = /(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주)[가-힣]*(?=\s)|[가-힣]{1,8}(시|군|구)\s+[가-힣0-9]{1,12}(로|길|동|읍|면|리|가)(?=\s|\d|$)/;
+function _pcPhone(raw) {
+  let d = String(raw).replace(/\D/g, ''); if (d.startsWith('82')) d = '0' + d.slice(2);
+  if (!/^0\d{8,10}$/.test(d)) return '';
+  if (d.startsWith('02')) return d.length === 9 ? d.replace(/^(02)(\d{3})(\d{4})$/, '$1-$2-$3') : d.replace(/^(02)(\d{4})(\d{4})$/, '$1-$2-$3');
+  return d.length === 10 ? d.replace(/^(\d{3})(\d{3})(\d{4})$/, '$1-$2-$3') : d.replace(/^(\d{3})(\d{4})(\d{4})$/, '$1-$2-$3');
+}
+function parcelSplitAddr(a) {
+  a = String(a || '').replace(/^\s*[\[(]?\d{5}[\])]?\s*/, '').replace(/\s+/g, ' ').trim();   // 우편번호 떼기
+  const m = a.match(/^(.*?(?:로|길)\s*\d+(?:-\d+)?)(?!\s*(?:번?길|\d|-))(?:\s*(\([^)]*\)))?[\s,]*(.*)$/) || a.match(/^(.*?(?:동|리|가)\s*(?:산\s*)?\d+(?:-\d+)?(?:번지)?)(?:\s*(\([^)]*\)))?[\s,]*(.*)$/);
+  if (!m) return { addr: a, addr2: '' };
+  return { addr: (m[1] + (m[2] ? ' ' + m[2] : '')).trim(), addr2: String(m[3] || '').replace(/^[,\s]+/, '').trim() };
+}
+function parcelParse(text) {
+  let t = String(text || '').replace(/\r/g, '');
+  const out = { rcv: '', tel: '', tel2: '', addr: '', addr2: '' };
+  const phones = []; t = t.replace(_PC_PHONE_RE, m => { const p = _pcPhone(m); if (p) { phones.push(p); return '\n'; } return m; });
+  out.tel = phones[0] || ''; out.tel2 = phones.find(p => p !== out.tel) || '';
+  const LB = [['rcv', /^(받는\s*(분|사람|이)|수령인|수취인|수령자|성함|이름|담당자?|고객명?)\s*[:：)\]]?\s*/], ['addr2', /^(상세\s*주소|상세)\s*[:：)\]]?\s*/], ['addr', /^(주소|배송지|도로명\s*주소|도로명|지번\s*주소|받는\s*주소)\s*[:：)\]]?\s*/], ['skip', /^(연락처|전화\s*번호|전화|휴대\s*폰|핸드폰|휴대\s*전화|H\.?P|tel|phone|기타\s*연락처)\s*\d?\s*[:：)\]]?\s*/i]];
+  const chunks = [];
+  t.split(/\n|\t|\s[\/|]\s|[\/|](?=\D)/).forEach(raw => {
+    let c = raw.replace(/^[\s\-•·*▶▷,]+|[\s,]+$/g, '').replace(/^[\[(]?\d{5}[\])]?\s+/, '').replace(/^우편\s*번호\s*[:：]?\s*\d{5}\s*/, ''); if (!c || /^[\[(]?\d{5}[\])]?$/.test(c)) return;   // 우편번호는 뺌
+    let lab = '';
+    for (const [k, re] of LB) { if (re.test(c)) { lab = k; c = c.replace(re, '').trim(); break; } }
+    if (c || lab) chunks.push({ c, lab });
+  });
+  const used = new Set();
+  const take = k => { const i = chunks.findIndex((x, j) => !used.has(j) && x.lab === k && x.c); if (i >= 0) { used.add(i); return chunks[i].c; } return ''; };
+  out.rcv = take('rcv'); let addr = take('addr'); out.addr2 = take('addr2');
+  if (!addr) {
+    const i = chunks.findIndex((x, j) => !used.has(j) && _PC_ADDR_RE.test(x.c));
+    if (i >= 0) {
+      used.add(i); const c = chunks[i].c, k = c.search(_PC_ADDR_RE);
+      addr = c.slice(k).trim();
+      const pre = c.slice(0, k).replace(/[\s,:：]+$/, '').trim();
+      if (pre && !out.rcv && pre.length <= 30 && /[가-힣A-Za-z]/.test(pre)) out.rcv = pre;
+    }
+  }
+  if (addr) {
+    /* 주소 다음 줄이 «101동 202호»·«3층» 같은 상세주소면 붙임 */
+    if (!out.addr2) { const j = chunks.findIndex((x, k) => !used.has(k) && !x.lab && /(\d+\s*(동|호|층)|아파트|빌딩|빌라|오피스텔|타워|센터|상가|지하|B\d)/.test(x.c) && x.c.length <= 40); if (j >= 0) { used.add(j); out.addr2 = chunks[j].c; } }
+    const sp = parcelSplitAddr(addr); out.addr = sp.addr;
+    out.addr2 = [sp.addr2, out.addr2].filter(Boolean).join(' ').trim();
+  }
+  if (!out.rcv) { const i = chunks.findIndex((x, j) => !used.has(j) && x.lab !== 'skip' && x.c && x.c.length <= 30 && /[가-힣A-Za-z]/.test(x.c)); if (i >= 0) { used.add(i); out.rcv = chunks[i].c; } }
+  return out;
+}
+function parcelPasteFill(px) {
+  const ta = el(px + '-pst'); if (!ta) return;
+  const r = parcelParse(ta.value);
+  const set = [], keys = { rcv: '받는 분', tel: '연락처', tel2: '기타 연락처', addr: '주소', addr2: '상세주소' };
+  Object.keys(keys).forEach(k => { const i = el(px + '-' + k); if (!i || !r[k]) return; i.value = r[k]; set.push(keys[k]); i.style.background = '#fff6c9'; setTimeout(() => { try { i.style.background = ''; } catch (e) { } }, 2500); });
+  if (!set.length) { toast('받는 분·연락처·주소를 찾지 못했습니다 — 칸에 직접 넣어 주세요'); return; }
+  const miss = ['rcv', 'tel', 'addr'].filter(k => !r[k] && el(px + '-' + k)).map(k => keys[k]);
+  toast('채움: ' + set.join(' · ') + (miss.length ? ' · 못 찾음: ' + miss.join(', ') : '') + ' — 확인해 주세요');
+  if (r.tel2 && !el(px + '-tel2')) toast('두 번째 번호 ' + r.tel2 + ' 는 넣을 칸이 없어 뺐습니다');
+  ta.value = ''; const w = el(px + '-pst-w'); if (w) w.style.display = 'none';
 }
 function parcelSender(px, s) {
   document.querySelectorAll('#' + px + '-snd button').forEach(b => b.classList.toggle('on', b.getAttribute('onclick').indexOf("'" + s + "'") >= 0));
