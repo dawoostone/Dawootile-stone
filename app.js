@@ -8012,19 +8012,50 @@ async function setExtraUnit(name, unit) { const list = extraItemsList().map(x =>
 async function addExtraItem() { const nmEl = el('qe-new'); const unEl = el('qe-unit'); const nm = (nmEl && nmEl.value || '').trim(); const un = (unEl && unEl.value || '').trim(); if (!nm) return; const list = extraItemsList().slice(); if (list.some(x => _normName(x.name) === _normName(nm))) { toast('이미 있는 항목입니다'); return; } list.push({ name: nm, unit: un }); await saveExtraItems(list); if (nmEl) nmEl.value = ''; if (unEl) unEl.value = ''; toast('항목 추가됨'); setTimeout(() => { if (filters.quoteSettings) renderQuoteSettings(); }, 300); }
 async function delExtraItem(name) { if (!confirm(name + ' 항목을 삭제할까요?')) return; const list = extraItemsList().filter(x => _normName(x.name) !== _normName(name)); await saveExtraItems(list); const p = Object.assign({}, extraPrices()); delete p[name]; await saveExtraPrices(p); toast('삭제됨'); setTimeout(() => { if (filters.quoteSettings) renderQuoteSettings(); }, 300); }
 async function moveExtraItem(name, dir) { const list = extraItemsList().slice(); const i = list.findIndex(x => _normName(x.name) === _normName(name)); if (i < 0) return; const j = i + dir; if (j < 0 || j >= list.length) return; const t = list[i]; list[i] = list[j]; list[j] = t; await saveExtraItems(list); setTimeout(() => { if (filters.quoteSettings) renderQuoteSettings(); }, 250); }
+// 끌어서 순서 바꾸기 (마우스·터치 공용). 손잡이를 누른 채 위아래로 움직이면 줄이 따라 움직이고, 손을 떼면 done(목록) 한 번 호출
+let _dsS = null;
+function dragSortStart(ev, handle, itemSel, done) {
+  if (ev.button != null && ev.button !== 0) return;
+  const row = handle.closest(itemSel); const box = row && row.parentElement; if (!box) return;
+  ev.preventDefault();
+  const before = [...box.querySelectorAll(':scope > ' + itemSel)].map(r => r.dataset.xname);
+  row.style.background = 'var(--soft)'; row.style.boxShadow = '0 2px 10px rgba(0,0,0,.18)'; row.style.position = 'relative'; row.style.zIndex = '5'; handle.style.cursor = 'grabbing';
+  let sp = box; while (sp && sp !== document.body) { const o = getComputedStyle(sp).overflowY; if ((o === 'auto' || o === 'scroll') && sp.scrollHeight > sp.clientHeight) break; sp = sp.parentElement; }
+  if (!sp || sp === document.body) sp = document.scrollingElement || document.documentElement;
+  _dsS = { row, box, itemSel, done, before, y: ev.clientY, sp, timer: null };
+  const move = e => { if (!_dsS) return; _dsS.y = e.clientY; _dsPlace(); };
+  const up = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+    const S = _dsS; _dsS = null; if (!S) return; clearInterval(S.timer);
+    S.row.style.background = ''; S.row.style.boxShadow = ''; S.row.style.position = ''; S.row.style.zIndex = ''; handle.style.cursor = 'grab';
+    const after = [...S.box.querySelectorAll(':scope > ' + S.itemSel)].map(r => r.dataset.xname);
+    if (after.join('\u0001') !== S.before.join('\u0001')) S.done(after); };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+  // 화면 위/아래 끝에 가까우면 자동으로 스크롤
+  _dsS.timer = setInterval(() => { if (!_dsS) return; const S = _dsS; const top = S.sp === (document.scrollingElement || document.documentElement) ? 0 : S.sp.getBoundingClientRect().top; const bot = S.sp === (document.scrollingElement || document.documentElement) ? window.innerHeight : S.sp.getBoundingClientRect().bottom; const edge = 50; let d = 0; if (S.y < top + edge) d = -12; else if (S.y > bot - edge) d = 12; if (d) { S.sp.scrollTop += d; _dsPlace(); } }, 30);
+}
+function _dsPlace() {
+  const S = _dsS; if (!S) return;
+  const rows = [...S.box.querySelectorAll(':scope > ' + S.itemSel)].filter(r => r !== S.row);
+  let ref = null; for (const r of rows) { const b = r.getBoundingClientRect(); if (S.y < b.top + b.height / 2) { ref = r; break; } }
+  if (ref) { if (S.row.nextElementSibling !== ref) S.box.insertBefore(S.row, ref); }
+  else { const last = rows[rows.length - 1]; if (last && last.nextElementSibling !== S.row) last.after(S.row); }
+}
+async function qeSortDone(names) {
+  const cur = extraItemsList(); const key = n => _normName(n);
+  const list = names.map(n => cur.find(x => key(x.name) === key(n))).filter(Boolean);
+  cur.forEach(x => { if (!list.includes(x)) list.push(x); });
+  await saveExtraItems(list); toast('순서 저장됨');
+}
 function _qsExtraRowsHtml() {
   const prices = extraPrices(); const pin = 'width:100px;font-size:13px;padding:7px 8px;border:1.5px solid var(--bd2);border-radius:8px;text-align:right'; const uin = 'width:52px;font-size:13px;padding:7px 6px;border:1.5px solid var(--bd2);border-radius:8px;text-align:center';
   const list = extraItemsList();
-  return list.map((it, idx) => { const nm = it.name; const e = esc(nm).replace(/'/g, "\\'");
-    return `<div class="mem" style="display:flex;align-items:center;gap:6px">
-      <span style="display:flex;flex-direction:column;gap:1px">
-        <i class="ti ti-chevron-up" onclick="moveExtraItem('${e}',-1)" title="위로" style="cursor:${idx === 0 ? 'default' : 'pointer'};color:${idx === 0 ? 'var(--bd2)' : 'var(--t2)'};font-size:14px"></i>
-        <i class="ti ti-chevron-down" onclick="moveExtraItem('${e}',1)" title="아래로" style="cursor:${idx === list.length - 1 ? 'default' : 'pointer'};color:${idx === list.length - 1 ? 'var(--bd2)' : 'var(--t2)'};font-size:14px"></i>
-      </span>
+  return `<div style="font-size:11px;color:var(--t3);margin-bottom:4px"><i class="ti ti-grip-vertical" style="font-size:11px;vertical-align:-1px"></i> 손잡이를 잡고 끌면 원하는 자리로 한 번에 옮겨집니다</div><div class="qe-sortlist">` + list.map((it, idx) => { const nm = it.name; const e = esc(nm).replace(/'/g, "\\'");
+    return `<div class="mem qe-item" data-xname="${esc(nm)}" style="display:flex;align-items:center;gap:6px">
+      <span class="qe-grip" onpointerdown="dragSortStart(event,this,'.qe-item',qeSortDone)" title="잡고 위아래로 끌어서 순서 바꾸기" style="touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;display:flex;align-items:center;justify-content:center;width:24px;min-height:34px;flex:none;color:var(--t2);font-size:18px;line-height:1"><i class="ti ti-grip-vertical"></i></span>
       <div class="info" style="flex:1;min-width:0"><div class="nm">${esc(nm)}</div></div>
       <input class="qe-unit" inputmode="text" placeholder="단위" value="${esc(it.unit || '')}" onchange="setExtraUnit('${e}',this.value)" style="${uin}">
       <input class="qe-price" inputmode="numeric" placeholder="단가" value="${esc(prices[nm] || '')}" onchange="saveExtraPrice('${e}',this.value)" style="${pin}">
-      <i class="ti ti-trash" onclick="delExtraItem('${e}')" title="항목 삭제" style="color:#c0341d;cursor:pointer;font-size:16px"></i></div>`; }).join('')
+      <i class="ti ti-trash" onclick="delExtraItem('${e}')" title="항목 삭제" style="color:#c0341d;cursor:pointer;font-size:16px"></i></div>`; }).join('') + `</div>`
     + `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--bd)"><div style="font-size:11px;color:#a2560f;margin-bottom:5px;font-weight:700">소비자 유형 가공비 (장당) · 소비자 견적서에만 자동 표시</div>` + CONSUMER_GAGONG.map(it => { const nm = it.name; const e = esc(nm).replace(/'/g, "\\'"); return `<div class="mem" style="display:flex;align-items:center;gap:6px"><div class="info" style="flex:1;min-width:0"><div class="nm">${esc(nm)}</div></div><input inputmode="numeric" placeholder="장당 단가" value="${esc(prices[nm] || '')}" onchange="saveExtraPrice('${e}',this.value)" style="${pin}"></div>`; }).join('') + `</div>`;
 }
 function qxRowHtml(item, d) {
