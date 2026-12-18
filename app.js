@@ -1669,7 +1669,7 @@ function custStockBody(list) {
     const dot = inStock ? 'background:#1D9E75;--pc:rgba(29,158,117,.6)' : 'background:#E23B3B;--pc:rgba(226,59,59,.75)';
     const lbl = inStock ? '<span style="font-size:11.5px;font-weight:600;color:#0F6E56">있음</span>' : '<span style="font-size:11.5px;font-weight:600;color:#A32D2D">품절</span>';
     let restock = '';
-    if (i.restockDate) { const p = String(i.restockDate).split('-'); if (p.length === 3) { const rcol = inStock ? '#2f6fed' : 'var(--amber-t)'; restock = `<div style="font-size:11px;color:${rcol};margin-top:3px;font-weight:600"><i class="ti ti-truck-delivery" style="font-size:12px;vertical-align:-1px"></i> 재입고 예정 ${+p[1]}/${+p[2]}</div>`; } }
+    if (i.restockDate && String(i.restockDate) >= restockCutoff()) { const p = String(i.restockDate).split('-'); if (p.length === 3) { const rcol = inStock ? '#2f6fed' : 'var(--amber-t)'; restock = `<div style="font-size:11px;color:${rcol};margin-top:3px;font-weight:600"><i class="ti ti-truck-delivery" style="font-size:12px;vertical-align:-1px"></i> 재입고 예정 ${+p[1]}/${+p[2]}</div>`; } }
     return `<tr>
       <td><div style="font-weight:600;color:var(--t1);word-break:keep-all">${esc(i.name)}</div>${i.spec ? `<div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(i.spec)}</div>` : ''}${restock}</td>
       <td style="text-align:right;white-space:nowrap"><div style="font-weight:700;color:${inStock ? 'var(--t1)' : 'var(--t3)'}">${jang}${itemUnit(itemCat(i))}</div></td>
@@ -2655,9 +2655,15 @@ function patternSelectHtml(name, current) {
 }
 /* ===== 예정 입고(재입고 예정) ===== */
 /* 특정 자재의 활성(미완료) 예정입고 — 예정일 빠른 순 */
-function restocksForItem(name) {
+/* ★ 12-18 사용자: "예정입고 떠있는 거는 시간 지나면 알아서 지워줘" → 답: «예정일 + 3일 지나면»
+   기록은 지우지 않고 «지난 예정 입고»로 숨긴다 — 재고 화면 목록·가용 재고(예정)·주문 추천·고객 화면 예정일에서 빠짐
+   (수입·통관에서 입고를 잡으면 지난 것이라도 예전처럼 «완료» 처리) · 재고 화면 카드 «지난 예정 입고 n건»에서 볼 수 있음 */
+const RESTOCK_GRACE = 3;
+function restockCutoff() { return smpAddDays(todayStr(), -RESTOCK_GRACE); }
+function restockExpired(r) { return !!(r && !r.done && r.expectedDate && String(r.expectedDate) < restockCutoff()); }
+function restocksForItem(name, inclExpired) {
   const key = _normName(name);
-  return (state.restocks || []).filter(r => !r.done && _normName(r.itemName) === key)
+  return (state.restocks || []).filter(r => !r.done && (inclExpired || !restockExpired(r)) && _normName(r.itemName) === key)
     .sort((a, b) => (a.expectedDate || '9999-99-99').localeCompare(b.expectedDate || '9999-99-99'));
 }
 /* 자재의 가장 이른 재입고 예정일 (없으면 '') */
@@ -2682,7 +2688,7 @@ async function syncItemRestock(name) {
      (수입·통관 «이미 입고함» 버튼은 그대로) · 수입이 아닌 예정 입고(주문 추천 등)는 예전처럼 */
 async function clearRestocksOnIn(name, info) {
   info = info || {};
-  for (const r of restocksForItem(name)) {
+  for (const r of restocksForItem(name, true)) {   // 지난 예정 입고도 입고하면 완료
     if (r.impId && info.impId !== r.impId) continue;
     try { await Store.update('restocks', r.id, { done: true, doneDate: todayStr() }); } catch (e) { }
   }
@@ -5166,8 +5172,9 @@ async function submitStock() {
    예정 입고(재입고 예정) — 발주 등록 · 실제 입고 시 자동 완료
    =================================================================== */
 /* 활성 예정입고 전체 (예정일 빠른 순) */
+function expiredRestocks() { return (state.restocks || []).filter(restockExpired).sort((a, b) => String(b.expectedDate || '').localeCompare(String(a.expectedDate || ''))); }
 function activeRestocks() {
-  return (state.restocks || []).filter(r => !r.done)
+  return (state.restocks || []).filter(r => !r.done && !restockExpired(r))
     .sort((a, b) => (a.expectedDate || '9999-99-99').localeCompare(b.expectedDate || '9999-99-99'));
 }
 let _rsN = 0;
@@ -5254,7 +5261,13 @@ function restockCardHtml() {
   }).join('') : `<div class="empty"><i class="ti ti-calendar-off"></i>예정된 입고가 없습니다</div>`;
   return `<div class="card" style="margin-top:14px">
     <div class="card-h"><h3><i class="ti ti-truck-delivery"></i>예정 입고 (재입고 예정)${list.length ? ` <span style="font-size:12px;font-weight:500;color:var(--t3)">${list.length}건</span>` : ''}</h3><button class="btn btn-sm" onclick="openRestockForm()"><i class="ti ti-plus"></i>예정 등록</button> <button class="btn btn-sm" onclick="rpOpen()" title="주문·출항 엑셀 줄을 복사해 붙여넣으면 재고 품목에 맞춰 한꺼번에"><i class="ti ti-clipboard-text"></i>엑셀 붙여넣기</button></div>
-    <div id="restock-scroll" data-keepscroll style="max-height:300px;overflow-y:auto;-webkit-overflow-scrolling:touch">${rows}</div></div>`;
+    <div id="restock-scroll" data-keepscroll style="max-height:300px;overflow-y:auto;-webkit-overflow-scrolling:touch">${rows}${(() => {
+      const ex = expiredRestocks(); if (!ex.length) return '';
+      const on = !!filters.rsExp;
+      return `<div style="margin-top:8px;font-size:12.5px"><a href="javascript:void(0)" style="color:var(--t3)" onclick="filters.rsExp=!filters.rsExp;renderStock()">${on ? '▾' : '▸'} 지난 예정 입고 ${ex.length}건 <span style="font-size:11.5px">(예정일 + ${RESTOCK_GRACE}일 지나 목록·가용 재고·주문 추천에서 빠진 것 · 날짜를 고치면 다시 살아남)</span></a></div>`
+        + (on ? ex.map(r => `<div class="alert-i b" style="opacity:.55;background:#f6f7f8;border-color:#e3e6ea"><div class="ai" style="color:var(--t3)"><i class="ti ti-clock-off"></i></div><div class="at"><b style="word-break:keep-all">${esc(r.itemName)}${r.jang ? ` · ${+r.jang || 0}장` : ''}</b><span>예정 ${esc(r.expectedDate || '-')} · 지남${r.note ? ' · ' + esc(r.note) : ''}</span></div>
+          <div style="display:flex;gap:2px;flex:none"><button class="x" onclick="openRestockForm('${r.id}')" aria-label="수정"><i class="ti ti-edit" style="font-size:16px;color:var(--t3)"></i></button><button class="x" onclick="delRestock('${r.id}')" aria-label="삭제"><i class="ti ti-trash" style="font-size:16px;color:var(--red-t)"></i></button></div></div>`).join('') : '');
+    })()}</div></div>`;
 }
 
 /* ══════════════════════════════════════════════════════════
