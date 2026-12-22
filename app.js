@@ -121,7 +121,7 @@ function itemCategory(name) {
     else if (/무늬목/.test(t)) out = '무늬목';
     else if (/세면대|세면볼|폽업|팝업/.test(t)) out = '세면대';
     else if (/석재|대리석|화강|천연석|현무암|점판암|사비석|고흥석|고홍석|포천석|디딤석|잔다듬|버너|혼드|물갈기|정다듬|도드락/i.test(t)) out = '석재';
-    else if (/시공|실측|설치/.test(t)) out = '시공';
+    else if (/시공|실측|설치|재진입/.test(t)) out = '시공';   // ★ 12-22 재진입비도 시공
     else if (/운송|배송|운반|파렛트|팔레트|팔렛|파레트|빠렛/.test(t)) out = '운송';
     else if (/가공비|재단|타공|따내기|따냄|보링|고스라|뒷도메|뒷도|배면연마|워터젯|사선|모서리가공|북매치|수가공|연마|코너|덮개제작/.test(t)) out = '세라믹 가공';
     else out = '세라믹';
@@ -15771,7 +15771,7 @@ function marginCat(name) {
   if (/세면대|세면볼/.test(n)) return '자재';
   if (/운송|배송|운반|파렛트|팔레트|팔렛|파레트|빠렛/.test(n)) return '운송';
   if (/재단|타공|따내기|따냄|보링|수가공|고스라|뒷도|배면|워터젯|사선|모서리|가공|연마|코너|덮개\s*제작/.test(n)) return '가공';
-  if (/시공|실측|설치/.test(n)) return '시공';
+  if (/시공|실측|설치|재진입/.test(n)) return '시공';   // ★ 12-22 재진입비 = 시공팀이 다시 들어가는 비용 (강서 힐스테이트 건)
   return '자재';
 }
 function quoteMarginBreakdown(q) {
@@ -17630,6 +17630,7 @@ function siteQuoteMap() {
   (state.quotes || []).forEach(q => {
     const sid = String(q.siteId || '').trim();
     if (sid) { push(sid, q); return; }
+    if (q.siteUnlinked) return;                 // ★ 12-22 손으로 «해제»한 견적은 시각 맞추기로 다시 붙이지 않음
     if (!q.siteDone || !(+q.siteDoneAt)) return;
     const cands = sites.filter(x => (+x.createdAt) && Math.abs((+x.createdAt) - (+q.siteDoneAt)) < 20000
       && _normName(x.client || '') === _normName(q.client || ''));
@@ -17874,8 +17875,8 @@ async function siteLinkQuote(qid, on) {
   const q = (state.quotes || []).find(x => x.id === qid); if (!q) return;
   const s = (state.sites || []).find(x => x.id === _sqPick); if (!s) return;
   try {
-    if (on) { await Store.update('quotes', qid, { siteDone: true, siteDoneAt: (+q.siteDoneAt || Date.now()), siteId: s.id, siteName: s.name || s.client || '' }); await siteStageToQuote(s.id); }
-    else await Store.update('quotes', qid, { siteId: '', siteName: '' });
+    if (on) { await Store.update('quotes', qid, { siteDone: true, siteDoneAt: (+q.siteDoneAt || Date.now()), siteId: s.id, siteName: s.name || s.client || '', siteUnlinked: false }); await siteStageToQuote(s.id); }
+    else await Store.update('quotes', qid, { siteId: '', siteName: '', siteUnlinked: true });
     _sqAt = 0; _qsRevAt = 0;                       // 연결표 캐시 즉시 버리기
     toast(on ? ('연결됨 · ' + (q.docNo || '')) : '연결 해제됨');
     const b = el('sq-body'); if (b) setTimeout(() => { b.innerHTML = siteQuotesHtml(); }, 250);
@@ -17946,7 +17947,9 @@ function crewSettleCard() {
         <td style="padding:6px 8px;white-space:nowrap;font-size:11.5px">${staff.length ? esc(staff.join(', ')) : '<span style="color:var(--bd2)">·</span>'}</td>
         <td style="padding:6px 8px;text-align:right;white-space:nowrap">${sale > 0
           ? `<b>${fmtWon(sale)}</b>${siteQuoteNos(s).length ? `<div style="font-size:10px;color:var(--t3)">${esc(siteQuoteNos(s).join(', '))}</div>` : ''}`
-          : `<button type="button" class="btn btn-sm" style="padding:1px 8px;font-size:10.5px;color:var(--gd);border-color:var(--gd)" onclick="openSiteQuotes('${s.id}')"><i class="ti ti-link"></i>견적 연결</button>`}
+          : (siteQuoteNos(s).length
+            ? `<button type="button" class="btn btn-sm" style="padding:1px 8px;font-size:10.5px;color:var(--t2)" onclick="openSiteQuotes('${s.id}')" title="연결된 견적에 시공 품목(시공비·실측비·설치·재진입비)이 없습니다"><i class="ti ti-link"></i>${esc(siteQuoteNos(s).join(', '))}</button><div style="font-size:10px;color:var(--amber-t)">시공 품목 없음</div>`
+            : `<button type="button" class="btn btn-sm" style="padding:1px 8px;font-size:10.5px;color:var(--gd);border-color:var(--gd)" onclick="openSiteQuotes('${s.id}')"><i class="ti ti-link"></i>견적 연결</button>`)}
           ${eq.sum ? `<div style="font-size:10.5px;color:#5847b8;font-weight:700;margin-top:2px">장비대 ${fmtWon(eq.sum)}</div>` : ''}</td>
         <td style="padding:6px 8px;text-align:right"><input inputmode="numeric" value="${fee || ''}" onchange="saveCrewFee('${s.id}',this.value)" placeholder="시공비" style="${inp}"></td>
         <td style="padding:6px 8px;text-align:right;white-space:nowrap">${dir
