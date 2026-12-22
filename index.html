@@ -11,7 +11,6 @@
 <title>다우세라믹앤석재 통합관리</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 :root{
   --g:#1D9E75; --gd:#0F6E56; --gdd:#0A4F3E; --gl:#E1F5EE; --gl2:#EFF9F5; --gbd:#9FE1CB;
@@ -41,6 +40,23 @@ input,select,textarea{font-family:inherit}
 .login-logo .ico{width:60px;height:60px;background:linear-gradient(150deg,#1D9E75,#0A4F3E);border-radius:17px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:31px;box-shadow:0 8px 18px rgba(15,110,86,.35)}
 .login-logo h1{font-size:19px;font-weight:700;color:var(--t1);letter-spacing:-.3px}
 .login-logo p{font-size:12px;color:var(--t3)}
+.login-wordmark{width:220px;max-width:80%;height:auto;display:block}
+/* ★ 12-22 불러오는 중 화면 (A안) — 로그인이 유지된 기기에서는 로그인 칸 대신 이 화면 */
+#boot{position:fixed;inset:0;background:radial-gradient(120% 120% at 50% 0%,#1D9E75 0%,#0F6E56 55%,#0A4F3E 100%);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px;z-index:101;text-align:center}
+#boot .bt-ico{width:68px;height:68px;background:#fff;border-radius:19px;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.22)}
+#boot .bt-ico img{width:76%;height:auto;display:block}
+#boot .bt-t{color:#fff;font-size:20px;font-weight:800;letter-spacing:-.3px;margin-top:4px}
+#boot .bt-hi{color:#fff;font-size:15px}
+#boot .bt-bar{width:200px;height:5px;background:rgba(255,255,255,.22);border-radius:5px;overflow:hidden;margin-top:14px}
+#boot .bt-bar i{display:block;height:100%;width:8%;background:#fff;border-radius:5px;transition:width .35s ease}
+#boot .bt-s{color:rgba(255,255,255,.78);font-size:12.5px;min-height:17px}
+#boot .bt-slow{display:none;margin-top:16px;background:rgba(0,0,0,.2);border-radius:12px;padding:12px 14px;color:#fff;font-size:12.5px;line-height:1.6;max-width:300px}
+#boot .bt-slow .b{display:flex;gap:7px;justify-content:center;margin-top:10px;flex-wrap:wrap}
+#boot .bt-slow button{background:#fff;color:#0F6E56;font-weight:700;font-size:12.5px;padding:8px 13px;border-radius:9px}
+#boot .bt-slow button.g{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.55)}
+.live-pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom));background:rgba(26,31,36,.92);color:#fff;font-size:12.5px;padding:8px 14px;border-radius:20px;display:flex;gap:8px;align-items:center;white-space:nowrap;z-index:90;pointer-events:none}
+.live-pill i{width:13px;height:13px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:lpspin .8s linear infinite}
+@keyframes lpspin{to{transform:rotate(360deg)}}
 .member-list{display:flex;flex-direction:column;gap:8px;max-height:248px;overflow-y:auto}
 .member-btn{display:flex;align-items:center;gap:11px;padding:12px 14px;border:1.5px solid var(--bd);border-radius:var(--r);background:#fff;text-align:left;font-size:14.5px;font-weight:500;transition:.15s}
 .member-btn:hover{border-color:var(--g);background:var(--gl2)}
@@ -67,7 +83,8 @@ input,select,textarea{font-family:inherit}
 #app{display:none;min-height:100%;padding-bottom:max(16px,env(safe-area-inset-bottom))}
 .topbar{position:sticky;top:0;z-index:30;background:linear-gradient(120deg,#0F6E56,#127C61);color:#fff;padding:13px 16px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 2px 10px rgba(10,79,62,.18)}
 .tb-logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15.5px;letter-spacing:-.2px}
-.tb-logo .ico{width:32px;height:32px;background:rgba(255,255,255,.16);border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px}
+.tb-logo .ico{width:32px;height:32px;background:#fff;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:18px}
+.tb-logo .ico img,.drawer-h .lg img{width:78%;height:auto;display:block}
 .tb-logo small{display:block;font-size:10px;color:rgba(255,255,255,.72);font-weight:500;margin-top:1px}
 .tb-right{display:flex;align-items:center;gap:8px}
 .sync-dot{display:flex;align-items:center;gap:5px;font-size:11px;color:#fff;padding:5px 10px;background:rgba(255,255,255,.15);border-radius:20px;font-weight:500}
@@ -370,7 +387,7 @@ body.cust-mode .wrap{padding-bottom:24px}
 .drawer{position:fixed;top:0;left:0;bottom:0;width:80%;max-width:282px;background:#fff;z-index:61;transform:translateX(-100%);transition:transform .25s ease;display:flex;flex-direction:column;box-shadow:6px 0 26px rgba(0,0,0,.24)}
 .drawer.open{transform:translateX(0)}
 .drawer-h{background:linear-gradient(135deg,#0F6E56,#1D9E75);color:#fff;padding:18px 16px;padding-top:max(18px,env(safe-area-inset-top))}
-.drawer-h .lg{width:40px;height:40px;border-radius:11px;background:rgba(255,255,255,.18);display:flex;align-items:center;justify-content:center;font-size:21px;margin-bottom:10px}
+.drawer-h .lg{width:40px;height:40px;border-radius:11px;background:#fff;display:flex;align-items:center;justify-content:center;font-size:21px;margin-bottom:10px}
 .drawer-h b{font-size:15px;font-weight:700}
 .drawer-h small{display:block;font-size:11.5px;opacity:.85;margin-top:2px}
 .drawer-nav{display:flex;flex-direction:column;padding:8px 0;flex:1;overflow-y:auto}
@@ -428,8 +445,7 @@ body.cust-mode .wrap{padding-bottom:24px}
 <div id="login">
   <div class="login-box">
     <div class="login-logo">
-      <div class="ico"><i class="ti ti-diamond"></i></div>
-      <h1>다우세라믹앤석재</h1>
+      <img class="login-wordmark" src="logo-full.png" alt="다우세라믹앤석재">
       <p>자재 · 현장 통합관리 시스템</p>
     </div>
     <div id="login-form">
@@ -443,13 +459,27 @@ body.cust-mode .wrap{padding-bottom:24px}
   </div>
 </div>
 
+<div id="boot">
+  <div class="bt-ico"><img src="logo-dw.png" alt=""></div>
+  <div class="bt-t">다우세라믹앤석재</div>
+  <div class="bt-hi" id="bt-hi">불러오는 중입니다</div>
+  <div class="bt-bar"><i id="bt-bar"></i></div>
+  <div class="bt-s" id="bt-s">앱 여는 중</div>
+  <div class="bt-slow" id="bt-slow">인터넷이 느려서 시간이 걸리고 있어요.<br>로그인은 그대로 유지되어 있습니다.
+    <div class="b"><button type="button" onclick="location.reload()">다시 시도</button><button type="button" class="g" onclick="if(window.logout)logout();else{try{localStorage.removeItem('dws_sess')}catch(e){}location.reload()}">다른 계정으로 로그인</button></div></div>
+</div>
+<script>/* ★ 12-22 로그인이 유지된 기기 → 로그인 칸 대신 «불러오는 중» (앱 파일을 받기 전에 바로 뜬다) */
+(function(){try{if(localStorage.getItem('dws_sess')!=='1')return;var b=document.getElementById('boot');b.style.display='flex';document.getElementById('login').style.display='none';
+var n=localStorage.getItem('dws_name');if(n)document.getElementById('bt-hi').textContent=n+'님, 불러오는 중입니다';
+window._bootSlowT=setTimeout(function(){var s=document.getElementById('bt-slow');if(s&&b.style.display!=='none')s.style.display='block';},15000);}catch(e){}})();</script>
+
 <!-- ===================== APP ===================== -->
 <div id="app">
   <div class="topbar">
     <div style="display:flex;align-items:center;gap:6px;min-width:0">
       <button class="tb-menu" onclick="toggleDrawer()" aria-label="메뉴"><i class="ti ti-menu-2"></i></button>
       <div class="tb-logo">
-        <div class="ico"><i class="ti ti-diamond"></i></div>
+        <div class="ico"><img src="logo-dw.png" alt=""></div>
         <div>다우세라믹앤석재<small>통합관리 시스템</small></div>
       </div>
     </div>
@@ -463,7 +493,7 @@ body.cust-mode .wrap{padding-bottom:24px}
   <div class="drawer-ov" id="drawer-ov" onclick="closeDrawer()"></div>
   <aside class="drawer" id="drawer">
     <div class="drawer-h">
-      <div class="lg"><i class="ti ti-diamond"></i></div>
+      <div class="lg"><img src="logo-dw.png" alt=""></div>
       <b id="dw-name">사용자</b><small id="dw-role"></small>
     </div>
     <nav class="drawer-nav">

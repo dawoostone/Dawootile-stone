@@ -16,6 +16,11 @@ let db = null, auth = null;
 if (CLOUD) {
   firebase.initializeApp(FBCONF);
   db = firebase.firestore();
+  /* ★ 12-22 사용자: "모바일에서 로그인할 때 너무 느리고" — 열 때마다 자료 26종(약 9MB)을 처음부터 다 받았다.
+     받은 자료를 이 기기에 저장해 두고(오프라인 캐시), 다음부터는 저장본을 먼저 보여 준 뒤 바뀐 것만 받는다.
+     로그아웃하면 이 기기 저장본을 지운다(logout). 저장본으로 자동 처리(홀딩 자동 해제 등)는 하지 않는다 — 서버 확인 뒤에만(_srvColls). */
+  try { db.settings({ cacheSizeBytes: 200 * 1024 * 1024, merge: true }); } catch (e) { }
+  try { db.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('persistence', e && e.code)); } catch (e) { }
   auth = firebase.auth();
   // 같은 기기에서 자동 로그인 유지(LOCAL): 로그아웃 전까지 세션 보관
   try { auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); } catch (e) { }
@@ -193,11 +198,18 @@ const Store = {
   },
   watch(coll, cb) {
     if (CLOUD) {
-      cref(coll).onSnapshot(snap => {
+      let _lastFc = null;
+      cref(coll).onSnapshot({ includeMetadataChanges: true }, snap => {
+        const fc = !!(snap.metadata && snap.metadata.fromCache);
+        const changed = snap.docChanges().length > 0;
+        if (!changed && _lastFc === fc) return;          // 저장 확인(대기 쓰기 끝남)처럼 내용 변화 없는 알림은 건너뜀
+        _lastFc = fc;
+        if (!fc) _srvColls[coll] = true;                 // ★ 서버에서 확인된 자료
         cb(snap.docs.map(d => Object.assign({ id: d.id }, d.data())));
-      }, err => console.warn('snapshot', coll, err));
+      }, err => { _errColls[coll] = true; console.warn('snapshot', coll, err); livePillUpd(); });
     } else {
       this._watchers[coll] = cb;
+      _srvColls[coll] = true;
       cb(this.read(coll));
     }
   },
@@ -484,10 +496,20 @@ function estimateQuote(o) {
 /* ---------- 4. 초기 구동 ---------- */
 window.addEventListener('DOMContentLoaded', init);
 let _subscribed = false;
+/* ★ 12-22 직원 목록(members)을 «먼저» 받고, 나머지는 그 다음에 받는다.
+   Firestore 는 한꺼번에 건 구독을 «전부 맞춰진 뒤»에 한꺼번에 알려 준다 → 작은 직원 목록도 큰 견적서(3MB)를 기다렸다 (PC 실측 11초).
+   직원 확인이 끝나면 바로 앱 화면으로 들어가고, 나머지 자료는 뒤에서 받는다 (아래 작은 «자료 받는 중» 표시). */
+let _restSubscribed = false;
 function startSubscriptions() {
   if (_subscribed) return; _subscribed = true;
-  COLLS.forEach(c => Store.watch(c, data => { state[c] = data; onData(c); }));
+  Store.watch('members', data => { state.members = data; onData('members'); });
+  setTimeout(startRestSubs, CLOUD ? 6000 : 0);       // 직원 목록이 늦어도 6초 뒤엔 나머지도 건다
   loadAppConfig();   // 출고관리 연동 수신 주소 로드
+}
+function startRestSubs() {
+  if (_restSubscribed) return; _restSubscribed = true;
+  COLLS.filter(c => c !== 'members').forEach(c => Store.watch(c, data => { state[c] = data; onData(c); }));
+  livePillUpd();
 }
 function init() {
   custChromeCss();   // 고객·시공팀 화면용 CSS — body.cust-mode 에만 걸리므로 직원 화면엔 영향 없다
@@ -500,10 +522,13 @@ function init() {
     return;
   }
   // 클라우드 모드: Firebase 인증으로 보호 — 로그인해야만 데이터에 접근 가능
+  bootProg(25, '로그인 확인 중');
   auth.onAuthStateChanged(async (user) => {
     if (user) {
+      bootProg(45, '직원 정보 확인 중');
       await afterAuth(user);   // 역할 판별 후 역할별로 구독(고객은 재고+본인홀딩만)
     } else {
+      bootToLogin();
       me = null;
       document.body.classList.remove('cust-mode');
       el('app').style.display = 'none';
@@ -513,10 +538,36 @@ function init() {
     }
   });
 }
+/* ══ ★ 12-22 «불러오는 중» 화면 (A안) ══
+   로그인이 유지된 기기(dws_sess=1)는 index.html 이 로그인 칸 대신 #boot 를 먼저 띄운다.
+   여기서는 진행 막대·문구만 바꾸고, 앱에 들어가거나(bootDone) 로그인이 필요하면(bootToLogin) 닫는다. */
+function bootProg(pct, txt) { try { const b = el('bt-bar'); if (b) b.style.width = Math.max(parseFloat(b.style.width) || 0, pct) + '%'; const s = el('bt-s'); if (s && txt) s.textContent = txt; } catch (e) { } }
+function bootDone() { try { clearTimeout(window._bootSlowT); const b = el('boot'); if (b) b.style.display = 'none'; } catch (e) { } }
+function bootToLogin() { bootDone(); try { localStorage.removeItem('dws_sess'); } catch (e) { } }
+function bootRemember() { try { localStorage.setItem('dws_sess', '1'); if (me && me.name) localStorage.setItem('dws_name', me.name); } catch (e) { } }
+/* 앱에 들어온 뒤 아직 서버에서 받는 중인 자료가 있으면 아래 작은 안내 */
+function livePillUpd() {
+  try {
+    let p = el('live-pill');
+    const wait = me && !isRestrictedRole() && _subscribed;
+    const done = COLLS.filter(c => _srvColls[c] || _errColls[c]).length;
+    if (!wait || done >= COLLS.length) { if (p) p.remove(); return; }
+    if (!p) { p = document.createElement('div'); p.id = 'live-pill'; p.className = 'live-pill'; document.body.appendChild(p); }
+    p.innerHTML = `<i></i>${esc(me.name || '')}님 · 최신 자료 받는 중 ${done}/${COLLS.length}`;
+  } catch (e) { }
+}
+/* 엑셀 기능(0.9MB)은 앱이 열린 뒤에 뒤에서 받는다 — 예전엔 첫 화면을 막고 있었다 */
+let _xlsxReq = false;
+function loadXlsxLib() {
+  if (_xlsxReq || typeof XLSX !== 'undefined') return; _xlsxReq = true;
+  const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; sc.async = true;
+  sc.onerror = () => { _xlsxReq = false; }; document.head.appendChild(sc);
+}
 /* ★ 2026-11-28 — 직원 목록·역할표에 없는 계정: 로그인 화면으로 돌려보내고 이유를 적어 준다 */
 let _loginNote = '';
 async function unregisteredBlock() {
   _loginNote = '등록되지 않은 계정입니다 — 관리자에게 «직원 추가»(같은 이메일) 등록을 요청하세요.';
+  bootToLogin();
   try { el('app').style.display = 'none'; el('login').style.display = 'flex'; } catch (e) { }
   const _er = el('login-err'); if (_er) { _er.style.color = ''; _er.textContent = _loginNote; }
   try { await auth.signOut(); } catch (e) { }
@@ -541,6 +592,7 @@ async function afterAuth(user) {
         document.body.classList.add('cust-mode');
         if (_r === 'customer') startCustomerSubs(); else startCrewSites();
         go('stock');
+        bootRemember(); bootDone(); setTimeout(loadXlsxLib, 2500);
         return;
       }
       /* ★ 2026-11-28 — 역할표에 직원·관리자로 없는 계정은 들어오지 못한다 (보안규칙과 같은 기준) */
@@ -564,8 +616,10 @@ async function afterAuth(user) {
   el('me-nm').textContent = me.name;
   custChromeCss();                                                 // 고객·시공팀 화면에서 좌측 메뉴를 아예 없앤다
   document.body.classList.toggle('cust-mode', isRestrictedRole());  // 고객·시공팀: 전용 UI
+  bootProg(100, '화면 준비');
   if (isRestrictedRole()) { go('stock'); }
   else { ensureStaffRoles(); render(); applyMenuPerms(); refreshPushToken(); }
+  bootRemember(); bootDone(); livePillUpd(); setTimeout(loadXlsxLib, 2500);
 }
 /* 직원/관리자 권한 문서(roles/{이메일}) 자동 생성·동기화 — '승인된 직원만' 보안규칙용.
    관리자가 로그인하면 전 직원 roles 문서를 한 번에 생성(마이그레이션). */
@@ -707,6 +761,8 @@ async function seedSample() {
   for (const o of outs) { o.type = 'out'; o.hebe = +(o.jang * 5.12).toFixed(2); o.by = '김민준'; await Store.add('transactions', o); }
 }
 const _loadedColls = {};
+const _srvColls = {}, _errColls = {};   // ★ 12-22 서버에서 확인된 자료 / 읽기 실패(권한 등)
+let _memCacheT = 0;
 /* ★ 묶음 저장 중에는 «화면 다시 그리기»를 멈춘다 (끝나면 한 번만 그린다).
    자료가 한 건 바뀔 때마다 전부 다시 그리면, 600건 올릴 때 600번을 그린다. */
 let _bulkBusy = 0;
@@ -720,16 +776,19 @@ function onData(coll) {
   if (['holdings', 'transactions', 'basins'].includes(coll)) stockIxBust();   // ★ 세면대 발주 폽업·트랩 예약도 가용재고에 들어간다             // 홀딩·입출고가 바뀌면 재고 계산표를 다시 만든다
   if (['transactions', 'inventory', 'appmeta'].includes(coll)) depotBust();   // 창고 목록·창고별 재고를 다시 만든다
   if (coll === 'members' && !_membersLoaded) {
-    _membersLoaded = true;
-    _membersWaiters.splice(0).forEach(fn => fn());
+    const _go = () => { if (_membersLoaded) return; _membersLoaded = true; _membersWaiters.splice(0).forEach(fn => fn()); startRestSubs(); };
+    if (_srvColls.members) _go();                                  // 서버 확인된 직원 목록
+    else if (!_memCacheT) _memCacheT = setTimeout(() => { if (_loadedColls.members) _go(); }, 5000);   // 인터넷이 안 되면 저장본으로
+    bootProg(70, '직원 정보 확인 중');
   }
-  if (coll === 'sites' && me && !isCustomerRole()) autoAdvanceStages();
-  if (coll === 'holdings' && me && !isCustomerRole()) { autoReleaseHolds(); maybeActivatePlanned(); }
+  if (coll === 'sites' && me && !isCustomerRole() && _srvColls.sites) autoAdvanceStages();      // ★ 12-22 저장본(캐시)으로는 자동 처리 안 함
+  if (coll === 'holdings' && me && !isCustomerRole() && _srvColls.holdings) { autoReleaseHolds(); maybeActivatePlanned(); }
   if (coll === 'inventory' && me && !isCustomerRole()) maybeActivatePlanned();   // 재고 변동(해제·입고·조정 등)으로 여유 생기면 예정홀딩 확보
   if (['holdings', 'inventory', 'transactions'].includes(coll) && me && !isCustomerRole()) scheduleAvailMirror();   // 고객 노출용 가용수량 미러 갱신(디바운스)
   if (['priceList', 'members'].includes(coll) && me && !isCustomerRole()) scheduleCustPriceSync();   // 거래처 화면에 보일 단가 미리 계산해서 거래처 문서에 기재(디바운스)
   if (coll === 'chulgoReqs') { refreshChulgoChatIfOpen(); if (me && !isCustomerRole()) chulgoAlertNew(); }   // 채팅 실시간 갱신 + 새 지시 소리 알림
   if (coll === 'cutPlans') cutPlanListRefresh();   // 최근 커팅플랜 목록만 살짝 갱신 (입력 중인 칸은 안 건드린다)
+  livePillUpd();
   if (me && !_bulkBusy) scheduleRender();         // ★ 묶음 저장 중에는 안 그린다 (끝나고 한 번만) · ★ 몰려오면 묶어서 (2026-10-22)
 }
 /* ══════════════════════════════════════════════════════════
@@ -772,7 +831,7 @@ function scheduleRender() {
 let _actPlanRun = false;
 async function maybeActivatePlanned() {
   if (_actPlanRun || !me || isCustomerRole()) return;
-  if (!_loadedColls.holdings || !_loadedColls.inventory) return;   // 로드 전 계산 금지(오배치 방지)
+  if (!_srvColls.holdings || !_srvColls.inventory) return;   // 로드 전 계산 금지(오배치 방지) · ★ 12-22 서버 확인된 자료로만
   const hasPlanned = (state.holdings || []).some(h => !['확정', '해제'].includes(h.status || '홀딩') && ((h.status === '예정') || holdItems(h).some(it => it.planned)));
   if (!hasPlanned) return;
   _actPlanRun = true;
@@ -795,7 +854,7 @@ function scheduleAvailMirror() {
 async function runAvailMirror() {
   if (!me || isCustomerRole() || !CLOUD) return;
   if (_availBusy) { scheduleAvailMirror(); return; }               // 진행 중이면 뒤로 미룸(마지막 상태 반영)
-  if (!_loadedColls.holdings || !_loadedColls.inventory) { scheduleAvailMirror(); return; }  // 로드 전 계산 금지
+  if (!_srvColls.holdings || !_srvColls.inventory) { scheduleAvailMirror(); return; }  // 로드 전 계산 금지 · ★ 12-22 서버 확인된 자료로만
   _availBusy = true;
   try {
     for (const it of state.inventory) {
@@ -822,7 +881,7 @@ function shipmentDocFor(rec) { return (state.shipments || []).find(s => s.id ===
 async function runShipmentBridge() {
   if (!me || isCustomerRole() || !CLOUD) return;
   if (_shipBridgeBusy) { scheduleShipmentBridge(); return; }
-  if (!_loadedColls.basins || !_loadedColls.transactions || !_loadedColls.shipments) { scheduleShipmentBridge(); return; }
+  if (!_srvColls.basins || !_srvColls.transactions || !_srvColls.shipments) { scheduleShipmentBridge(); return; }
   _shipBridgeBusy = true;
   try {
     const want = {};   // 올려야 할 문서(우리 소유 필드)
@@ -948,7 +1007,10 @@ async function resetPw() {
   } catch (e) { err.style.color = ''; err.textContent = authErrMsg(e); }
 }
 function logout() {
-  if (CLOUD && auth) { auth.signOut().then(() => location.reload()).catch(() => location.reload()); }
+  try { localStorage.removeItem('dws_sess'); localStorage.removeItem('dws_name'); } catch (e) { }
+  /* ★ 12-22 로그아웃하면 이 기기에 저장해 둔 자료(오프라인 캐시)도 지운다 */
+  const _clr = async () => { try { await db.terminate(); await db.clearPersistence(); } catch (e) { } };
+  if (CLOUD && auth) { auth.signOut().then(_clr).then(() => location.reload()).catch(() => location.reload()); }
   else { me = null; location.reload(); }
 }
 
@@ -1828,7 +1890,7 @@ function scheduleCustPriceSync() {
 async function runCustPriceSync() {
   if (!me || isCustomerRole() || !CLOUD || !isAdmin()) return;   // ★ 고객 단가 미리 적기는 관리자만 (보안규칙상 다른 사람 역할표는 관리자만 고칠 수 있다)
   if (_cpBusy) { scheduleCustPriceSync(); return; }
-  if (!_loadedColls.priceList || !_loadedColls.members) { scheduleCustPriceSync(); return; }
+  if (!_srvColls.priceList || !_srvColls.members) { scheduleCustPriceSync(); return; }
   _cpBusy = true;
   try {
     const targets = (state.members || []).filter(m => m.role === 'customer' && m.custPriceBase && m.email);
