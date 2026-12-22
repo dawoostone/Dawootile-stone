@@ -4358,6 +4358,8 @@ function stockBaseList() {
   else if (th !== 'all') list = list.filter(i => parseThick(i.name, i.spec) === th);
   const op = stockOpsCur();
   if (op !== 'all') list = list.filter(i => itemOps(i).indexOf(op) >= 0);
+  const dep = filters.stockDepot || '';            // ★ 12-22 창고 카드를 누르면 그 창고에 재고 있는 품목만
+  if (dep) list = list.filter(i => depotStock(i).some(d => d.depot === dep && d.remain !== 0));
   const q = (filters.stockSearch || '').trim().toLowerCase();
   if (q) list = list.filter(i => (i.name || '').toLowerCase().includes(q) || (i.spec || '').toLowerCase().includes(q) || (i.vendor || '').toLowerCase().includes(q) || itemCat(i).includes(q));
   /* 머리글 정렬 — 고른 게 없으면 자재명 오름차순(위에서 이미 정렬해 둔 상태) */
@@ -4376,6 +4378,7 @@ function stockBaseList() {
    창고가 두 곳 이상이면 창고마다 열을 만들어 한 화면에서 비교한다. */
 function stockDepotCols() { const d = depotOptions(); return d.length > 1 ? d : null; }
 /* 재고 화면 맨 위 «창고별 합계» 띠 — 창고가 두 곳 이상일 때만 나온다 */
+function stockSetDepot(d) { filters.stockDepot = filters.stockDepot === d ? '' : d; renderStock(); }
 function depotSummaryHtml() {
   const cols = stockDepotCols(); if (!cols) return '';
   const tot = {}; cols.forEach(d => { tot[d] = { jang: 0, hebe: 0, items: 0 }; });
@@ -4387,9 +4390,9 @@ function depotSummaryHtml() {
     });
   });
   return `<div style="display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:2px">${cols.map(d => {
-    const t = tot[d], home = d === HOME_DEPOT;
-    return `<div style="flex:1;min-width:132px;background:${home ? 'var(--gl2,#eef7f3)' : '#fff'};border:1.5px solid ${home ? 'var(--gbd,#bcdccd)' : 'var(--bd2)'};border-radius:12px;padding:10px 12px">
-      <div style="font-size:11.5px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><i class="ti ti-building-warehouse"></i> ${esc(depotLabel(d))}</div>
+    const t = tot[d], home = d === HOME_DEPOT, on = filters.stockDepot === d;
+    return `<div data-d="${esc(d)}" onclick="stockSetDepot(this.dataset.d)" title="${on ? '다시 누르면 전체 창고' : '눌러서 이 창고 재고 품목만 보기'}" style="flex:1;min-width:132px;cursor:pointer;background:${on ? '#e3f4ec' : (home ? 'var(--gl2,#eef7f3)' : '#fff')};border:${on ? '2.5px solid var(--gd)' : '1.5px solid ' + (home ? 'var(--gbd,#bcdccd)' : 'var(--bd2)')};border-radius:12px;padding:${on ? '9px 11px' : '10px 12px'}">
+      <div style="font-size:11.5px;color:${on ? 'var(--gd)' : 'var(--t3)'};font-weight:${on ? 700 : 400};white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><i class="ti ti-building-warehouse"></i> ${esc(depotLabel(d))}${on ? ' <i class="ti ti-check"></i> 보는 중' : ''}</div>
       <div style="font-size:19px;font-weight:800;color:${t.jang > 0 ? 'var(--gd)' : 'var(--t3)'};line-height:1.25">${fmtQty(t.jang)}<span style="font-size:12px;font-weight:600">장</span></div>
       <div style="font-size:11px;color:var(--t3)">${t.items}품목 · ${t.hebe.toFixed(1)}㎡</div>
     </div>`;
@@ -4621,7 +4624,7 @@ function renderStock() {
       <button class="btn" style="flex:1" onclick="openDepotManage()"><i class="ti ti-building-warehouse"></i>창고 관리</button>
       <button class="btn" style="flex:1" onclick="openCustVisibility()" title="고객 재고 조회에 보일 품목 고르기"><i class="ti ti-eye-cog"></i>고객 노출</button>
     </div>
-    ${(() => { const n = ordBadgeN(); return `<button class="btn btn-block" style="margin-bottom:12px;border-color:${n ? '#e8a99f' : 'var(--bd2)'};color:${n ? '#c0341d' : 'var(--t2)'};font-weight:700" onclick="filters.ordPlan=true;renderStock()"><i class="ti ti-shopping-cart"></i>주문 추천 (세라믹 · 외벽타일 · GABO)${n ? ` · 세라믹 주문 필요 <b>${n}</b>품목` : ' · 이번 주 세라믹 주문할 품목 없음'}</button>`; })()}
+    ${(() => { const n = ordBadgeN(); return `<button class="btn btn-block" style="margin-bottom:12px;border-color:${n ? '#e8a99f' : 'var(--bd2)'};color:${n ? '#c0341d' : 'var(--t2)'};font-weight:700" onclick="filters.ordPlan=true;renderStock()"><i class="ti ti-shopping-cart"></i>주문 추천 (세라믹 · 외벽타일 · GABO · 샘플)${n ? ` · 세라믹 주문 필요 <b>${n}</b>품목` : ' · 이번 주 세라믹 주문할 품목 없음'}</button>`; })()}
     ${depotSummaryHtml()}
     <div class="search-box">
       <i class="ti ti-search"></i>
@@ -28218,6 +28221,7 @@ const ORD_ORDER = { '주문': 0, '검토': 1, '과다': 2, '충분': 3, '안 나
 function renderOrdPlan() {
   const pg = el('pg-stock'); if (!pg) return;
   try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1500px'; } catch (e) { }
+  if (filters.ordG === '샘플') { renderOrdSmp(pg); return; }
   const G = ORD_GROUPS.indexOf(filters.ordG) >= 0 ? filters.ordG : '세라믹';
   const C = ordCfg(), all = ordRows(G);
   const gN = {}; ORD_GROUPS.forEach(g => { gN[g] = g === G ? all.filter(r => r.st === '주문').length : ordRows(g).filter(r => r.st === '주문').length; });
@@ -28255,7 +28259,7 @@ function renderOrdPlan() {
       <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="filters.ordPlan=false;renderStock()"><i class="ti ti-arrow-left"></i>재고</button>
       <button class="btn btn-sm" onclick="ordXls()"><i class="ti ti-file-spreadsheet"></i>엑셀</button>
       <button class="btn btn-pri btn-sm" onclick="ordRegister()"><i class="ti ti-truck-delivery"></i>주문함 → 예정 입고 등록</button></div></div>
-    <div style="display:flex;gap:6px;margin-bottom:10px">${ORD_GROUPS.map(g => `<button class="btn btn-sm ${g === G ? 'btn-pri' : ''}" onclick="filters.ordG='${g}';renderStock()">${g}${gN[g] ? ` <b style="color:${g === G ? '#fff' : '#c0341d'}">· 주문 ${gN[g]}</b>` : ''}</button>`).join('')}</div>
+    <div style="display:flex;gap:6px;margin-bottom:10px">${ORD_GROUPS.map(g => `<button class="btn btn-sm ${g === G ? 'btn-pri' : ''}" onclick="filters.ordG='${g}';renderStock()">${g}${gN[g] ? ` <b style="color:${g === G ? '#fff' : '#c0341d'}">· 주문 ${gN[g]}</b>` : ''}</button>`).join('')}${ordSmpBtn(false)}</div>
     <div class="iw"><table class="it"><tbody><tr>
       <td style="background:#fdecea;width:25%"><div style="font-size:11.5px;color:#c0341d;font-weight:700">${+wt[1]}/${+wt[2]} (수) 주문 추천</div><div style="font-size:20px;font-weight:800;color:#c0341d">${ordList.length}품목</div><div style="font-size:12px">${G === '세라믹' ? `12T ${t12}장 (${(t12 / 22).toFixed(1)}파렛트)${t6 ? ` · 6T ${t6}장 (${(t6 / 56).toFixed(1)}파렛트)` : ''}${tOth ? ` · 기타 ${tOth}장` : ''}` : `합계 ${t12 + t6 + tOth}${G === 'GABO' ? '개' : '장'}`}</div></td>
       <td style="background:#fff4d6;width:25%"><div style="font-size:11.5px;color:#8a5a00;font-weight:700">과다 (최대 ${C.maxWeeks}주치 초과)</div><div style="font-size:20px;font-weight:800;color:#8a5a00">${over.length}품목</div><div style="font-size:12px">넘는 양 ${fmtWon(overQ)}장</div></td>
@@ -28302,6 +28306,98 @@ async function ordRegister() {
     }
     for (const nm of names) { try { await syncItemRestock(nm); } catch (e) { } }
     toast(`예정 입고 ${P.length}건 등록`); renderStock();
+  } catch (e) { toast('실패: ' + ((e && e.message) || e)); }
+  finally { setTimeout(() => { _busy = false; }, 600); }
+}
+/* ══════════════════════════════════════════════════════════
+   ★★ 12-22 샘플 주문 추천 — 주문 추천 화면 [샘플] 버튼
+   사용자: "샘플도 주문추천에 반영되어야 함"
+   (질문 답) 대상 = 미개봉 샘플 0(«주문 필요»)인 컬러 전부, 단 «우리 재고 운영 안 하는» 컬러는 뺌 · 무시할 수 있게 · 따로 [샘플] 버튼 · 단위 묶음
+   · 운영 = 그 컬러의 세라믹 재고 품목이 있고, 재고가 있거나 · 최근 12주 출고가 있거나 · 예정 입고가 있음
+   · 무시 = smpCfg.ordSkip [컬러] (다시 추천 가능) · 주문함 = smpCfg.ordDone {컬러: {at, qty, by}}
+     → 그 날짜 이후 샘플 입고(smpIn 입고)가 들어오면 저절로 풀림. 주문함인 동안은 추천 숫자에서 빠짐
+   ══════════════════════════════════════════════════════════ */
+function ordSmpRows() {
+  const cfg = smpCfg(), skip = new Set(cfg.ordSkip || []), done = cfg.ordDone || {};
+  const inv = (state.inventory || []).filter(i => itemCat(i) === '세라믹' && !/^DW\d/i.test(i.name || '') && !/파손|샘플|SAMPLE/i.test(i.name || '') && !isHalfMat(i.name));
+  const byC = new Map(); inv.forEach(i => { const c = smpColorOf(i.name); if (!byC.has(c)) byC.set(c, []); byC.get(c).push(i); });
+  const d84 = smpAddDays(todayStr(), -84), outK = new Map();
+  (state.transactions || []).forEach(t => { if (t.type !== 'out' || String(t.date || '') < d84) return; const k = _normName(t.itemName || ''); outK.set(k, (outK.get(k) || 0) + (+t.jang || 0)); });
+  const rsK = new Set(); try { activeRestocks().forEach(r => rsK.add(_normName(r.itemName || ''))); } catch (e) { }
+  const st = smpStockMap();
+  return smpRows().filter(r => smpStockSt(r)[1] === 'low').map(r => {
+    const its = byC.get(r.c) || [];
+    const jang = its.reduce((a, i) => a + (+i.jang || 0), 0), out12 = its.reduce((a, i) => a + (outK.get(_normName(i.name)) || 0), 0);
+    const live = its.some(i => (+i.jang || 0) > 0 || outK.has(_normName(i.name)) || rsK.has(_normName(i.name)));
+    const o = st.get(r.c) || smpEmpty(), dn = done[r.c];
+    const ordered = dn && dn.at && !(o.lastIn && o.lastIn >= dn.at) ? dn : null;
+    return { c: r.c, its, jang, out12, live, sent: o.outAll || 0, last: o.last, skip: skip.has(r.c), ordered, st: skip.has(r.c) ? '무시' : (ordered ? '주문함' : '주문') };
+  }).filter(r => r.live)
+    .sort((a, b) => b.sent - a.sent || b.out12 - a.out12 || b.jang - a.jang || a.c.localeCompare(b.c));
+}
+function ordSmpN() { try { return ordSmpRows().filter(r => r.st === '주문').length; } catch (e) { return 0; } }
+function ordSmpBtn(on) { const n = ordSmpN(); return `<button class="btn btn-sm ${on ? 'btn-pri' : ''}" onclick="filters.ordG='샘플';renderStock()"><i class="ti ti-color-swatch"></i>샘플${n ? ` <b style="color:${on ? '#fff' : '#c0341d'}">· 주문 ${n}</b>` : ''}</button>`; }
+function renderOrdSmp(pg) {
+  const all = ordSmpRows(), f = filters.ordSmpF || '주문', q = String(filters.ordQ || '').trim().toLowerCase();
+  const cnt = s => all.filter(r => r.st === s).length;
+  const list = all.filter(r => r.st === f && (!q || r.c.toLowerCase().indexOf(q) >= 0));
+  const gN = {}; ORD_GROUPS.forEach(g => { gN[g] = ordRows(g).filter(r => r.st === '주문').length; });
+  const fd = d => d ? (+String(d).slice(5, 7)) + '/' + (+String(d).slice(8, 10)) : '';
+  const rows = list.map(r => `<tr>
+      <td class="nw" style="font-weight:700">${esc(r.c)}</td>
+      <td style="font-size:11.5px;color:var(--t2)">${esc(r.its.map(i => i.name).join(', '))}</td>
+      <td class="r">${r.jang}</td><td class="r">${r.out12 || ''}</td>
+      <td class="r" style="font-weight:700">${r.sent || ''}</td>
+      <td class="c" style="font-size:11.5px;color:var(--t2)">${r.last ? esc(fd(r.last.date)) + (r.last.client ? ' · ' + esc(r.last.client) : '') : ''}</td>
+      <td class="c">${r.st === '주문' ? `<input class="ords-q" data-c="${esc(r.c)}" inputmode="numeric" value="1" style="width:46px;font-size:13px;font-weight:800;padding:2px 4px;border:1.5px solid #c0341d;border-radius:6px;text-align:center;color:#c0341d"> <span style="font-size:11px;color:var(--t3)">묶음</span>`
+        : r.st === '주문함' ? `<span style="color:#2f6fed;font-weight:700">${fd(r.ordered.at)} 주문함 · ${+r.ordered.qty || ''}묶음</span>` : '<span style="color:var(--t3)">무시</span>'}</td>
+      <td class="c nw">${r.st === '주문' ? `<button class="btn btn-sm" style="padding:1px 8px;font-size:11px;color:var(--t3)" data-c="${esc(r.c)}" onclick="ordSmpSkip(this.dataset.c,true)" title="이 컬러는 주문 추천에 안 띄움 (다시 추천 가능)"><i class="ti ti-eye-off"></i>무시</button>`
+        : r.st === '주문함' ? `<button class="btn btn-sm" style="padding:1px 8px;font-size:11px" data-c="${esc(r.c)}" onclick="ordSmpUndo(this.dataset.c)"><i class="ti ti-arrow-back-up"></i>주문 취소</button>`
+        : `<button class="btn btn-sm" style="padding:1px 8px;font-size:11px" data-c="${esc(r.c)}" onclick="ordSmpSkip(this.dataset.c,false)"><i class="ti ti-eye"></i>다시 추천</button>`}</td></tr>`).join('');
+  pg.innerHTML = `${IMP_CSS.replace(/#pg-imp/g, '#pg-stock')}
+    <div class="ph"><div><h2><i class="ti ti-color-swatch"></i>샘플 주문 추천</h2><p>미개봉 샘플이 0인 컬러 · 우리 재고로 운영하는 컬러만 · 단위 묶음</p></div>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" onclick="filters.ordPlan=false;renderStock()"><i class="ti ti-arrow-left"></i>재고</button>
+      <button class="btn btn-sm" onclick="ordSmpXls()"><i class="ti ti-file-spreadsheet"></i>엑셀</button>
+      <button class="btn btn-pri btn-sm" onclick="ordSmpRegister()"><i class="ti ti-check"></i>주문함 표시</button></div></div>
+    <div style="display:flex;gap:6px;margin-bottom:10px">${ORD_GROUPS.map(g => `<button class="btn btn-sm" onclick="filters.ordG='${g}';renderStock()">${g}${gN[g] ? ` <b style="color:#c0341d">· 주문 ${gN[g]}</b>` : ''}</button>`).join('')}${ordSmpBtn(true)}</div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      ${['주문', '주문함', '무시'].map(s => `<button class="chip ${f === s ? 'active' : ''}" onclick="filters.ordSmpF='${s}';renderStock()">${s === '주문' ? '주문 필요' : s} <b style="opacity:.7">${cnt(s)}</b></button>`).join('')}
+      <input placeholder="컬러 검색" value="${esc(filters.ordQ || '')}" onchange="filters.ordQ=this.value;renderStock()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:200px">
+    </div>
+    <div class="iw" style="max-height:calc(100vh - 280px)"><table class="it"><thead><tr><th>샘플 컬러</th><th>재고 품목</th><th>세라믹 재고</th><th>12주 출고</th><th>샘플 보낸 장수</th><th>마지막으로 보낸 날</th><th>주문 수량</th><th></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="8" class="c" style="color:var(--t3);padding:14px">${f === '주문' ? '주문할 샘플이 없습니다' : '해당 컬러가 없습니다'}</td></tr>`}</tbody></table></div>
+    <div style="font-size:11.5px;color:var(--t3);line-height:1.7;margin:4px 0 20px">· 샘플 보낸 장수가 많은 컬러부터 · 수량 칸은 고칠 수 있고 0이면 빠짐<br>
+      · «주문함 표시» = 주문 넣은 컬러를 «주문함»으로 옮겨 추천 숫자에서 뺌 → 샘플 재고에 입고를 넣으면 저절로 풀림<br>
+      · «무시» = 이 컬러는 앞으로 추천에 안 띄움 (아래 «무시» 칸에서 다시 추천 가능)<br>
+      · 세라믹 재고가 없고 12주 출고·예정 입고도 없는 컬러(운영 안 하는 컬러)는 목록에 안 나옵니다</div>`;
+}
+function _ordSmpPicked() { const out = []; document.querySelectorAll('#pg-stock .ords-q').forEach(inp => { const n = parseInt(String(inp.value).replace(/[^\d]/g, ''), 10) || 0; if (n > 0) out.push({ c: inp.dataset.c, n }); }); return out; }
+async function ordSmpSkip(c, on) {
+  const cur = (smpCfg().ordSkip || []).filter(x => x !== c); if (on) cur.push(c);
+  try { await smpCfgSave({ ordSkip: cur }); toast(on ? c + ' — 주문 추천에서 뺌' : c + ' — 다시 추천'); } catch (e) { toast('저장 실패'); }
+  setTimeout(() => renderStock(), 250);
+}
+async function ordSmpUndo(c) {
+  const d = Object.assign({}, smpCfg().ordDone || {}); delete d[c];
+  try { await smpCfgSave({ ordDone: d }); toast(c + ' — 주문 취소'); } catch (e) { toast('저장 실패'); }
+  setTimeout(() => renderStock(), 250);
+}
+function ordSmpXls() {
+  if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
+  const P = _ordSmpPicked(); if (!P.length) { toast('주문할 샘플이 없습니다'); return; }
+  const ws = XLSX.utils.aoa_to_sheet([['샘플 컬러', '주문 수량(묶음)']].concat(P.map(x => [x.c, x.n]))); ws['!cols'] = [{ wch: 28 }, { wch: 14 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '샘플 주문'); XLSX.writeFile(wb, '샘플주문_' + ordNextWed() + '.xlsx');
+}
+async function ordSmpRegister() {
+  if (_busy) return;
+  const P = _ordSmpPicked(); if (!P.length) { toast('주문할 샘플이 없습니다'); return; }
+  if (!confirm(`샘플 ${P.length}컬러 · ${P.reduce((a, x) => a + x.n, 0)}묶음을 «주문함»으로 표시할까요?\n(샘플 재고에 입고를 넣으면 저절로 풀립니다)\n\n` + P.slice(0, 25).map(x => `· ${x.c} ${x.n}묶음`).join('\n') + (P.length > 25 ? `\n… 외 ${P.length - 25}컬러` : ''))) return;
+  _busy = true;
+  try {
+    const d = Object.assign({}, smpCfg().ordDone || {}), at = todayStr(), by = (me && me.name) || '';
+    P.forEach(x => { d[x.c] = { at, qty: x.n, by }; });
+    await smpCfgSave({ ordDone: d }); toast(`샘플 ${P.length}컬러 주문함 표시`);
+    setTimeout(() => renderStock(), 250);
   } catch (e) { toast('실패: ' + ((e && e.message) || e)); }
   finally { setTimeout(() => { _busy = false; }, 600); }
 }
