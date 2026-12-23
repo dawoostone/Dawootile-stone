@@ -789,6 +789,7 @@ function onData(coll) {
   if (coll === 'chulgoReqs') { refreshChulgoChatIfOpen(); if (me && !isCustomerRole()) chulgoAlertNew(); }   // 채팅 실시간 갱신 + 새 지시 소리 알림
   if (coll === 'cutPlans') cutPlanListRefresh();   // 최근 커팅플랜 목록만 살짝 갱신 (입력 중인 칸은 안 건드린다)
   livePillUpd();
+  if (typeof tab !== 'undefined' && tab === 'settle' && Date.now() - _crewEditAt < 2500) return;   // ★ 12-23 시공비 정산 칸만 고쳐 그렸으니 저장 알림으로 전체를 또 그리지 않음
   if (me && !_bulkBusy) scheduleRender();         // ★ 묶음 저장 중에는 안 그린다 (끝나고 한 번만) · ★ 몰려오면 묶어서 (2026-10-22)
 }
 /* ══════════════════════════════════════════════════════════
@@ -16797,7 +16798,7 @@ function acctCatOf(t) { return acctOf(t).cat; }
 const EXP_CATS = ['급여', '공용부분', '운반비', '공과금', '상여금', '복리후생', '접대비', '소모품', '수선비', '기타'];
 const FIXED_CATS = ['급여', '공용부분', '운반비', '공과금', '기타'];   // 매월 고정
 const VAR_CATS = ['상여금', '복리후생', '접대비', '소모품', '수선비', '운반비', '기타'];   // 변동성 지출
-function settleSetTab(v) { filters.settleTab = v; renderSettle(); window.scrollTo({ top: 0 }); }
+function settleSetTab(v) { filters.settleTab = v; try { _crewKeep.clear(); } catch (e) { } renderSettle(); window.scrollTo({ top: 0 }); }
 
 /* ── 출금(계정별) 화면 ─────────────────────────────────────
    관리자만. 통장에서 나간 돈을 계정과목으로 나눠 합계를 본다. */
@@ -17788,14 +17789,30 @@ function quoteOpenSite(qid) {
     ? ('연결된 현장 「' + nm + '」 을 현장 목록에서 찾지 못했습니다 — 삭제됐을 수 있어요')
     : '이 견적에 연결된 현장을 찾지 못했습니다 — [현장 연결] 로 이어줄 수 있어요');
 }
-async function saveCrewFee(id, val) { if (!isAdmin()) { toast('관리자만'); return; } const amt = Math.round(_numv(val)); try { await Store.update('sites', id, { crewFee: amt }); } catch (e) { } }
+/* ★ 12-23 사용자: "시공비 정산 누르고나면 스크롤 아래로 밀리면서 멈추는 현상"
+   원인: 버튼 하나 누를 때마다 정산 › 원가 화면 «전체»(약 840KB · 1만 개 칸)를 두 번 다시 그렸다(누른 직후 + 저장 알림). PC 0.4~0.7초, 휴대폰 몇 초 멈춤.
+         게다가 «정산완료»로 바뀐 줄은 접힌 목록으로 사라져 아래 내용이 위로 당겨졌다(스크롤이 밀린 것처럼 보임).
+   → 시공비 정산 칸(#crew-card)만 다시 그리고, 화면 위치는 그대로 · 방금 누른 줄은 접지 않고 그 자리에 둔다(_crewKeep)
+     · 저장 알림으로 오는 전체 다시 그리기는 잠깐(2.5초) 건너뛴다(_crewEditAt) */
+let _crewKeep = new Set(), _crewEditAt = 0;
+function crewCardRefresh() {
+  const box = el('crew-card'); if (!box) { renderSettle(); return; }
+  const y = window.scrollY, ae = document.activeElement, fk = ae && box.contains(ae) ? ae.getAttribute('onchange') : '';
+  const il = el('settle-crew-list'), iy = il ? il.scrollTop : 0;   // 시공비 표 안쪽 스크롤 위치도 그대로
+  try { _sqAt = 0; box.outerHTML = crewSettleCard(); } catch (e) { renderSettle(); }
+  window.scrollTo(0, y);
+  const il2 = el('settle-crew-list'); if (il2) il2.scrollTop = iy;
+  if (fk) { const nb = el('crew-card'); const n = nb && [...nb.querySelectorAll('input')].find(x => x.getAttribute('onchange') === fk); if (n) try { n.focus({ preventScroll: true }); } catch (e) { } }   // 입력하던 칸 그대로
+}
+async function saveCrewFee(id, val) { if (!isAdmin()) { toast('관리자만'); return; } const amt = Math.round(_numv(val)); _crewEditAt = Date.now(); _crewKeep.add(id); try { await Store.update('sites', id, { crewFee: amt }); } catch (e) { } crewCardRefresh(); }
 async function toggleCrewPaid(id) {
   if (!isAdmin()) { toast('관리자만'); return; }
   const s = (state.sites || []).find(x => x.id === id); if (!s) return;
   if (s.crewDirect) { toast('업체 직불 건입니다 — 직불을 먼저 해제하세요'); return; }
   const paid = !s.crewPaid;
+  _crewEditAt = Date.now(); _crewKeep.add(id);
   try { await Store.update('sites', id, { crewPaid: paid, crewPaidDate: paid ? todayStr() : '' }); } catch (e) { }
-  toast(paid ? '시공비 정산 완료 표시' : '미정산으로 변경'); renderSettle();
+  toast(paid ? '시공비 정산 완료 표시' : '미정산으로 변경'); crewCardRefresh();
 }
 /* 업체 직불 = 시공팀이 거래처에서 시공비를 직접 받는 건.
    우리가 줄 돈이 아니므로 켜면 자동으로 '정산 완료'가 된다. 끄면 다시 미정산으로 돌아간다. */
@@ -17803,16 +17820,17 @@ async function toggleCrewDirect(id) {
   if (!isAdmin()) { toast('관리자만'); return; }
   const s = (state.sites || []).find(x => x.id === id); if (!s) return;
   const on = !s.crewDirect;
+  _crewEditAt = Date.now(); _crewKeep.add(id);
   try {
     await Store.update('sites', id, on
       ? { crewDirect: true, crewDirectAt: todayStr(), crewPaid: true, crewPaidDate: todayStr() }
       : { crewDirect: false, crewDirectAt: '', crewPaid: false, crewPaidDate: '' });
   } catch (e) { }
   toast(on ? '업체 직불 · 정산 완료로 넘겼습니다' : '직불 해제 · 미정산으로 되돌렸습니다');
-  renderSettle();
+  crewCardRefresh();
 }
-function crewToggleUnpaid() { filters.crewUnpaidOnly = !filters.crewUnpaidOnly; renderSettle(); }
-function crewPickTeam(v) { filters.crewTeam = v || ''; renderSettle(); }
+function crewToggleUnpaid() { filters.crewUnpaidOnly = !filters.crewUnpaidOnly; _crewKeep.clear(); crewCardRefresh(); }
+function crewPickTeam(v) { filters.crewTeam = v || ''; crewCardRefresh(); }
 function downloadCrewLedger() {
   if (!isAdmin()) { toast('관리자만'); return; }
   if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후'); return; }
@@ -17989,7 +18007,7 @@ async function siteLinkQuote(qid, on) {
     _sqAt = 0; _qsRevAt = 0;                       // 연결표 캐시 즉시 버리기
     toast(on ? ('연결됨 · ' + (q.docNo || '')) : '연결 해제됨');
     const b = el('sq-body'); if (b) setTimeout(() => { b.innerHTML = siteQuotesHtml(); }, 250);
-    setTimeout(() => { if (tab === 'settle') renderSettle(); }, 400);
+    _crewEditAt = Date.now(); setTimeout(() => { if (tab === 'settle') crewCardRefresh(); }, 400);
   } catch (e) { toast('실패: ' + ((e && e.message) || e)); }
 }
 
@@ -18008,7 +18026,7 @@ async function siteLinkQuote(qid, on) {
    · 위쪽 합계 숫자는 전과 똑같이 «전체» 기준이다.
    ══════════════════════════════════════════════════════════ */
 let _crewDoneOpen = {};
-function crewToggleDone(t) { t = String(t || ''); _crewDoneOpen[t] = !_crewDoneOpen[t]; renderSettle(); }
+function crewToggleDone(t) { t = String(t || ''); _crewDoneOpen[t] = !_crewDoneOpen[t]; crewCardRefresh(); }
 function crewSettleCard() {
   const sites = (state.sites || []).filter(s => (s.team || '').trim() && !isSelfTeam(s.team));
   // 업체 직불은 '우리가 주고받는 돈'이 아니라 따로 뺀다
@@ -18029,12 +18047,12 @@ function crewSettleCard() {
   const inp = 'width:110px;text-align:right;font-size:13px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px';
   const blocks = showTeams.map(t => {
     let list = byTeam[t].slice().sort((a, b) => (b.constructDate || '').localeCompare(a.constructDate || ''));
-    if (onlyUnpaid) list = list.filter(s => !s.crewPaid);
+    if (onlyUnpaid) list = list.filter(s => !s.crewPaid || _crewKeep.has(s.id));
     if (!list.length) return '';
     /* ★ 정산완료·직불은 접어 둔다 — 펼쳤을 때만 그린다 (펼치면 예전 표 그대로) */
     const _doneN = list.filter(s => s.crewPaid || s.crewDirect).length;
     const _open = !!_crewDoneOpen[t];
-    if (!_open) list = list.filter(s => !s.crewPaid && !s.crewDirect);
+    if (!_open) list = list.filter(s => (!s.crewPaid && !s.crewDirect) || _crewKeep.has(s.id));   // ★ 방금 누른 줄은 그 자리에
     const tUnpaid = byTeam[t].filter(s => !s.crewPaid && !s.crewDirect).reduce((a, s) => a + (+s.crewFee || 0), 0);
     const tPaid = byTeam[t].filter(s => s.crewPaid && !s.crewDirect).reduce((a, s) => a + (+s.crewFee || 0), 0);
     const tDirect = byTeam[t].filter(s => s.crewDirect).reduce((a, s) => a + (+s.crewFee || 0), 0);
@@ -18081,7 +18099,7 @@ function crewSettleCard() {
       ${list.length ? `<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="color:var(--t2);font-size:11px"><th style="padding:4px 8px;text-align:left">시공일</th><th style="padding:4px 8px;text-align:left">현장</th><th style="padding:4px 8px;text-align:left">담당자</th><th style="padding:4px 8px;text-align:right">시공 매출</th><th style="padding:4px 8px;text-align:right">시공비</th><th style="padding:4px 8px;text-align:right">남는 금액</th><th style="padding:4px 8px;text-align:center">정산</th><th style="padding:4px 8px;text-align:center">정산일</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
       ${_doneN ? `<button class="btn btn-sm btn-ghost" style="margin-top:4px;font-size:11.5px;color:var(--t3)" data-t="${esc(t)}" onclick="crewToggleDone(this.dataset.t)"><i class="ti ti-chevron-${_open ? 'up' : 'down'}"></i>${_open ? '정산완료·직불 접기' : '정산완료·직불 ' + _doneN + '건 보기'}</button>` : ''}</div>`;
   }).join('');
-  return `<div class="card" style="margin-bottom:12px;padding:13px 14px">
+  return `<div class="card" id="crew-card" style="margin-bottom:12px;padding:13px 14px">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px">
       <div style="font-size:11.5px;color:var(--t3);font-weight:700"><i class="ti ti-hammer"></i> 시공비 정산 (시공팀별 · 현장별)</div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select onchange="crewPickTeam(this.value)" style="font-size:12px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff"><option value="">전체 팀</option>${teams.map(t => `<option value="${esc(t)}" ${selTeam === t ? 'selected' : ''}>${esc(t)}${isSelfTeam(t) ? ' (자체)' : ''}</option>`).join('')}</select><button class="btn btn-sm ${onlyUnpaid ? 'btn-pri' : ''}" onclick="crewToggleUnpaid()">미정산만</button><button class="btn btn-sm" onclick="downloadCrewLedger()"><i class="ti ti-download"></i>엑셀</button></div>
