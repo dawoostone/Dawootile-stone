@@ -15520,8 +15520,30 @@ function _qsBuild() {
   const outs = (state.transactions || []).filter(t => t && t.type === 'out' && !t.damaged).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   outs.forEach(t => { const r = t.quoteId && all[t.quoteId]; if (!r) return; r.linked++; put(match(r.rows, t.itemName), +t.jang || 0, t.date, false); });
   Object.keys(byClient).forEach(c => byClient[c].sort((a, b) => String(qDate(a.q) || '').localeCompare(String(qDate(b.q) || ''))));
+  /* ★ 12-23 사용자: "현대엘앤씨 5장씩 45장 건 출고 먼저 잡고 견적서 작성했는데 일부 출고로 나오는 이유?"
+     원인: 견적 없이 등록한 출고를 자재마다 «덜 나간 오래된 견적»부터 채워서, 9월·11월 견적에 남아 있던 실버 루트 4장·로마 팬텀 화이트 5장이 이번 출고를 먼저 가져갔다.
+     → 한 번에 등록한 출고(같은 출고 묶음)를 통째로 보고, 그 묶음의 자재가 «전부» 들어 있는 견적이 있으면 그 견적에 통째로 넣는다
+       (여럿이면 출고일과 날짜가 가장 가까운 견적). 없을 때만 예전처럼 자재마다 오래된 견적부터. */
+  const _grpDone = new Set(), _grp = {};
+  outs.forEach(t => { if (t.quoteId && all[t.quoteId]) return; const k = t.shipId || t.id; (_grp[k] = _grp[k] || []).push(t); });
+  Object.keys(_grp).forEach(k => {
+    const G = _grp[k]; if (G.length < 2) return;
+    const L = byClient[_normName(G[0].targetName)]; if (!L) return;
+    const td = String(G[0].date || '');
+    const fits = L.filter(rec => {
+      if (_moneyMinusDays(String(qDate(rec.q) || ''), 3) > td) return false;
+      const room = {}; rec.rows.forEach((r, i) => { room[i] = r.need - r.out; });
+      return G.every(t => { const c = match(rec.rows, t.itemName); let need = +t.jang || 0;
+        c.forEach(r => { const i = rec.rows.indexOf(r); const u = Math.min(Math.max(0, room[i]), need); room[i] -= u; need -= u; }); return need <= 0.001; });
+    });
+    if (!fits.length) return;
+    const dd = rec => Math.abs(new Date(String(qDate(rec.q) || td) + 'T00:00:00') - new Date(td + 'T00:00:00'));
+    const best = fits.slice().sort((a, b) => dd(a) - dd(b) || String(qDate(b.q) || '').localeCompare(String(qDate(a.q) || '')))[0];
+    G.forEach(t => { put(match(best.rows, t.itemName).filter(r => r.out < r.need - 0.001), +t.jang || 0, t.date, true); _grpDone.add(t); });
+  });
   outs.forEach(t => {
     if (t.quoteId && all[t.quoteId]) return;
+    if (_grpDone.has(t)) return;
     const L = byClient[_normName(t.targetName)]; if (!L) return;
     let left = +t.jang || 0; const td = String(t.date || '');
     for (const rec of L) {
