@@ -2986,6 +2986,46 @@ function shipDateHint() {
 }
 /* ★ 2026-09-08 — 출고할 때 창고를 안 골라서 본사 재고만 마이너스로 빠지는 일이 잦았다.
    고른 창고에 그 자재가 모자라면 「어느 창고에 몇 장 있는지」를 바로 알려 준다. */
+/* ══ ★ 12-23 «거봉에 보관 중인 우리 재고» → 거봉에 발주 = 출고증 없이 그 창고 재고에서 바로 차감
+   사용자: "우리 재고를 거봉에 가져다 놓고 있는데 거봉에 발주 내리는 경우 출고증 뽑는 거 넘어가지 않고 거봉 재고에서 차감할 수 있어야 함
+            팬텀 아이보리같이 거봉에 재고 있는 세라믹"
+   · 출고지(받는 공장)가 등록된 창고와 같은 이름이면(shipDestDepot) 그 창고 = «공장 안 보관 창고»
+   · 줄마다: 손으로 고른 줄 창고가 있으면 그대로 · 아니면 그 창고에 장수가 «넉넉하면» 거기서 차감(제자리 사용), 모자라면 위 «출고 창고»에서 보냄
+   · 제자리 사용 줄 = 재고 차감·출고 기록만 (inPlace:true) — 출고 지시(창고 알림)·출고증 없음
+     본사 등 다른 창고에서 보내는 줄이 섞이면 그 줄만 따로 출고 지시·출고증 ══ */
+function shipDestDepot(dest) {
+  const d = String(dest || '').trim(); if (!d || isParcelDest(d) || d === '업체 배차') return '';
+  const k = _normName(normFactory(d));
+  const hit = depotOptions().find(x => x !== HOME_DEPOT && (_normName(normFactory(x)) === k || _normName(x) === _normName(d)));
+  return hit || '';
+}
+function shipRowDepot(r, destDep, topDep) {
+  if (r.depot) return normDepot(r.depot);                                    // 줄에서 손으로 고른 창고
+  if (destDep && invFind(r.name) && depotRemain(r.name, destDep) >= r.qty) return destDep;   // 받는 공장에 보관 재고가 넉넉 → 제자리 사용
+  return topDep;
+}
+/* 줄 하나를 «제자리 사용 / 보낼 것»으로 나눈다 — 받는 공장 보관 재고가 일부만 있으면 있는 만큼 제자리, 나머지는 보냄 */
+function shipRowSplit(r, destDep, topDep) {
+  const d = shipRowDepot(r, destDep, topDep);
+  if (d === destDep || r.depot || !destDep || !invFind(r.name)) return [Object.assign({}, r, { _dep: d, _here: !!destDep && d === destDep })];
+  const have = Math.floor(depotRemain(r.name, destDep) || 0);
+  if (have <= 0 || have >= r.qty) return [Object.assign({}, r, { _dep: d, _here: false })];
+  return [Object.assign({}, r, { qty: have, _dep: destDep, _here: true }), Object.assign({}, r, { qty: r.qty - have, _dep: topDep, _here: false })];
+}
+function shipInPlaceHint() {
+  const box = el('o-inplace-hint'); if (!box) return;
+  const destDep = shipDestDepot(shipDestValue());
+  if (!destDep) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  const top = shipTopDepot(), rows = collectMaterialRows();
+  const here = [], send = [];
+  rows.forEach(r0 => shipRowSplit(r0, destDep, top).forEach(r => (r._here ? here : send).push({ r, d: r._dep })));
+  const li = a => a.map(x => `${esc(x.r.name)} <b>${x.r.qty}</b>${x.d !== destDep ? ` <span style="color:var(--t3)">(${esc(depotLabel(x.d))})</span>` : ''}`).join(' · ');
+  box.style.display = '';
+  box.innerHTML = `<div style="font-weight:700;color:#0F6E56"><i class="ti ti-building-factory-2"></i> ${esc(depotLabel(destDep))} 보관 재고</div>`
+    + (here.length ? `<div style="margin-top:3px">✔ <b>그 자리에서 차감</b> — 출고증·출고 지시 없음: ${li(here)}</div>` : '')
+    + (send.length ? `<div style="margin-top:3px;color:#8a5a00">🚚 <b>보내야 함</b> (${esc(depotLabel(destDep))}에 없거나 모자람 → 출고증 인쇄): ${li(send)}</div>` : '')
+    + (!rows.length ? `<div style="margin-top:3px;color:var(--t3)">${esc(depotLabel(destDep))}에 재고가 넉넉한 자재는 출고증 없이 그 자리에서 차감됩니다.</div>` : '');
+}
 function shipTopDepot() { const sel = el('o-depot'); return normDepot(sel && sel.value && sel.value !== '__add' ? sel.value : HOME_DEPOT); }
 function shipDepotHint() {
   const box = el('o-depot-hint'); if (!box) return;
@@ -3004,6 +3044,7 @@ function shipDepotHint() {
     const rowDep = row.querySelector('select.m-depot');
     if (rowDep && rowDep.style.display !== 'none' && rowDep.dataset.touched === '1' && (rowDep.value || '').trim()) return;   // 행에서 따로 골랐으면 통과
     if (!state.inventory.some(x => _normName(x.name) === _normName(mat))) return;
+    const _dd = shipDestDepot(shipDestValue()); if (_dd && depotRemain(mat, _dd) > 0) return;   // ★ 12-23 받는 공장 보관 재고를 쓰는 줄은 위 초록 칸에서 안내   // ★ 12-23 받는 공장 보관 재고로 쓰는 줄은 경고 안 함
     const have = depotRemain(mat, dep);
     if (have < q) {
       const other = depotStock(mat).filter(d => d.depot !== dep && d.remain > 0).map(d => `${depotLabel(d.depot)} ${fmtQty(d.remain)}장`);
@@ -3013,6 +3054,7 @@ function shipDepotHint() {
   box.innerHTML = bad.length
     ? `<span style="color:var(--red-t)"><i class="ti ti-alert-triangle"></i> ${bad.join('<br>')}</span>`
     : `<span style="color:var(--t3)">이 창고에서 나갑니다. 다른 창고 물건이면 위에서 바꾸세요.</span>`;
+  try { shipInPlaceHint(); } catch (e) { }
 }
 function collectMaterialRows() {
   const rows = [];
@@ -5667,7 +5709,9 @@ function shipSlipListHtml() {
       </div>
       <div style="margin-top:7px;font-size:13px">${g.items.map(t => `<div style="color:var(--t2)">· ${esc(t.itemName)} <b style="color:var(--t1)">${+t.jang || 0}${txUnit(t)}</b>${t.hebe ? ` (${(+t.hebe).toFixed(1)}㎡)` : ''}${t.lot ? ` · 롯트 ${esc(t.lot)}` : ''}${t.pattern ? ` · 패턴 ${esc(t.pattern)}` : ''}</div>`).join('')}</div>
       ${g.items.length > 1 ? `<div style="font-size:11.5px;color:var(--t3);margin-top:6px;text-align:right">합계 ${qtyUnitSum(g.items)}${totHebe ? ' · ' + totHebe.toFixed(1) + '㎡' : ''}</div>` : ''}
-      <div style="margin-top:9px;text-align:right">${isParcelDest(g.dest)
+      <div style="margin-top:9px;text-align:right">${g.items.every(t => t.inPlace)
+        ? `<span style="font-size:12px;color:#0F6E56;font-weight:700;margin-right:8px">🏭 ${esc(depotLabel(g.items[0].depot))} 보관 재고 사용 — 출고증 없음</span><button class="btn btn-ghost btn-sm" onclick="printShipSlip('${g.key}',true)" style="font-size:11.5px">그래도 인쇄</button>`
+        : isParcelDest(g.dest)
         ? `<span style="font-size:12px;color:#8a5a00;font-weight:700;margin-right:8px">📦 택배 발송 — 출고증 없음</span><button class="btn btn-ghost btn-sm" onclick="printShipSlip('${g.key}',true)" style="font-size:11.5px">그래도 인쇄</button>`
         : `<button class="btn btn-sm" onclick="printShipSlip('${g.key}')"><i class="ti ti-printer"></i>출고증 인쇄</button>`}</div>
     </div>`;
@@ -21683,6 +21727,7 @@ function printShipSlip(key, force) {
   const D = shipSlipData(key);
   if (!D) { toast('출고 내역을 찾을 수 없습니다'); return; }
   if (isParcelDest(D.g.dest) && !force) { toast('택배 발송 건은 출고증을 뽑지 않습니다'); return; }
+  if (!force && (() => { const T = state.transactions.filter(t => t.type === 'out' && (t.shipId || t.id) === key); return T.length && T.every(t => t.inPlace); })()) { toast('공장 보관 재고를 그 자리에서 쓴 건이라 출고증이 없습니다'); return; }
   _slipDlgOpen({ key }, D);
 }
 function _slipDlgOpen(base, D) {
@@ -24532,6 +24577,7 @@ function openShipForm(pre) {
           <option value="__manual">직접 입력 (현장·기타)</option>
         </select>
       </div>
+      <div class="fld full" id="o-inplace-hint" style="display:none;background:#eef8f3;border:1.5px solid #b9e3cf;border-radius:11px;padding:9px 12px;font-size:12.5px;line-height:1.6"></div>   <!-- ★ 12-23 받는 공장 보관 재고 -->
       <div class="fld full hidden" id="o-parcel-w"><div class="smf" id="o-parcel"></div></div>   <!-- ★ 12-14 택배 발송 → 경동 택배 정보 -->
       <div class="fld full hidden" id="o-dest-manual"><label>출고지 직접 입력</label><input id="o-dest-text" placeholder="공장명/출고지 입력" autocomplete="off" oninput="shipDestTyped()"></div>
       <div class="fld full" style="margin-top:-4px">
@@ -24595,6 +24641,7 @@ function onShipDest() {
   if (sel.value === '__manual') { box.classList.remove('hidden'); setTimeout(() => el('o-dest-text') && el('o-dest-text').focus(), 50); }
   else box.classList.add('hidden');
   shipParcelToggle();
+  try { shipDepotHint(); } catch (e) { }
 }
 /* ★ 2026-12-14 — 출고지 «택배 발송»이면 경동 택배 정보 칸을 연다 (택배 접수 창 · 경동 엑셀로 모인다) */
 function shipParcelToggle() {
@@ -24659,17 +24706,22 @@ async function submitShip() {
     const _fromQuote = _shipFromQuote || '';                                        // 나중에 비워지므로 미리 담아둔다
     const damaged = !!(el('o-damaged') && el('o-damaged').checked);   // 파손 자재 출고
     let totalJang = 0; const zeroed = [];
+    const _destDep = shipDestDepot(dest), _topDep = (() => { const v = (el('o-depot') && el('o-depot').value || '').trim(); return normDepot(v === '__add' ? '' : v); })();
+    const _rows0 = rows.splice(0); _rows0.forEach(r0 => shipRowSplit(r0, _destDep, _topDep).forEach(r => rows.push(r)));   // ★ 보관 재고가 일부만 있으면 줄을 나눔
+    const _jNow = {};
+    const _hereN = rows.filter(r => r._here).length, _sendRows = rows.filter(r => !r._here);
+    const _hereId = _hereN && _sendRows.length ? shipId + 'P' : shipId;   // 섞이면 제자리 사용 줄은 따로 묶음 (출고증에 안 섞이게)
     for (const r of rows) {
       const material = r.name, jang = r.qty;
       const it = invFind(material);   // ★ 「이름 [규격]」으로 고른 품목 그대로
-      const oldJang = it ? (+it.jang || 0) : 0;
+      const oldJang = it ? (it.id in _jNow ? _jNow[it.id] : (+it.jang || 0)) : 0;   // ★ 12-23 같은 품목이 여러 줄이면(보관 재고로 나눈 줄 등) 앞 줄 차감을 이어서
       const newJang = oldJang - jang;   // 재고보다 많이 출고하면 마이너스로 남김 → 다음 입고 때 자동 상쇄
+      if (it) _jNow[it.id] = newJang;
       const hebe = it ? +(jang * (+it.hebePerJang || 0)).toFixed(2) : 0;
       const lot = (r.lot && r.lot.trim()) ? r.lot.trim() : soleLot(material);   // 롯트 미지정인데 남은 롯트가 하나면 자동 연동
-      const _fdep = (el('o-depot') && el('o-depot').value || '').trim();
-      const oDepot = normDepot((r.depot && r.depot.trim()) ? r.depot.trim() : (_fdep === '__add' ? '' : _fdep));   // 행별 창고 우선, 없으면 폼 상단 창고, 그것도 없으면 기본창고(본사)
+      const oDepot = r._dep;   // 행별 창고 우선 → 받는 공장 보관 재고(넉넉하면) → 폼 상단 창고 → 기본창고(본사)
       if (it) await Store.update('inventory', it.id, { jang: newJang });
-      await Store.add('transactions', { type: 'out', shipId, itemId: it ? it.id : '', itemName: it ? it.name : material, spec: it ? it.spec : '', hebe, jang, lot, pattern: r.pattern, depot: oDepot, dest, factory: dest, target: '', targetName, date, note, siteAddr, rcvTel, noSlip, quoteId: _fromQuote, damaged, createdAt: Date.now(), by: me.name });
+      await Store.add('transactions', { type: 'out', shipId: r._here ? _hereId : shipId, ...(r._here ? { inPlace: true } : {}), itemId: it ? it.id : '', itemName: it ? it.name : material, spec: it ? it.spec : '', hebe, jang, lot, pattern: r.pattern, depot: oDepot, dest, factory: dest, target: '', targetName, date, note, siteAddr, rcvTel, noSlip, quoteId: _fromQuote, damaged, createdAt: Date.now(), by: me.name });
       totalJang += jang;
       if (it && oldJang > 0 && newJang <= 0) zeroed.push(material);
     }
@@ -24693,10 +24745,10 @@ async function submitShip() {
     if (_holdLeft > 0) setTimeout(() => toast('분할 출고 · 남은 ' + _holdLeft + '장은 그대로 홀딩되어 있습니다'), 900);
     for (const nm of zeroed) notifyStockOut(nm);   // 재고 소진 → 즉시 푸시
     // 출고 대기열(출고관리)에 등록 — 재고는 위에서 이미 차감됨(stockApplied). 소리 알림은 '출고 지시' 낼 때만.
-    try {
+    if (_sendRows.length) try {   // ★ 12-23 보낼 줄이 있을 때만 출고 지시 (제자리 사용 줄은 창고 할 일 없음)
       /* ★ 2026-09-28 — 예전에는 규격 칸에 «롯트 / 패턴»을 넣어서 지시서 규격란에 «1», «2» 같은
          롯트 번호가 찍혔다. 이제 규격은 자재의 «진짜 규격», 롯트·패턴은 따로 싣는다. */
-      const qItems = rows.map(r => {
+      const qItems = _sendRows.map(r => {
         const inv = invFind(r.name, true);
         return { name: r.name, qty: r.qty, spec: (inv && inv.spec) ? String(inv.spec) : '', unit: inv ? itemUnit(itemCat(inv)) : '장', lot: (r.lot || '').trim(), pattern: (r.pattern || '').trim() };
       });
@@ -24707,6 +24759,8 @@ async function submitShip() {
     _shipDateMap = null;   // 캐시 비우기 — 방금 출고분이 바로 보이게
     closeModal();
     if (isParcelDest(dest)) { toast('출고 등록 · 대기열 등록 (택배 발송 — 출고증 없음)'); go('ship'); return; }   // ★ 택배는 출고증 안 뽑음
+    if (_hereN && !_sendRows.length) { toast(`${depotLabel(_destDep)} 보관 재고에서 차감 · ${_hereN}품목 (출고증·출고 지시 없음)`); go('ship'); return; }   // ★ 12-23 전부 제자리 사용
+    if (_hereN) toast(`${depotLabel(_destDep)} 보관 재고 ${_hereN}품목은 그 자리에서 차감 · 나머지만 출고증`);
     toast(`출고 등록 · 대기열 등록 · 출고증 인쇄`);
     filters.shipTab = 'slip'; go('ship');   // 출고증 인쇄 페이지로 이동
     setTimeout(() => { try { printShipSlip(shipId); } catch (e) { } }, 800);   // 바로 인쇄
