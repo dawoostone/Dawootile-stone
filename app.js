@@ -29691,15 +29691,15 @@ function smpMatchColor(src) {
     if (fin) v += c.indexOf(fin) >= 0 ? 6 : -3;
     return { c, v, base: cb, left: (st.get(c) || {}).qty || 0 };
   }).filter(Boolean).sort((a, b) => b.v - a.v || b.left - a.left || a.c.length - b.c.length);
-  if (!sc.length) return { st: 'none', c: '', cands: [] };
+  if (!sc.length) return { st: 'none', c: '', cands: [], v: 0 };
   const top = sc[0], cands = sc.slice(0, 5).map(x => x.c);
   const ties = sc.filter(x => x.v === top.v);
   if (ties.length > 1) {   // 마감만 다른 같은 이름 등 — 묶음 있는 게 하나면 그걸로
     const withStock = ties.filter(x => x.left > 0);
-    if (withStock.length === 1) return { st: 'pick', c: withStock[0].c, cands };   // 마감만 다른 게 여럿 — 묶음 있는 쪽을 먼저 넣되 «확인»으로 보여 줌
-    return { st: 'pick', c: top.c, cands };
+    if (withStock.length === 1) return { st: 'pick', c: withStock[0].c, cands, v: top.v };   // 마감만 다른 게 여럿 — 묶음 있는 쪽을 먼저 넣되 «확인»으로 보여 줌
+    return { st: 'pick', c: top.c, cands, v: top.v };
   }
-  return { st: top.v >= 85 && !(fin && top.c.indexOf(fin) < 0) ? 'ok' : 'pick', c: top.c, cands };   // 적은 마감이 없는 컬러면 «확인»
+  return { st: top.v >= 85 && !(fin && top.c.indexOf(fin) < 0) ? 'ok' : 'pick', c: top.c, cands, v: top.v };   // 적은 마감이 없는 컬러면 «확인»
 }
 function smpPasteRun() {
   const ta = el('smp-paste-t'); if (!_smpPaste || !ta) return;
@@ -29773,7 +29773,7 @@ function smpBasinCanon(v) {
 function smpBasinSet(i, v) {
   const b = _smpBasins[i]; if (!b) return;
   const t = String(v || '').trim(), c = smpBasinCanon(t);
-  b.c = c; if (c !== t) { toast('«' + t + '» → «' + c + '»로 맞췄습니다'); smpBasinsDraw(); }
+  b.c = c; b.fromP = false;   // 손으로 고친 줄은 붙여넣기를 다시 해도 그대로 if (c !== t) { toast('«' + t + '» → «' + c + '»로 맞췄습니다'); smpBasinsDraw(); }
   smpParcelItemAuto();
 }
 function smpBasinKindsReal() { return smpBasinKinds().filter(k => k && !/종류별|1장씩|전\s*색상/.test(k)); }
@@ -29861,13 +29861,61 @@ async function smpSetDel(i) {
   try { await smpCfgSave({ sets }); } catch (e) { toast('저장 실패'); return; }
   setTimeout(smpQuickDraw, 300);
 }
+/* ══ ★ 12-23 세면대 샘플 이름도 붙여넣기에서 알아서 가른다
+   사용자: "팬텀 화이트 / 실버트라버티노 / 프랜치 샌드 화이트 / … 이거 샘플에 붙여넣기 하면 12티로 봄 · 전체 세면대 샘플인데 · 이런 것도 알아서 정리 판단 필요"
+   · 세면대 종류 이름(세면대 발주 석종 + 저장된 종류)과도 맞춰 보고 점수를 낸다 (smpBasinMatch)
+   · 줄에 «세면대»가 있거나, 붙여넣은 글 어디에 «세면대»가 있으면 → 세면대 쪽
+   · 세면대 이름과 딱 맞고(90↑) 세라믹 컬러보다 점수가 높거나 같으면 → 세면대 («베이지 트라버티노»: 세면대 100 vs 세라믹 «트라버티노 베이지» 92)
+   · 양쪽 다 딱 맞는 이름(«퓨어 화이트»)은 나머지 줄 대부분(60%↑)이 세면대면 세면대, 아니면 세라믹
+   · 세면대로 간 줄은 «세면대 샘플» 표에 들어가고(이름은 발주에 쓰는 이름으로), 다시 붙여넣으면 다시 가른다 ══ */
+function smpBasinMatch(src) {
+  const t = String(src || '').replace(/세면대|세면볼|샘플|sample/gi, ' ').trim(); if (!t) return { c: '', v: 0 };
+  const tb = _smpNorm(t); if (!tb) return { c: '', v: 0 };
+  const toks = _smpNormTok(t).split(/[\s\-_.,·]+/).filter(k => k.length >= 2);
+  const cands = [...new Set(smpBasinNames().concat(smpBasinKindsReal()))];
+  let best = { c: '', v: 0 };
+  cands.forEach(c => {
+    const cb = _smpNorm(c); if (!cb) return; let v = 0;
+    if (cb === tb) v = 100;
+    else if (toks.length > 1 && toks.every(k => cb.indexOf(k) >= 0) && cb.length === tb.length) v = 92;
+    else if (tb.length >= 3 && (cb.startsWith(tb) || tb.startsWith(cb))) v = 82 - Math.abs(cb.length - tb.length) * 2;
+    else { const sim = 1 - _smpLev(tb, cb) / Math.max(tb.length, cb.length); if (sim >= 0.75) v = Math.round(sim * 95); }   // «프랜치» ↔ «프렌치» 같은 한 글자 차이
+    if (v > best.v) best = { c, v };
+  });
+  if (best.c) best.c = smpBasinCanon(best.c);
+  return best;
+}
+function smpPasteSplit(items, text) {
+  const anyB = /세면대|세면볼/.test(String(text || ''));
+  const R = items.map(x => { const m = smpMatchColor(x.src), b = smpBasinMatch(x.src); return { x, m, b, kw: /세면대|세면볼/.test(x.src) }; });
+  R.forEach(r => { r.head = r.kw && !String(r.x.src).replace(/세면대|세면볼|샘플|sample|전\s*색상|[\s:：\-]/gi, ''); });   // «세면대 샘플:» 같은 머리줄은 버림
+  R.forEach(r => { r.basin = !r.head && !!r.b.c && (r.kw || (anyB && r.b.v >= 60) || (r.b.v >= 90 && r.b.v > (r.m.v || 0))); });
+  const sure = R.filter(r => r.basin).length;
+  const majority = R.length >= 2 && sure / R.length >= 0.6;
+  R.forEach(r => {
+    if (r.basin || !r.b.c) return;
+    const mv = r.m.c ? (r.m.v || 0) : 0;
+    if (r.b.v >= 90 && r.b.v >= mv && (majority || !r.m.c)) r.basin = true;          // 양쪽 다 맞으면 나머지가 세면대일 때만
+    else if (r.b.v >= 75 && r.b.v > mv && (majority || !r.m.c)) r.basin = true;      // 한 글자 다른 이름(«프랜치»→«프렌치»)
+  });
+  return R.filter(r => !r.head);
+}
 /* 붙여넣기 칸 — 적으면 바로 맞춰서 컬러 표에 넣는다. 붙여넣기에서 들어온 줄(fromP)은 칸을 고치면 다시 맞춘다 · 표에서 손댄 줄은 그대로 */
 function smpPasteLive() {
   const ta = el('smp-paste-t'); if (!ta) return;
   const items = smpPasteParse(ta.value);
   _smpShipLines = _smpShipLines.filter(l => !l.fromP && (l.c || l.src));
-  items.forEach(x => {
-    const m = smpMatchColor(x.src);
+  const hadB = _smpBasins.some(b => b.fromP);
+  _smpBasins = _smpBasins.filter(b => !b.fromP);
+  const R = smpPasteSplit(items, ta.value);
+  R.filter(r => r.basin).forEach(r => {
+    const ex = _smpBasins.find(b => b.c === r.b.c);
+    if (ex) { if (ex.fromP) ex.qty += r.x.qty; return; }   // 손으로 넣은 종류는 그대로
+    _smpBasins.push({ c: r.b.c, qty: r.x.qty, fromP: true });
+  });
+  if (hadB || R.some(r => r.basin)) { try { smpBasinsDraw(); } catch (e) { } }
+  R.filter(r => !r.basin).forEach(r => {
+    const x = r.x, m = r.m;
     const ex = m.c ? _smpShipLines.find(l => l.c === m.c && !l.fromP) : null;
     if (ex) return;   // 이미 손으로 넣은 컬러는 그대로
     const dup = m.c ? _smpShipLines.find(l => l.fromP && l.c === m.c) : null;
