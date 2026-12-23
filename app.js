@@ -4395,6 +4395,72 @@ function stockOpsChipsHtml() {
 function opsTagsHtml(i) {
   return itemOps(i).map(o => { const t = STOCK_OPS_TAG[o]; return ` <span style="display:inline-block;font-size:9.5px;font-weight:700;color:${t[1]};background:${t[2]};border-radius:7px;padding:0 5px;vertical-align:1px">${t[0]}</span>`; }).join('');
 }
+/* ══════════════════════════════════════════════════════════
+   ★★ 12-23 자재별 브랜드 — 사용자: "자재별 브랜드 표기해야겠음 · SINISO 거는 전부 SINISO 토글 눌렀을 때 나오게 하고 SINISO 아닌 거는 자재명 옆에 뜨게"
+   (질문 답) SINISO 칩으로 걸러보기 · 기본 SINISO + 다른 것만 지정 · 재고·입고 화면만
+   · itemBrand(i): 손으로 정한 i.brand → 이름에 «(L&C)» 있으면 L&C · «(이태리)» 있으면 이태리 → 세라믹은 SINISO → 그 외 ''(표시 없음)
+   · 재고 화면 «전체 브랜드 · SINISO · L&C …» 칩 (두께·종류·운영 업체 칩과 같이 걸림) · SINISO 아닌 브랜드는 자재명 옆 작은 표
+   · [브랜드 지정] 창: 세라믹 품목마다 브랜드 고르기 (SINISO 로 두면 기본값 = 저장 값 지움)
+   ══════════════════════════════════════════════════════════ */
+const BRAND_DEF = 'SINISO';
+function itemBrand(i) {
+  if (!i) return '';
+  const b = String(i.brand || '').trim(); if (b) return b;
+  const n = String(i.name || '');
+  if (/\(\s*L\s*[&＆]\s*C\s*\)/i.test(n)) return 'L&C';
+  if (/\(\s*이태리\s*\)/.test(n)) return '이태리';
+  return itemCat(i) === '세라믹' ? BRAND_DEF : '';
+}
+function stockBrandCur() { const v = filters.stockBrand || 'all'; return v; }
+function stockSetBrand(v) { filters.stockBrand = filters.stockBrand === v ? 'all' : v; renderStock(); }
+function brandList() { const m = {}; (state.inventory || []).forEach(i => { const b = itemBrand(i); if (b) m[b] = (m[b] || 0) + 1; }); return Object.keys(m).sort((a, b) => (a === BRAND_DEF ? -1 : b === BRAND_DEF ? 1 : m[b] - m[a] || a.localeCompare(b))).map(b => ({ b, n: m[b] })); }
+function stockBrandChipsHtml() {
+  if (isRestrictedRole()) return '';
+  const cur = stockBrandCur(), L = brandList();
+  return `<div class="chips"><button class="chip ${cur === 'all' ? 'active' : ''}" onclick="filters.stockBrand='all';renderStock()">전체 브랜드</button>${L.map(x => `<button class="chip ${cur === x.b ? 'active' : ''}" data-b="${esc(x.b)}" onclick="stockSetBrand(this.dataset.b)">${esc(x.b)} <span style="opacity:.65">${x.n}</span></button>`).join('')}<button class="chip" onclick="openBrandManage()" title="자재마다 브랜드 정하기"><i class="ti ti-tag"></i> 브랜드 지정</button></div>`;
+}
+function brandTagHtml(i) {
+  const b = itemBrand(i); if (!b || b === BRAND_DEF || isRestrictedRole()) return '';
+  return ` <span style="display:inline-block;font-size:9.5px;font-weight:700;color:#6b3fa0;background:#f3ecfb;border:1px solid #dcc8f2;border-radius:7px;padding:0 5px;vertical-align:1px">${esc(b)}</span>`;
+}
+function openBrandManage() {
+  if (isRestrictedRole()) { toast('권한이 없습니다'); return; }
+  filters.brandSearch = ''; filters.brandOnly = filters.brandOnly || 'all';
+  openModal(`<div class="sheet-h"><h3><i class="ti ti-tag"></i>자재별 브랜드</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div style="font-size:12px;color:var(--t3);margin-bottom:8px;line-height:1.55">세라믹은 기본 <b>SINISO</b>입니다. SINISO 가 아닌 자재만 브랜드를 골라 주세요 — 재고 화면 자재명 옆에 작게 뜹니다.<br>이름에 «(L&C)»·«(이태리)»가 있으면 자동으로 그 브랜드로 봅니다(바꿀 수 있음).</div>
+    <div class="chips" id="brand-only" style="margin-bottom:6px">${brandOnlyChips()}</div>
+    <div class="search-box" style="margin-bottom:8px"><i class="ti ti-search"></i><input placeholder="자재 이름 검색" oninput="filters.brandSearch=this.value;brandRefresh()" autocomplete="off" lang="ko"></div>
+    <datalist id="brand-dl">${brandList().map(x => `<option value="${esc(x.b)}">`).join('')}</datalist>
+    <div data-keepscroll id="brand-list" style="max-height:52vh;overflow:auto">${brandRowsHtml()}</div>`);
+}
+function brandOnlyChips() { const cur = filters.brandOnly || 'all'; return [['all', '전체'], ['other', 'SINISO 아닌 것'], ['def', 'SINISO']].map(([v, l]) => `<button class="chip ${cur === v ? 'active' : ''}" onclick="filters.brandOnly='${v}';brandRefresh()">${l}</button>`).join(''); }
+function brandRowsHtml() {
+  const q = (filters.brandSearch || '').trim().toLowerCase(), only = filters.brandOnly || 'all';
+  let l = (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i)) && !/파손/.test(i.name || ''));
+  if (q) l = l.filter(i => (i.name || '').toLowerCase().includes(q));
+  if (only === 'other') l = l.filter(i => itemBrand(i) !== BRAND_DEF); else if (only === 'def') l = l.filter(i => itemBrand(i) === BRAND_DEF);
+  l = l.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+  if (!l.length) return '<div class="empty" style="padding:16px">' + (q ? '찾은 자재가 없습니다' : '자재가 없습니다') + '</div>';
+  return l.map(i => {
+    const b = itemBrand(i), set = !!String(i.brand || '').trim();
+    return `<div style="display:flex;align-items:center;gap:8px;padding:7px 6px;border-bottom:1px solid var(--soft)">
+      <div style="min-width:0;flex:1"><div style="font-weight:600;font-size:13.5px">${esc(i.name || '')}</div><div style="font-size:11px;color:var(--t3)">${esc(i.spec || '')}${!set && b !== BRAND_DEF ? ' · 이름으로 자동' : ''}</div></div>
+      <input list="brand-dl" value="${esc(b)}" data-id="${i.id}" onchange="brandSet(this.dataset.id,this.value)" style="flex:none;width:120px;font-size:13px;padding:6px 8px;border:1.5px solid ${b === BRAND_DEF ? 'var(--bd2)' : '#b892e6'};border-radius:8px;${b === BRAND_DEF ? 'color:var(--t3)' : 'color:#6b3fa0;font-weight:700'}">
+    </div>`;
+  }).join('');
+}
+function brandRefresh() { const b = el('brand-list'); if (b) { const y = b.scrollTop; b.innerHTML = brandRowsHtml(); b.scrollTop = y; } const c = el('brand-only'); if (c) c.innerHTML = brandOnlyChips(); }
+async function brandSet(id, v) {
+  const i = (state.inventory || []).find(x => x.id === id); if (!i) return;
+  let b = String(v || '').trim(); if (b.toUpperCase() === BRAND_DEF) b = BRAND_DEF;
+  /* SINISO(기본) 로 두면 저장 값을 비운다 — 단 이름에 L&C·이태리가 있어 자동으로 다른 브랜드가 되는 품목은 SINISO 를 그대로 적어 둔다 */
+  const auto = (() => { const t = Object.assign({}, i, { brand: '' }); return itemBrand(t); })();
+  const save = (!b || b === auto) ? '' : b;
+  try { await Store.update('inventory', id, { brand: save }); }
+  catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  toast((i.name || '자재') + ' — ' + (b || auto || '브랜드 없음'));
+  setTimeout(brandRefresh, 250);
+}
 /* 운영 컬러 지정 창 */
 function openOpsManage() {
   if (isRestrictedRole()) { toast('권한이 없습니다'); return; }
@@ -4463,6 +4529,8 @@ function stockBaseList() {
   else if (th !== 'all') list = list.filter(i => parseThick(i.name, i.spec) === th);
   const op = stockOpsCur();
   if (op !== 'all') list = list.filter(i => itemOps(i).indexOf(op) >= 0);
+  const br = stockBrandCur();                         // ★ 12-23 브랜드 칩
+  if (br !== 'all') list = list.filter(i => itemBrand(i) === br);
   const dep = filters.stockDepot || '';            // ★ 12-22 창고 카드를 누르면 그 창고에 재고 있는 품목만
   if (dep) list = list.filter(i => depotStock(i).some(d => d.depot === dep && d.remain !== 0));
   const q = (filters.stockSearch || '').trim().toLowerCase();
@@ -4534,7 +4602,7 @@ function stockRowsHtml(list) {
     const cat = itemCat(i), u = itemUnit(cat), ceramic = catIsCeramicLike(cat);
     const planTxt = plan > 0 ? `<div style="font-size:10px;color:#2f6fed;font-weight:700">입고 예정 ${plan}${u}${planD ? ` <span style="font-weight:500;color:#5a86e0">(${(() => { const p = String(planD).split('-'); return p.length === 3 ? +p[1] + '/' + +p[2] : planD; })()})</span>` : ''}</div>` : '';
     return `<tr onclick="openItemForm('${i.id}')">
-      <td><b>${esc(i.name)}</b>${catBadge(cat)}${opsTagsHtml(i)}${dmg > 0 ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손 ${dmg}</span>` : ''}<div style="font-size:11px;color:var(--t3)">${esc(i.vendor || '')}${i.stone ? ` · 석종 ${esc(i.stone)}` : ''}</div></td>
+      <td><b>${esc(i.name)}</b>${brandTagHtml(i)}${catBadge(cat)}${opsTagsHtml(i)}${dmg > 0 ? ` <span style="display:inline-block;font-size:10px;font-weight:700;color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:1px 6px">파손 ${dmg}</span>` : ''}<div style="font-size:11px;color:var(--t3)">${esc(i.vendor || '')}${i.stone ? ` · 석종 ${esc(i.stone)}` : ''}</div></td>
       <td>${esc(i.spec || '-')}</td>
       <td style="font-size:11px">${ceramic ? patternStockCell(i) : '-'}</td>
       <td><b${(+i.jang || 0) < 0 ? ' style="color:var(--red-t)"' : ''}>${(+i.jang || 0)}</b>${u}${(+i.jang || 0) < 0 ? `<div style="font-size:10px;color:var(--red-t);font-weight:700">과다출고 ${-(+i.jang || 0)}${u}</div>` : ''}${i.safeJang ? `<div style="font-size:10px;color:var(--t3)">안전 ${i.safeJang}</div>` : ''}${planTxt}</td>
@@ -4739,6 +4807,7 @@ function renderStock() {
     <div class="chips">${['all'].concat(itemCatList()).map(chipCat).join('')}${isAdmin() ? `<button class="chip" onclick="openItemCatManage()" title="제품 종류 추가·수정"><i class="ti ti-settings"></i> 종류 관리</button>` : ''}</div>
     <div class="chips">${chipThick('all', '전체두께')}${stockThickList().map(x => chipThick(x.t, x.t === 'none' ? '두께없음' : x.t, x.n)).join('')}</div>
     ${stockOpsChipsHtml()}
+    ${stockBrandChipsHtml()}
     <div class="chips">${chipS('all', '전체', f)}${chipS('none', '없음', f)}${chipS('short', '부족', f)}${chipS('ok', '정상', f)}${chipS('dmg', '파손', f)}</div>
     ${f === 'low' ? `<div class="banner warn"><i class="ti ti-alert-triangle"></i><span><b>입고가 필요한 자재</b>만 모았습니다. 자재명과 현재 수량을 확인하세요.</span></div>` : ''}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span style="font-size:12px;color:var(--t3)">검색 결과 <b id="stock-count" style="color:var(--t1)">${list.length}종</b> <span style="color:var(--bd2)">·</span> 머리글을 누르면 정렬</span><button class="btn btn-sm" onclick="stockExportExcel()"><i class="ti ti-download"></i>재고 엑셀</button></div>
