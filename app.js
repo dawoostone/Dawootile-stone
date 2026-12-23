@@ -28426,7 +28426,7 @@ function renderOrdPlan() {
       ${['주문', '검토', '과다', '충분', '안 나감', '전체'].map(s => `<button class="chip ${f === s ? 'active' : ''}" onclick="filters.ordF='${s}';renderStock()">${s === '주문' ? '주문 필요' : s} <b style="opacity:.7">${s === '전체' ? all.filter(r => r.st !== '-').length : cnt(s)}</b></button>`).join('')}
       <input placeholder="품목 검색" value="${esc(filters.ordQ || '')}" onchange="filters.ordQ=this.value;renderStock()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:200px">
     </div>
-    <div class="iw" style="max-height:calc(100vh - 300px)"><table class="it"><thead><tr><th>품목</th><th>규격</th><th>두께</th><th>북매치</th><th>재고</th><th>홀딩</th><th>가용</th><th>예정 입고</th><th>${C.weeks}주 흐름</th><th>${C.weeks}주 출고</th><th>주평균</th><th>편차</th><th>버티는 주</th><th>주문점</th><th>최대</th><th>단위</th><th>주문 수량</th><th>상태</th></tr></thead>
+    <div class="iw" id="ord-iw" data-keepscroll style="max-height:calc(100vh - 300px)"><table class="it"><thead><tr><th>품목</th><th>규격</th><th>두께</th><th>북매치</th><th>재고</th><th>홀딩</th><th>가용</th><th>예정 입고</th><th>${C.weeks}주 흐름</th><th>${C.weeks}주 출고</th><th>주평균</th><th>편차</th><th>버티는 주</th><th>주문점</th><th>최대</th><th>단위</th><th>주문 수량</th><th>상태</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="18" class="c" style="color:var(--t3);padding:14px">${f === '주문' ? '이번 주는 주문할 품목이 없습니다' : '해당 품목이 없습니다'}</td></tr>`}</tbody></table></div>
     <div style="font-size:11.5px;color:var(--t3);line-height:1.7;margin:4px 0 20px">· 버티는 주 = (가용 + 예정 입고) ÷ 주평균 · 빨강 = ${C.cover}주 미만(주문), 노랑 = ${C.maxWeeks}주 초과(과다)<br>
       · 주문 수량은 최대(${C.maxWeeks}주치)까지 채우는 양을 단위로 올린 값입니다 (12T 11장 · 북매치 5/6장 · 6T 28장) — 칸에서 바로 고칠 수 있고, 엑셀·예정 입고 등록에 고친 값이 들어갑니다<br>
@@ -28520,23 +28520,25 @@ function renderOrdSmp(pg) {
       ${['주문', '주문함', '무시'].map(s => `<button class="chip ${f === s ? 'active' : ''}" onclick="filters.ordSmpF='${s}';renderStock()">${s === '주문' ? '주문 필요' : s} <b style="opacity:.7">${cnt(s)}</b></button>`).join('')}
       <input placeholder="컬러 검색" value="${esc(filters.ordQ || '')}" onchange="filters.ordQ=this.value;renderStock()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:200px">
     </div>
-    <div class="iw" style="max-height:calc(100vh - 280px)"><table class="it"><thead><tr><th>샘플 컬러</th><th>재고 품목</th><th>세라믹 재고</th><th>12주 출고</th><th>샘플 보낸 장수</th><th>마지막으로 보낸 날</th><th>주문 수량</th><th></th></tr></thead>
+    <div class="iw" id="ords-iw" data-keepscroll style="max-height:calc(100vh - 280px)"><table class="it"><thead><tr><th>샘플 컬러</th><th>재고 품목</th><th>세라믹 재고</th><th>12주 출고</th><th>샘플 보낸 장수</th><th>마지막으로 보낸 날</th><th>주문 수량</th><th></th></tr></thead>
     <tbody>${rows || `<tr><td colspan="8" class="c" style="color:var(--t3);padding:14px">${f === '주문' ? '주문할 샘플이 없습니다' : '해당 컬러가 없습니다'}</td></tr>`}</tbody></table></div>
     <div style="font-size:11.5px;color:var(--t3);line-height:1.7;margin:4px 0 20px">· 샘플 보낸 장수가 많은 컬러부터 · 수량 칸은 고칠 수 있고 0이면 빠짐<br>
       · «주문함 표시» = 주문 넣은 컬러를 «주문함»으로 옮겨 추천 숫자에서 뺌 → 샘플 재고에 입고를 넣으면 저절로 풀림<br>
       · «무시» = 이 컬러는 앞으로 추천에 안 띄움 (아래 «무시» 칸에서 다시 추천 가능)<br>
       · 세라믹 재고가 없고 12주 출고·예정 입고도 없는 컬러(운영 안 하는 컬러)는 목록에 안 나옵니다</div>`;
 }
+/* ★ 12-23 사용자: "샘플리스트 무시 누르면 스크롤 위로 올라감" — 다시 그릴 때 표 안쪽·화면 스크롤을 그대로 둔다 */
+function ordSmpRedraw() { const y = window.scrollY, b = el('ords-iw'), by = b ? b.scrollTop : 0; renderStock(); window.scrollTo(0, y); const b2 = el('ords-iw'); if (b2) b2.scrollTop = by; }
 function _ordSmpPicked() { const out = []; document.querySelectorAll('#pg-stock .ords-q').forEach(inp => { const n = parseInt(String(inp.value).replace(/[^\d]/g, ''), 10) || 0; if (n > 0) out.push({ c: inp.dataset.c, n }); }); return out; }
 async function ordSmpSkip(c, on) {
   const cur = (smpCfg().ordSkip || []).filter(x => x !== c); if (on) cur.push(c);
   try { await smpCfgSave({ ordSkip: cur }); toast(on ? c + ' — 주문 추천에서 뺌' : c + ' — 다시 추천'); } catch (e) { toast('저장 실패'); }
-  setTimeout(() => renderStock(), 250);
+  setTimeout(ordSmpRedraw, 250);
 }
 async function ordSmpUndo(c) {
   const d = Object.assign({}, smpCfg().ordDone || {}); delete d[c];
   try { await smpCfgSave({ ordDone: d }); toast(c + ' — 주문 취소'); } catch (e) { toast('저장 실패'); }
-  setTimeout(() => renderStock(), 250);
+  setTimeout(ordSmpRedraw, 250);
 }
 function ordSmpXls() {
   if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
