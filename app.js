@@ -331,6 +331,8 @@ function isAdmin() { return me && me.role === 'admin'; }
    ※ 앱에 저장하는 것은 입금(accIn)뿐이다. 통장 잔액·출금은 저장하지 않는다.
       잔액은 '입금 가져오기' 창에서 관리자가 눌렀을 때만 은행에서 그때그때 읽어 화면에 보여주고,
       화면을 닫으면 사라진다 — 직원 화면에는 어떤 경로로도 남지 않는다. */
+/* ★ 12-24 거래처별 매출 순위 — 관리자 + 직원 중 «매출 순위» 권한 켠 사람 (사용자: "곽봉권 차장님까지 볼수 있게") */
+function canRank() { if (isAdmin()) return true; const lm = (typeof liveMe === 'function' ? liveMe() : me) || {}; return (lm.role || '') === 'staff' && lm.canRank === true; }
 function canLedger() {
   if (isAdmin()) return true;
   const lm = (typeof liveMe === 'function' ? liveMe() : me) || {};
@@ -1157,7 +1159,7 @@ function go(t) {
   /* ★ 2026-11-27 사용자: "묶음 청구 할 때 다른 페이지 들어갔다가 나오면 알아서 풀리게" */
   if (t !== 'quote' && filters.quoteBundle) { filters.quoteBundle = false; try { _qSel.clear(); } catch (e) { } _qSelClient = ''; }
   if (t !== 'quote') { filters.quoteEdit = ''; filters.quoteSettings = false; filters.taxEdit = ''; filters.cutSim = false; filters.bankList = false; filters.billEdit = false; _billEdit = null; }   // 견적 화면 상태 초기화
-  if (t !== 'clients') { filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
+  if (t !== 'clients') { filters.clientRank = false; filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
   if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }
   if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; filters.impPalSt = ''; }
   if (t !== 'stock') filters.ordPlan = false;
@@ -1505,6 +1507,7 @@ function renderClients() {
   try { const _wr = el('pg-clients') && el('pg-clients').closest('.wrap'); if (_wr && !(filters.ledger && filters.ledgerClient)) _wr.style.maxWidth = ''; } catch (e) { }
   keepScrolls();
   if (filters.ledger) { renderLedger(); return; }        // ★ 거래처 원장 (2026-09-07 이 탭으로 옮김)
+  if (filters.clientRank && canRank()) { renderClientRank(); return; }   // ★ 12-24 거래처별 매출 순위
   if (filters.clientDetail) { renderClientDetail(); return; }
   /* ★ 총 미수금 — 예전엔 거래처 953곳마다 견적 466장을 훑어 0.3초가 걸렸다.
      원장 계산표(clientMoneyMap)를 한 번 만들어 합치면 같은 숫자가 바로 나온다.
@@ -1514,7 +1517,7 @@ function renderClients() {
   const rows = clientRowsHtml();
   el('pg-clients').innerHTML = `
     <div class="ph"><div><h2><i class="ti ti-users"></i>거래처 관리</h2><p>유형 · 사업자정보 · 미수/매출</p></div>
-      ${canLedger() ? `<button class="btn btn-sm btn-pri" onclick="openLedger()"><i class="ti ti-book"></i>거래처 원장</button>` : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${canRank() ? `<button class="btn btn-sm" onclick="filters.clientRank=true;renderClients();window.scrollTo(0,0)"><i class="ti ti-trophy"></i>매출 순위</button>` : ''}${canLedger() ? `<button class="btn btn-sm btn-pri" onclick="openLedger()"><i class="ti ti-book"></i>거래처 원장</button>` : ''}</div></div>
     <div class="stat-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:12px">
       <div class="stat"><div class="ic b"><i class="ti ti-users"></i></div><div class="v">${(state.clients || []).length}</div><div class="l">거래처</div></div>
       <div class="stat"><div class="ic r"><i class="ti ti-cash-off"></i></div><div class="v" style="font-size:19px">${fmtWon(allUnpaid)}</div><div class="l">총 미수금</div></div>
@@ -1532,6 +1535,122 @@ function renderClients() {
     </div>
     <div class="search-box" style="margin-bottom:10px"><i class="ti ti-search"></i><input id="cl-search" placeholder="거래처 검색" value="${esc(filters.clientSearch || '')}" oninput="clientsFilter(this.value)" autocomplete="off" lang="ko"></div>
     <div data-keepscroll id="cl-list" onscroll="clientListScroll(this)" style="max-height:58vh;overflow:auto;-webkit-overflow-scrolling:touch;padding-right:2px">${rows}</div>`;
+}
+/* ══════════════════════════════════════════════════════════
+   ★★ 12-24 거래처별 매출 순위 — 사용자: "우리 거래처별 매출 순위 따로 어디서 봐야 되지?" → 시안 A안 «ㅇㅋ»
+   "휴대폰에서 ui최적화 잘 되도록 · 월말 결제하는 곳도 있으니 견적 확정으로 · 곽봉권 차장님까지 볼수 있게" · "상위 10개만 말고 밑으로 쭉쭉 다 보여줘"
+   · 매출 = 확정한 견적(ordered, 대체된 견적 제외)의 공급가 · 기간은 «확정한 날»(orderedAt, 없으면 견적일) 기준
+   · 기간: 이번 달 / 지난달 / 올해 / 직접 지정 · 유형 칩 · 검색 · 정렬(매출·건수·미수) · 전부 보여 줌 · 엑셀
+   · 전월 대비는 «한 달» 기간일 때만 · 미수금 = 지금까지 남은 미수(거래처 원장 기준, 원장 권한 있을 때만)
+   · 볼 수 있는 곳: 거래처 관리 [매출 순위] (canRank) · 정산 › 거래처 탭
+   ══════════════════════════════════════════════════════════ */
+function rkConfDate(q) { const t = +q.orderedAt; return t > 0 ? _ymd(new Date(t)) : qDate(q); }
+function rkRange() {
+  const p = filters.rkP || 'm', t = todayStr(), y = t.slice(0, 4), m = t.slice(0, 7);
+  const mEnd = ym => _ymd(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0));
+  const prevYm = ym => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 2, 1); return _ymd(d).slice(0, 7); };
+  if (p === 'pm') { const pm = prevYm(m); return { a: pm + '-01', b: mEnd(pm), label: (+pm.slice(5)) + '월', month: pm }; }
+  if (p === 'y') return { a: y + '-01-01', b: y + '-12-31', label: y + '년' };
+  if (p === 'c') { const a = filters.rkFrom || (m + '-01'), b = filters.rkTo || t; return { a: a <= b ? a : b, b: a <= b ? b : a, label: '직접 지정' }; }
+  return { a: m + '-01', b: mEnd(m), label: (+m.slice(5)) + '월', month: m };
+}
+function rkAgg(a, b) {
+  const map = {};
+  (state.quotes || []).forEach(q => {
+    if (!q || !q.ordered || q.supersededBy) return;
+    const d = rkConfDate(q); if (!d || d < a || d > b) return;
+    const k = _normName(q.client || ''); if (!k) return;
+    const o = map[k] || (map[k] = { k, name: q.client || '', s: 0, n: 0 });
+    o.s += +q.supply || 0; o.n++;
+  });
+  return map;
+}
+function rkRows() {
+  const R = rkRange(), cur = rkAgg(R.a, R.b);
+  let prev = null;
+  if (R.month) { const d = new Date(+R.month.slice(0, 4), +R.month.slice(5, 7) - 2, 1), pm = _ymd(d).slice(0, 7); prev = rkAgg(pm + '-01', _ymd(new Date(+pm.slice(0, 4), +pm.slice(5, 7), 0))); }
+  const mm = canLedger() ? clientMoneyMap() : null;
+  const cl = {}; (state.clients || []).forEach(c => { cl[_normName(c.value)] = c; });
+  let rows = Object.values(cur).map(o => { const c = cl[o.k]; return Object.assign(o, { name: (c && c.value) || o.name, id: c ? c.id : '', type: (c && c.ctype) || '소비자', prev: prev ? ((prev[o.k] || {}).s || 0) : null, rem: mm ? ((mm[o.k] || {}).rem || 0) : null }); });
+  const tot = rows.reduce((a, r) => a + r.s, 0);
+  rows.sort((x, y) => y.s - x.s); rows.forEach((r, i) => { r.rank = i + 1; r.pct = tot ? r.s / tot * 100 : 0; });
+  return { R, rows, tot };
+}
+function rkFmtMan(v) { v = Math.round(+v || 0); if (v <= 0) return '0원'; if (v < 10000) return fmtWon(v) + '원'; const e = Math.floor(v / 100000000), m = Math.round((v % 100000000) / 10000); return e ? (e + '억' + (m ? ' ' + m.toLocaleString() + '만' : '')) : (m.toLocaleString() + '만'); }
+function rkSet(k, v) { filters[k] = v; rkRedraw(); }
+function rkRedraw() { const b = el('rk-body'); if (b) { b.outerHTML = clientRankBody(); } }
+function rkOpen(id) { if (!id) { toast('거래처 목록에 없는 이름입니다'); return; } filters.clientRank = false; if (tab !== 'clients') go('clients'); openClientDetail(id); }
+function clientRankBody() {
+  const { R, rows, tot } = rkRows();
+  const tp = filters.rkType || 'all', q = String(filters.rkQ || '').trim().toLowerCase(), so = filters.rkSort || 's';
+  let L = rows.filter(r => (tp === 'all' || r.type === tp) && (!q || r.name.toLowerCase().indexOf(q) >= 0));
+  if (so === 'n') L = L.slice().sort((a, b) => b.n - a.n || b.s - a.s); else if (so === 'u' && rows[0] && rows[0].rem != null) L = L.slice().sort((a, b) => (b.rem || 0) - (a.rem || 0) || b.s - a.s);
+  const top10 = rows.slice(0, 10), t10 = top10.reduce((a, r) => a + r.s, 0), u10 = top10.reduce((a, r) => a + (r.rem || 0), 0);
+  const p = filters.rkP || 'm', mx = rows.length ? rows[0].s : 1, hasU = rows.length && rows[0].rem != null;
+  const TC = { '유통': ['#1b4fb0', '#eaf1ff'], '대리점': ['#0f766e', '#e6f6f1'], '인테리어': ['#8a5a00', '#fff4d6'], '소비자': ['#6b3fa0', '#f3ecfb'], '신성그룹': ['#c0341d', '#fdecea'], '현대엘앤씨': ['#334155', '#eef1f5'] };
+  const tag = t => { const c = TC[t] || ['#4a525a', '#eef0f3']; return `<span class="rk-tp" style="color:${c[0]};background:${c[1]}">${esc(t)}</span>`; };
+  const medal = i => i <= 3 ? ['#d4a017', '#9aa4ae', '#b5763a'][i - 1] : '';
+  const rk = r => `<span class="rk-n" style="${medal(r.rank) ? `background:${medal(r.rank)};color:#fff` : ''}">${r.rank}</span>`;
+  const dlt = r => { if (r.prev == null) return '<span style="color:var(--t3)">-</span>'; if (!r.prev) return '<span style="color:#0f766e">신규</span>'; const d = (r.s - r.prev) / r.prev * 100; return `<span style="color:${d >= 0 ? '#0f766e' : '#c0341d'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(d))}%</span>`; };
+  const types = CTYPES.filter(t => rows.some(r => r.type === t));
+  const chip = (on, lab, js) => `<button type="button" class="chip ${on ? 'active' : ''}" onclick="${js}">${lab}</button>`;
+  const sortTh = (k, lab, cls) => `<th class="${cls || ''}" style="cursor:pointer;white-space:nowrap" onclick="rkSet('rkSort','${k}')">${lab}${so === k ? ' ▼' : ''}</th>`;
+  const trs = L.map(r => `<tr><td class="c">${rk(r)}</td><td><a href="javascript:void 0" onclick="rkOpen('${r.id}')" style="font-weight:700;color:var(--t1)">${esc(r.name)}</a></td><td class="c">${tag(r.type)}</td>
+      <td class="r"><div class="rk-bw"><i style="width:${Math.max(2, r.s / mx * 70).toFixed(0)}%"></i><b>${fmtWon(Math.round(r.s))}</b></div></td><td class="r">${r.pct.toFixed(1)}%</td><td class="r">${r.n}건</td><td class="r">${dlt(r)}</td>${hasU ? `<td class="r" style="color:${r.rem > 0 ? '#c0341d' : 'var(--t3)'}">${r.rem > 0 ? fmtWon(Math.round(r.rem)) : '-'}</td>` : ''}</tr>`).join('');
+  const cards = L.map(r => `<div class="rk-card" onclick="rkOpen('${r.id}')">${rk(r)}<div style="flex:1;min-width:0">
+      <div class="rk-c1"><b>${esc(r.name)}</b><b class="rk-amt">${rkFmtMan(r.s)}</b></div>
+      <div class="rk-bw rk-bw-m"><i style="width:${Math.max(2, r.s / mx * 100).toFixed(0)}%"></i></div>
+      <div class="rk-c2"><span>${tag(r.type)} ${r.n}건 · ${r.pct.toFixed(1)}% ${r.prev != null ? '· ' + dlt(r) : ''}</span>${hasU ? `<span style="color:${r.rem > 0 ? '#c0341d' : 'var(--t3)'}">미수 ${r.rem > 0 ? rkFmtMan(r.rem) : '-'}</span>` : ''}</div></div></div>`).join('');
+  return `<div id="rk-body">
+    <style>
+      #rk-body .rk-kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+      #rk-body .rk-k{background:#fff;border:1px solid var(--bd);border-radius:11px;padding:9px 11px}
+      #rk-body .rk-k .l{font-size:11px;color:var(--t3)}#rk-body .rk-k .v{font-size:18px;font-weight:800;margin-top:1px;white-space:nowrap}#rk-body .rk-k .s{font-size:10.5px;color:var(--t3)}
+      #rk-body .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+      #rk-body .rk-n{display:inline-flex;width:24px;height:24px;border-radius:50%;align-items:center;justify-content:center;font-weight:800;font-size:12px;background:#e9edf1;color:#4a525a;flex:none}
+      #rk-body .rk-tp{font-size:10.5px;font-weight:700;border-radius:7px;padding:1px 7px;white-space:nowrap}
+      #rk-body .rk-bw{position:relative;display:flex;justify-content:flex-end;align-items:center;min-width:220px}
+      #rk-body .rk-bw i{position:absolute;left:0;top:50%;transform:translateY(-50%);height:8px;background:#cfeee2;border-radius:5px}
+      #rk-body .rk-bw b{position:relative}
+      #rk-body table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--bd);border-radius:11px;overflow:hidden}
+      #rk-body th{background:var(--soft);font-size:11.5px;color:var(--t2);padding:8px 9px;text-align:left;border-bottom:1px solid var(--bd)}
+      #rk-body td{padding:7px 9px;border-bottom:1px solid var(--soft);font-size:13px}#rk-body .r{text-align:right}#rk-body .c{text-align:center}
+      #rk-body .rk-cards{display:none}
+      #rk-body .rk-card{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px solid var(--bd);border-radius:12px;padding:10px 11px;margin-bottom:7px;cursor:pointer}
+      #rk-body .rk-c1{display:flex;justify-content:space-between;gap:8px;font-size:14px}#rk-body .rk-c1 b:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#rk-body .rk-amt{flex:none}
+      #rk-body .rk-bw-m{display:block;min-width:0;height:7px;background:var(--soft);border-radius:5px;margin:6px 0 5px}#rk-body .rk-bw-m i{position:static;transform:none;display:block;height:7px}
+      #rk-body .rk-c2{display:flex;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--t3);flex-wrap:wrap}
+      @media (max-width:720px){#rk-body .rk-kp{grid-template-columns:1fr 1fr}#rk-body .rk-tbl{display:none}#rk-body .rk-cards{display:block}#rk-body .rk-k .v{font-size:16px}#rk-body .rk-hide-m{display:none}}
+    </style>
+    <div class="chips">${chip(p === 'm', '이번 달', "rkSet('rkP','m')")}${chip(p === 'pm', '지난달', "rkSet('rkP','pm')")}${chip(p === 'y', '올해', "rkSet('rkP','y')")}${chip(p === 'c', '직접 지정', "rkSet('rkP','c')")}
+      <span style="flex:1"></span><button type="button" class="btn btn-sm rk-hide-m" onclick="rkXlsx()"><i class="ti ti-file-spreadsheet"></i>엑셀</button></div>
+    ${p === 'c' ? `<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><input type="date" value="${esc(R.a)}" onchange="rkSet('rkFrom',this.value)" style="font-size:14px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px"> ~ <input type="date" value="${esc(R.b)}" onchange="rkSet('rkTo',this.value)" style="font-size:14px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px"></div>` : ''}
+    <div class="chips">${chip(tp === 'all', '전체 유형', "rkSet('rkType','all')")}${types.map(t => chip(tp === t, esc(t), `rkSet('rkType','${t}')`)).join('')}</div>
+    <div class="search-box" style="margin-bottom:10px"><i class="ti ti-search"></i><input placeholder="거래처 검색" value="${esc(filters.rkQ || '')}" onchange="rkSet('rkQ',this.value)" autocomplete="off" lang="ko"></div>
+    <div class="rk-kp">
+      <div class="rk-k"><div class="l">매출 합계 (공급가)</div><div class="v">${rkFmtMan(tot)}</div><div class="s">${esc(R.label)} · 견적 확정 기준</div></div>
+      <div class="rk-k"><div class="l">거래한 거래처</div><div class="v">${rows.length}곳</div><div class="s">평균 ${rows.length ? rkFmtMan(tot / rows.length) : '0만'}</div></div>
+      <div class="rk-k"><div class="l">상위 10곳 비중</div><div class="v">${tot ? (t10 / tot * 100).toFixed(1) : '0.0'}%</div><div class="s">${rkFmtMan(t10)}</div></div>
+      ${hasU ? `<div class="rk-k"><div class="l">상위 10곳 미수금</div><div class="v" style="color:#c0341d">${rkFmtMan(u10)}</div><div class="s">지금까지 남은 미수</div></div>` : `<div class="rk-k"><div class="l">견적 건수</div><div class="v">${rows.reduce((a, r) => a + r.n, 0)}건</div><div class="s">확정 견적</div></div>`}
+    </div>
+    <div class="rk-cards">${cards || '<div class="empty"><i class="ti ti-inbox"></i>이 기간 확정 견적이 없습니다</div>'}</div>
+    <div class="rk-tbl iw" style="overflow:auto">${L.length ? `<table><thead><tr><th class="c" style="width:52px">순위</th><th>거래처</th><th class="c">유형</th>${sortTh('s', '매출 (공급가)', 'r')}<th class="r">비중</th>${sortTh('n', '견적', 'r')}<th class="r">전월 대비</th>${hasU ? sortTh('u', '미수금', 'r') : ''}</tr></thead><tbody>${trs}</tbody></table>` : '<div class="empty"><i class="ti ti-inbox"></i>이 기간 확정 견적이 없습니다</div>'}</div>
+    <div style="font-size:11px;color:var(--t3);line-height:1.6;margin:8px 2px 20px">· 확정한 견적의 공급가 합계 · 기간은 «견적을 확정한 날» 기준 (월말 결제·계산서와 상관없이) · 전월 대비는 한 달을 고를 때만${hasU ? ' · 미수금은 기간과 상관없이 지금까지 남은 금액' : ''}<br>· 거래처 이름을 누르면 거래처 상세로 · 칸 제목(매출·견적${hasU ? '·미수금' : ''})을 누르면 그 순서로</div>
+  </div>`;
+}
+function renderClientRank() {
+  const pg = el('pg-clients'); if (!pg) return;
+  try { const w = pg.closest('.wrap'); if (w) w.style.maxWidth = '1200px'; } catch (e) { }
+  pg.innerHTML = `<div class="ph"><div><h2><i class="ti ti-trophy"></i>거래처별 매출 순위</h2><p>견적 확정 기준 · 공급가</p></div>
+      <button class="btn btn-sm" onclick="filters.clientRank=false;renderClients()"><i class="ti ti-arrow-left"></i>거래처 목록</button></div>${clientRankBody()}`;
+}
+function rkXlsx() {
+  if (typeof XLSX === 'undefined') { try { loadXlsxLib(); } catch (e) { } toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
+  const { R, rows, tot } = rkRows(); const hasU = rows.length && rows[0].rem != null;
+  const aoa = [['거래처별 매출 순위 (견적 확정 기준 · 공급가)'], [R.label + ' ' + R.a + ' ~ ' + R.b, '합계', Math.round(tot)], [], ['순위', '거래처', '유형', '매출(공급가)', '비중(%)', '견적 건수', '전월 매출'].concat(hasU ? ['미수금'] : [])]
+    .concat(rows.map(r => [r.rank, r.name, r.type, Math.round(r.s), +r.pct.toFixed(1), r.n, r.prev == null ? '' : Math.round(r.prev)].concat(hasU ? [Math.round(r.rem || 0)] : [])));
+  const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 6 }, { wch: 26 }, { wch: 10 }, { wch: 14 }, { wch: 8 }, { wch: 9 }, { wch: 14 }, { wch: 14 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '매출 순위'); XLSX.writeFile(wb, '거래처매출순위_' + R.a + '_' + R.b + '.xlsx');
 }
 function renderClientDetail() {
   const c = (state.clients || []).find(x => x.id === filters.clientDetail); if (!c) { filters.clientDetail = ''; renderClients(); return; }
@@ -19733,7 +19852,7 @@ function renderSettle() {
   const _tb = (v, ic, lab, cnt) => `<button type="button" class="${stab === v ? 'on' : ''}" onclick="settleSetTab('${v}')"><i class="ti ti-${ic}" style="font-size:14px"></i> ${lab}${cnt ? ` <b style="font-size:11px">${cnt}</b>` : ''}</button>`;
   const _saleN = salesRows(ym + '-01', _ymd(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0))).length;
   const seg = `<div class="seg" style="margin:2px 0 12px">
-    ${_tb('sum', 'chart-pie', '요약')}${_tb('sale', 'file-invoice', '매출', _saleN)}${_tb('buy', 'file-download', '매입', purMonthAll.n)}${isAdmin() ? _tb('out', 'arrow-down-right', '출금', acctOuts(ym).length) : ''}${isAdmin() ? _tb('chk', 'arrows-exchange', '대조', (() => { try { const R = payCheckMonth(ym); return R.rows.filter(r => r.state === 'unpaid' || r.state === 'noinv').length + R.loose.length; } catch (e) { return 0; } })()) : ''}${_tb('cost', 'calculator', '원가')}${_tb('exp', 'wallet', '지출', expMonth.length)}
+    ${_tb('sum', 'chart-pie', '요약')}${_tb('sale', 'file-invoice', '매출', _saleN)}${_tb('buy', 'file-download', '매입', purMonthAll.n)}${isAdmin() ? _tb('out', 'arrow-down-right', '출금', acctOuts(ym).length) : ''}${isAdmin() ? _tb('chk', 'arrows-exchange', '대조', (() => { try { const R = payCheckMonth(ym); return R.rows.filter(r => r.state === 'unpaid' || r.state === 'noinv').length + R.loose.length; } catch (e) { return 0; } })()) : ''}${canRank() ? _tb('rank', 'trophy', '거래처') : ''}${_tb('cost', 'calculator', '원가')}${_tb('exp', 'wallet', '지출', expMonth.length)}
   </div>`;
   const body =
     stab === 'sale' ? salesCard(ym) :
@@ -19742,8 +19861,9 @@ function renderSettle() {
           stab === 'chk' ? payCheckCard(ym) :
           stab === 'cost' ? (costLedger + marginCard + crewSettleCard()) :
             stab === 'exp' ? (expCatBar + fxCard + expForm) :
+            stab === 'rank' ? (canRank() ? clientRankBody() : '') :
               (pnl + vatCard(ym));
-  const _sub = { chk: '매입 계산서 ↔ 통장 출금 서로 맞춰보기 (관리자 전용)', sum: '영업이익 · 부가세 한눈에', sale: '우리가 끊은 계산서', buy: '우리가 받은 계산서', out: '통장에서 나간 돈 · 계정과목별 (관리자 전용)', cost: '전표별 원가 · 마진 · 시공비', exp: '회사지출 · 고정지출' }[stab] || '';
+  const _sub = { chk: '매입 계산서 ↔ 통장 출금 서로 맞춰보기 (관리자 전용)', sum: '영업이익 · 부가세 한눈에', sale: '우리가 끊은 계산서', buy: '우리가 받은 계산서', out: '통장에서 나간 돈 · 계정과목별 (관리자 전용)', cost: '전표별 원가 · 마진 · 시공비', exp: '회사지출 · 고정지출', rank: '거래처별 매출 순위 · 견적 확정 기준' }[stab] || '';
   root.innerHTML = `<div class="ph"><div><h2><i class="ti ti-report-money"></i>정산</h2><p>${esc(_sub)}</p></div></div>${monthBar}${seg}${body}`;
 }
 
@@ -26793,6 +26913,7 @@ function openMemberForm(id) {
         <div class="perm-row" style="margin-top:9px"><span class="perm-lab"><i class="ti ti-file-invoice"></i>세금계산서 발행·조회<span class="pbadge" style="background:#eaf1fe;color:#1b4fb0">과금</span></span><label class="swt"><input type="checkbox" id="m-cantax" ${v.canTax === false ? '' : 'checked'}><span class="track"></span></label></div>
         <div class="perm-row"><span class="perm-lab"><i class="ti ti-book"></i>거래처 원장 · 입금 내역</span><label class="swt"><input type="checkbox" id="m-canledger" ${v.canLedger === false ? '' : 'checked'}><span class="track"></span></label></div>
         <div class="perm-row"><span class="perm-lab"><i class="ti ti-checks"></i>견적 완료 처리 · 완료 취소</span><label class="swt"><input type="checkbox" id="m-candone" ${v.canDone === false ? '' : 'checked'}><span class="track"></span></label></div>
+        <div class="perm-row"><span class="perm-lab"><i class="ti ti-trophy"></i>거래처별 매출 순위</span><label class="swt"><input type="checkbox" id="m-canrank" ${v.canRank === true ? 'checked' : ''}><span class="track"></span></label></div>
         <div style="font-size:11px;color:var(--t3);margin-top:5px;line-height:1.5">· <b>세금계산서</b> — 켜면 발행·조회 모두 가능. 발행하면 국세청으로 실제 전송되고 팝빌 포인트가 빠집니다.<br>· <b>거래처 원장</b> — 매출·입금·미수를 봅니다. <b>통장 잔액과 출금 내역은 애초에 앱에 안 들어옵니다.</b> 통장에서 입금 가져오기와 결제 일괄 반영은 관리자만 할 수 있습니다.<br>· <b>정산</b>(원가·마진·매입)은 위 메뉴 권한에서 따로 켜야 보입니다.<br>· <b>견적 완료 처리</b> — 출고·현장·발주 등록 없이 견적을 바로 «완료»로 표시합니다. 되돌리기(완료 취소)도 같이 열립니다.</div></div>
 
     </div>
@@ -26838,7 +26959,7 @@ async function submitMember(id) {
   if (state.members.some(m => m.id !== id && (m.email || '').toLowerCase() === email)) { toast('이미 등록된 이메일입니다'); return; }
   const _menus = Array.from(document.querySelectorAll('.m-menu')).filter(c => c.checked).map(c => c.value);
   const obj = { name, role: el('m-role').value, email, phone: (el('m-phone') && el('m-phone').value || '').trim() };
-  if (obj.role === 'staff') { obj.menus = _menus; obj.menusSeen = ALL_TABS.slice(); obj.canTax = !!(el('m-cantax') && el('m-cantax').checked); obj.canLedger = !!(el('m-canledger') && el('m-canledger').checked); obj.canDone = !!(el('m-candone') && el('m-candone').checked); }
+  if (obj.role === 'staff') { obj.menus = _menus; obj.menusSeen = ALL_TABS.slice(); obj.canTax = !!(el('m-cantax') && el('m-cantax').checked); obj.canLedger = !!(el('m-canledger') && el('m-canledger').checked); obj.canDone = !!(el('m-candone') && el('m-candone').checked); obj.canRank = !!(el('m-canrank') && el('m-canrank').checked); }
   // 고객 화면 단가 설정 — 고객 권한일 때만 의미가 있다
   const _cb = (el('m-custbase') && el('m-custbase').value) || '';
   const _ca = Math.round(_numv(el('m-custadj') && el('m-custadj').value));
