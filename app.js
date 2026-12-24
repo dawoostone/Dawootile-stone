@@ -6500,10 +6500,13 @@ function bcSkirtOf(H, topOnly) {
 function bcMatOf(stone) {
   const s = String(stone || '').replace(/\s+/g, '');
   if (s.indexOf('팬텀화이트') >= 0) return 'front';
-  if (s.indexOf('알래스카') >= 0 || s.indexOf('아스펜') >= 0) return 'back';
+  /* ★ 12-24 사용자: "키프로스 그레이 세면대 제작할 때 팬텀이랑 같은 단가로 나가야되는데 지금 일반 15티 단가로 책정되고 있음"
+     원인: 석종 이름이 «아스팬라이트그레이» → «키프로스 라이트 그레이»로 바뀌었는데 여기서는 «아스펜»만 찾아서 그 외(15티 열성형)로 갔다 */
+  if (/키프로스|아스팬|아스펜/.test(s)) return 'front';
+  if (s.indexOf('알래스카') >= 0) return 'back';
   return 'base';
 }
-const BC_MAT_NAME = { base: '15티 열성형', front: '팬텀 화이트', back: '알래스카·아스펜' };
+const BC_MAT_NAME = { base: '15티 열성형', front: '팬텀 화이트·키프로스', back: '알래스카' };
 function basinCalcHtml(isBasin, d) {
   const inp = 'font-size:13px;padding:7px 8px;border:1.5px solid var(--bd2);border-radius:8px;background:#fff';
   const _bcAuto = bcBizFromCtype();                       // 견적 단가 유형에서 자동으로 고른 업체 구분
@@ -6610,7 +6613,7 @@ function basinCalcRow(row, apply) {
       const top = !!(q('bc-top') && q('bc-top').checked);
       const skirtBase = bcSkirtOf(H, top);
       if (x[1] === null) note = '별도 견적 (기장 2200 초과)';
-      else if (mat === 'back' && L >= 1600) note = '제작 불가 (알래스카·아스펜 12티는 1600 이상 불가)';
+      else if (mat === 'back' && L >= 1600) note = '제작 불가 (알래스카 12티는 1600 이상 불가)';
       else if (skirtBase === null) note = '별도 견적 (높이 500 초과)';
       else {
         const matAdd = mat === 'front' ? x[2] : (mat === 'back' ? x[3] : 0);
