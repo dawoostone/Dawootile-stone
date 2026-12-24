@@ -29257,6 +29257,7 @@ function smpShipItems(s) {
   const a = (s.lines || []).map(l => l.c + ' ' + l.qty);
   if ((s.basins || []).length) (s.basins || []).forEach(b => a.push('세면대 샘플 ' + (b.c ? b.c + ' ' : '') + b.qty));
   else if (+s.basinQty) a.push('세면대 샘플 ' + s.basinQty);
+  (s.tiles || []).forEach(t => a.push('외벽타일 샘플 ' + (t.c ? t.c + ' ' : '') + t.qty));   // ★ 12-24 외벽타일 샘플
   (s.etc || []).forEach(x => a.push(x.name + ' ' + x.qty + (x.unit || '')));
   return a;
 }
@@ -29404,6 +29405,7 @@ function smpShipWhat(s, short) {
   const parts = [];
   if (L.length) parts.push(short ? (L.length === 1 ? L[0].c + ' ' + L[0].qty + '장' : L[0].c + ' 외 ' + (L.length - 1) + '색 · ' + nQ + '장') : L.length + '색 ' + nQ + '장');
   if (B) parts.push('세면대 ' + B);
+  const TT = (s.tiles || []).reduce((a, t) => a + (+t.qty || 0), 0); if (TT) parts.push('외벽타일 ' + TT);
   if (E.length) parts.push(E.length === 1 ? E[0].name : E[0].name + ' 외 ' + (E.length - 1));
   return parts.join(' + ') || '-';
 }
@@ -29466,7 +29468,7 @@ function smpPackHtml(L) {
   window._smpChk = window._smpChk || {};
   const card = (s, isDone) => {
     const p = s.parcel || {}, cr = smpChulgoOf(s.id), box = parcelBoxLabel(s.client, p) || s.client || '';
-    const items = [].concat((s.lines || []).filter(l => +l.qty > 0).map(l => [l.c, l.qty + '장']), (s.basins || []).filter(b => +b.qty > 0).map(b => ['세면대 ' + (b.c || ''), b.qty + '개']), (s.etc || []).filter(x => x.name).map(x => [x.name, x.qty + (x.unit || '')]));
+    const items = [].concat((s.lines || []).filter(l => +l.qty > 0).map(l => [l.c, l.qty + '장']), (s.basins || []).filter(b => +b.qty > 0).map(b => ['세면대 ' + (b.c || ''), b.qty + '개']), (s.tiles || []).filter(t => +t.qty > 0).map(t => ['외벽타일 ' + (t.c || ''), t.qty + '장']), (s.etc || []).filter(x => x.name).map(x => [x.name, x.qty + (x.unit || '')]));
     const li = items.map((it, i) => { const k = s.id + '|' + i; return `<div class="smK-li"><label><input type="checkbox" ${window._smpChk[k] ? 'checked' : ''} ${isDone ? 'disabled checked' : ''} onchange="window._smpChk['${k}']=this.checked">${esc(it[0])}</label><b>${esc(it[1])}</b></div>`; }).join('');
     const btn = isDone ? `<div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--t3)"><span>포장 완료 ✓ ${esc(s.packBy || '')} ${new Date(+s.packAt).toTimeString().slice(0, 5)}</span><a href="javascript:void(0)" onclick="parcelPackSet('${s.id}',false)">되돌리기</a></div>`
       : cr ? `<div style="font-size:13px;font-weight:700;color:#1b4fb0;text-align:center;padding:8px;background:#eaf1ff;border-radius:10px">🛵 퀵 — 출고관리 «${esc(cr.status || '')}» 에서 처리</div>`
@@ -29572,7 +29574,7 @@ function smpLogHtml() {
 function smpShipView(id) {
   const s = smpShips().find(x => x.id === id); if (!s) return;
   const p = s.parcel || null, can = isAdmin() || (me && s.by === me.name);
-  const rows = [].concat((s.lines || []).filter(l => +l.qty > 0).map(l => [l.c, l.qty + '장']), (s.basins || []).filter(b => +b.qty > 0).map(b => ['세면대 ' + (b.c || ''), b.qty + '개']), (s.etc || []).filter(x => x.name).map(x => [x.name, x.qty + (x.unit || '')]));
+  const rows = [].concat((s.lines || []).filter(l => +l.qty > 0).map(l => [l.c, l.qty + '장']), (s.basins || []).filter(b => +b.qty > 0).map(b => ['세면대 ' + (b.c || ''), b.qty + '개']), (s.tiles || []).filter(t => +t.qty > 0).map(t => ['외벽타일 ' + (t.c || ''), t.qty + '장']), (s.etc || []).filter(x => x.name).map(x => [x.name, x.qty + (x.unit || '')]));
   const qt = s.quoteId ? (state.quotes || []).find(q => q.id === s.quoteId) : null;
   openModal(`<div class="sheet-h"><h3><i class="ti ti-package"></i>${esc(s.client || (p && p.rcv) || '')} · ${esc(mdLabel(s.date))}</h3><button class="x" onclick="closeModal()">×</button></div>
     <div class="smf">${SMP_CSS}${SMP_TAB_CSS}
@@ -29673,7 +29675,7 @@ async function smpKdBill(mo) {
 function smpXlsx(T) {
   if (typeof XLSX === 'undefined') { toast('엑셀 모듈 로딩 중 — 잠시 후 다시'); return; }
   const S = smpShipsIn(), P = smpPer(), wb = XLSX.utils.book_new();
-  const ship = [['날짜', '받은 곳', '방법', '대리발송', '결제', '운임/퀵 비용', '컬러·장수', '세면대', '기타', '담당', '메모']].concat(S.map(s => { const p = s.parcel || {}; return [s.date || '', s.client || p.rcv || '', s.method || '', p.sender === '대리' ? '대리' : '', p.pay || '', p.fee || '', (s.lines || []).map(l => l.c + ' ' + l.qty).join(', '), (s.basins || []).map(b => (b.c || '') + ' ' + b.qty).join(', '), (s.etc || []).map(x => x.name + ' ' + x.qty + (x.unit || '')).join(', '), s.by || '', s.memo || '']; }));
+  const ship = [['날짜', '받은 곳', '방법', '대리발송', '결제', '운임/퀵 비용', '컬러·장수', '세면대', '기타', '담당', '메모']].concat(S.map(s => { const p = s.parcel || {}; return [s.date || '', s.client || p.rcv || '', s.method || '', p.sender === '대리' ? '대리' : '', p.pay || '', p.fee || '', (s.lines || []).map(l => l.c + ' ' + l.qty).join(', '), (s.basins || []).map(b => (b.c || '') + ' ' + b.qty).join(', '), [].concat((s.tiles || []).map(t => '외벽타일 ' + (t.c || '') + ' ' + t.qty), (s.etc || []).map(x => x.name + ' ' + x.qty + (x.unit || ''))).join(', '), s.by || '', s.memo || '']; }));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ship), '보낸 기록');
   if (T === 'stat') {
     const m = {}; S.forEach(s => (s.lines || []).forEach(l => { if (l.c && +l.qty > 0) m[l.c] = (m[l.c] || 0) + +l.qty; }));
@@ -29909,7 +29911,7 @@ function smpPasteApply() {
   _smpPaste = null; smpPasteDraw(); smpLinesDraw(); smpParcelItemAuto();
   toast(add.length + '색 넣었습니다');
 }
-let _smpBasins = [], _smpEtc = [], _smpMode = '';
+let _smpBasins = [], _smpEtc = [], _smpMode = '', _smpTiles = [];
 /* ══════════════════════════════════════════════════════════
    ★ 12-17 샘플 출고 창 «A안» — 사용자: "샘플 관리 창 ui가 너무 지저분함 / 붙여넣기 같은 건 눌러서 창이 뜨는 게 아니라 바로 떠있어야 편함"
      → 시안 A안(좌우 2칸) "a안으로 바로 적용" · "견적 연결은 할 필요 없음" · "세면대 샘플도 전 색상 1장씩 이런 품목을 추가해주고 이런 구성을 직접 우리가 할 수 있게"
@@ -29952,6 +29954,7 @@ function smpShipOpen(pre) {
   _smpShipLines = etcM ? [] : (pre.lines ? pre.lines.slice() : []); _smpPaste = null; _smpSetEdit = false;
   _smpBasins = pre.basins ? pre.basins.slice() : (+pre.basinQty ? [{ c: '', qty: +pre.basinQty }] : []);
   _smpEtc = pre.etc ? pre.etc.slice() : (etcM ? [{ name: '', qty: 1, unit: '개' }] : []);
+  _smpTiles = pre.tiles ? pre.tiles.slice() : [];
   _smpMethod = pre.method || '택배';
   if (etcM && ['택배', '퀵'].indexOf(_smpMethod) < 0) _smpMethod = '택배';
   const meths = etcM ? ['택배', '퀵'] : SMP_METHODS;
@@ -29960,6 +29963,7 @@ function smpShipOpen(pre) {
     <div class="smf smA" id="smp-ship-f">${SMP_CSS}
       <datalist id="smp-cl">${cl.map(c => `<option value="${esc(c)}">미개봉 ${(st.get(c) || {}).qty || 0}</option>`).join('')}</datalist>
       <datalist id="smp-bk">${[...new Set(bk.concat(smpBasinNames(), cl))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+      <datalist id="smp-tl">${smpTileNames().map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       <datalist id="smp-etcl">${['카탈로그', '실리콘', '부자재', '서류', '타일 샘플', '시공 자재'].map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       <div class="smA-top"><div><label>받는 곳 (거래처) ${etcM ? '<span style="font-weight:500;color:var(--t3)">(선택)</span>' : '<span style="color:var(--red-t)">*</span>'}</label>${searchBox('smp-client', '거래처 검색·입력', pre.client || '', 'companyNames', 'smpClientPicked')}</div>
         <div><label>날짜</label><input type="date" id="smp-date" value="${esc(pre.date || todayStr())}"></div></div>
@@ -29970,8 +29974,8 @@ function smpShipOpen(pre) {
           <div class="smA-paste"><span class="t">붙여넣으면 바로 맞춤</span><textarea id="smp-paste-t" rows="3" placeholder="카톡·메모의 컬러 목록을 그대로 붙여넣으세요&#10;예) 로마팬텀아이보리 / 트라버틴 아이보리 2장 / 알피나" oninput="clearTimeout(window._smpPT);window._smpPT=setTimeout(smpPasteLive,450)"></textarea></div>
           <div id="smp-quick" class="smA-quick"></div>
           <table class="smA-l-t"><thead><tr><th>컬러</th><th style="text-align:right">미개봉 샘플</th><th>보낼 장수</th><th></th></tr></thead><tbody id="smp-lines"></tbody></table>
-          <div class="smA-add"><a href="javascript:void(0)" onclick="smpLineAdd()">+ 컬러 추가</a> · <a href="javascript:void(0)" onclick="_smpBasins.push({c:'',qty:1});smpBasinsDraw();smpParcelItemAuto()">+ 세면대 샘플</a> · <a href="javascript:void(0)" onclick="_smpEtc.push({name:'',qty:1,unit:'개'});smpEtcDraw()">+ 기타 품목 <span style="font-weight:500;color:var(--t3)">(카탈로그·실리콘 등)</span></a></div>
-          <div id="smp-basins"></div><div id="smp-etc"></div>`}
+          <div class="smA-add"><a href="javascript:void(0)" onclick="smpLineAdd()">+ 컬러 추가</a> · <a href="javascript:void(0)" onclick="_smpBasins.push({c:'',qty:1});smpBasinsDraw();smpParcelItemAuto()">+ 세면대 샘플</a> · <a href="javascript:void(0)" onclick="_smpTiles.push({c:'',qty:1});smpTilesDraw();smpParcelItemAuto()">+ 외벽타일 샘플</a> · <a href="javascript:void(0)" onclick="_smpEtc.push({name:'',qty:1,unit:'개'});smpEtcDraw()">+ 기타 품목 <span style="font-weight:500;color:var(--t3)">(카탈로그·실리콘 등)</span></a></div>
+          <div id="smp-basins"></div><div id="smp-tiles"></div><div id="smp-etc"></div>`}
         </div>
         <div class="smA-r">
           <div class="smA-sec"><span class="n">2</span>보내는 방법</div>
@@ -29983,7 +29987,7 @@ function smpShipOpen(pre) {
     </div>
     <div class="frm-foot smA-foot"><div id="smp-sum" class="smA-sum"></div><button class="btn" style="flex:none;min-width:90px" onclick="closeModal()">취소</button><button class="btn btn-pri" style="flex:none;min-width:150px" id="smp-ship-btn" onclick="smpShipSave()"><i class="ti ti-check"></i>샘플 출고</button></div>`);
   try { el('sheet').style.maxWidth = '1080px'; } catch (e) { }
-  smpQuickDraw(); smpLinesDraw(); smpBasinsDraw(); smpEtcDraw(); smpParcelDraw(); smpClientPicked();
+  smpQuickDraw(); smpLinesDraw(); smpBasinsDraw(); smpTilesDraw(); smpEtcDraw(); smpParcelDraw(); smpClientPicked();
   if (etcM) { const b = el('smp-ship-btn'); if (b) b.innerHTML = '<i class="ti ti-check"></i>등록'; }
 }
 let _smpSetEdit = false;
@@ -30073,8 +30077,16 @@ function smpPasteLive() {
   const ta = el('smp-paste-t'); if (!ta) return;
   const items = smpPasteParse(ta.value);
   _smpShipLines = _smpShipLines.filter(l => !l.fromP && (l.c || l.src));
-  const hadB = _smpBasins.some(b => b.fromP);
-  _smpBasins = _smpBasins.filter(b => !b.fromP);
+  const hadB = _smpBasins.some(b => b.fromP), hadT = _smpTiles.some(t => t.fromP);
+  _smpBasins = _smpBasins.filter(b => !b.fromP); _smpTiles = _smpTiles.filter(t => !t.fromP);
+  /* ★ 12-24 외벽타일 품번(DW0737 등)이나 «외벽»이 적힌 줄은 외벽타일 샘플로 */
+  const _tl = smpTileNames(), _tN = x => String(x || '').replace(/\s+|\(.*?\)/g, '').toUpperCase();
+  const _isTile = src => { const t = String(src || '').replace(/외벽\s*타일|외벽|샘플/g, ' ').trim(); const n = _tN(t); return (/^DW\d{3,}/i.test(n) && (_tl.some(c => _tN(c) === n) || /외벽/.test(src) || /^DW\d{4,}$/i.test(n))) ? t : ''; };
+  const _tileItems = [], _rest = [];
+  items.forEach(x => { const t = _isTile(x.src); if (t) _tileItems.push({ c: smpTileCanon(t), qty: x.qty }); else _rest.push(x); });
+  items.length = 0; _rest.forEach(x => items.push(x));
+  _tileItems.forEach(t => { const ex = _smpTiles.find(z => z.c === t.c); if (ex) { if (ex.fromP) ex.qty += t.qty; return; } _smpTiles.push({ c: t.c, qty: t.qty, fromP: true }); });
+  if (hadT || _tileItems.length) { try { smpTilesDraw(); } catch (e) { } }
   const R = smpPasteSplit(items, ta.value);
   R.filter(r => r.basin).forEach(r => {
     const ex = _smpBasins.find(b => b.c === r.b.c);
@@ -30096,8 +30108,9 @@ function smpSumDraw() {
   const b = el('smp-sum'); if (!b) return;
   const L = _smpShipLines.filter(l => l.c && +l.qty > 0), nQ = L.reduce((a, l) => a + (+l.qty || 0), 0);
   const B = _smpBasins.filter(x => +x.qty > 0).reduce((a, x) => a + (+x.qty || 0), 0), E = _smpEtc.filter(x => x.name && +x.qty > 0);
+  const TT = _smpTiles.filter(x => x.c && +x.qty > 0).reduce((a, x) => a + (+x.qty || 0), 0);
   const who = ((el('smp-client') || {}).value || '').trim(), pay = _smpMethod === '택배' ? (_pcSel('smp-pc', 'pay') || '') : '';
-  const what = [L.length ? `<b>${L.length}색 · ${nQ}장</b>` : '', B ? `<b>세면대 ${B}개</b>` : '', E.length ? `<b>${esc(E.map(x => x.name).join('·'))}</b>` : ''].filter(Boolean).join(' + ');
+  const what = [L.length ? `<b>${L.length}색 · ${nQ}장</b>` : '', B ? `<b>세면대 ${B}개</b>` : '', TT ? `<b>외벽타일 ${TT}장</b>` : '', E.length ? `<b>${esc(E.map(x => x.name).join('·'))}</b>` : ''].filter(Boolean).join(' + ');
   const bad = _smpShipLines.filter(l => l.fromP && (!l.c || l.st === 'pick')).length;
   b.innerHTML = (what || '<span style="color:var(--t3)">아직 넣은 게 없습니다</span>') + (who ? ' → ' + esc(who) : '') + ' · ' + esc(_smpMethod) + (pay ? ' ' + esc(pay) : '') + (bad ? ` <span style="color:#8a5a00;font-weight:700">· 확인할 줄 ${bad}</span>` : '');
 }
@@ -30115,6 +30128,24 @@ function smpBasinsDraw() {
   box.innerHTML = (_smpBasins.length ? `<div class="smw" style="margin-bottom:4px"><table class="smt"><thead><tr><th>종류 (컬러·모델)</th><th>개수</th><th></th></tr></thead><tbody>${_smpBasins.map((b, i) => `<tr><td><input list="smp-bk" value="${esc(b.c)}" placeholder="예) 카무스 화이트" onchange="smpBasinSet(${i},this.value)" style="min-width:200px;font-size:14px;padding:5px 8px"></td><td class="nw">${step(i, 'smpBasinsDraw', '_smpBasins')}</td><td class="c"><button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" onclick="_smpBasins.splice(${i},1);smpBasinsDraw();smpParcelItemAuto()"><i class="ti ti-x"></i></button></td></tr>`).join('')}</tbody></table></div>` : '')
     ;
   if (_smpBasins.length) box.innerHTML = '<div class="smA-sub">세면대 샘플 <span>— 종류별 · 기록만</span></div>' + box.innerHTML;
+  smpSumDraw();
+}
+/* ══ ★ 12-24 외벽타일 샘플 — 사용자: "외벽타일 샘플도 샘플 택배 출고할 때 가능하게 넣어줘"
+   · 세면대 샘플처럼 품번별 장수 기록만 (재고 차감 없음) · smpShip.tiles [{c, qty}]
+   · 품번 목록 = 재고의 외벽타일 품목 이름 (DW0737(98) 등) · 붙여넣기에 DW 품번이 있으면 여기로 들어감 ══ */
+function smpTileNames() { return [...new Set((state.inventory || []).filter(i => itemCat(i) === '외벽타일').map(i => String(i.name || '').trim()).filter(Boolean))].sort(); }
+function smpTileCanon(v) {
+  const t = String(v || '').trim(); if (!t) return '';
+  const N = x => String(x || '').replace(/\s+|\(.*?\)/g, '').toUpperCase(), nt = N(t);
+  const L = smpTileNames(), ex = L.find(c => N(c) === nt) || L.find(c => c.replace(/\s+/g, '').toUpperCase() === t.replace(/\s+/g, '').toUpperCase());
+  return ex || t;
+}
+function smpTilesDraw() {
+  const box = el('smp-tiles'); if (!box) return;
+  box.innerHTML = _smpTiles.length ? `<div class="smA-sub">외벽타일 샘플 <span>— 품번별 · 기록만</span></div><div class="smw" style="margin-bottom:4px"><table class="smt"><thead><tr><th>품번</th><th>장수</th><th></th></tr></thead><tbody>${_smpTiles.map((t, i) => `<tr>
+      <td><input list="smp-tl" value="${esc(t.c)}" placeholder="예) DW0737(98)" onchange="_smpTiles[${i}].c=smpTileCanon(this.value);_smpTiles[${i}].fromP=false;smpTilesDraw();smpParcelItemAuto()" style="min-width:200px;font-size:14px;padding:5px 8px"></td>
+      <td class="nw"><span class="smstep"><button type="button" onclick="_smpTiles[${i}].qty=Math.max(0,(+_smpTiles[${i}].qty||0)-1);smpTilesDraw()">−</button><input type="number" inputmode="numeric" value="${+t.qty || 0}" onchange="_smpTiles[${i}].qty=Math.max(0,parseInt(this.value,10)||0);smpTilesDraw()"><button type="button" onclick="_smpTiles[${i}].qty=(+_smpTiles[${i}].qty||0)+1;smpTilesDraw()">+</button></span></td>
+      <td class="c"><button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px" onclick="_smpTiles.splice(${i},1);smpTilesDraw();smpParcelItemAuto()"><i class="ti ti-x"></i></button></td></tr>`).join('')}</tbody></table></div>` : '';
   smpSumDraw();
 }
 function smpEtcDraw() {
@@ -30157,9 +30188,10 @@ function smpParcelDraw() {
   const it = el('smp-pc-item'); if (it && (!it.value || it.value === smpParcelItemName() || ['세라믹 샘플', '세면대 샘플', '세라믹·세면대 샘플'].indexOf(it.value) >= 0)) it.dataset.auto = '1';
 }
 function smpParcelItemName() {
-  const hasC = _smpShipLines.some(l => l.c && +l.qty > 0), hasB = _smpBasins.some(b => +b.qty > 0);
+  const hasC = _smpShipLines.some(l => l.c && +l.qty > 0), hasB = _smpBasins.some(b => +b.qty > 0), hasT = _smpTiles.some(t => +t.qty > 0);
   const E = _smpEtc.filter(x => x.name && +x.qty > 0).map(x => x.name);
-  const smp = hasC && hasB ? '세라믹·세면대 샘플' : (hasB ? '세면대 샘플' : (hasC ? '세라믹 샘플' : ''));
+  const kinds = [hasC ? '세라믹' : '', hasB ? '세면대' : '', hasT ? '외벽타일' : ''].filter(Boolean);
+  const smp = kinds.length ? kinds.join('·') + ' 샘플' : '';
   const etc = E.length ? (E.length === 1 ? E[0] : E[0] + ' 외 ' + (E.length - 1)) : '';
   if (smp && etc) return smp + ' 외';
   return smp || etc || (_smpMode === 'etc' ? '' : '세라믹 샘플');
@@ -30203,11 +30235,12 @@ async function smpShipSave() {
   const lines = _smpShipLines.filter(l => l.c && +l.qty > 0).map(l => ({ c: l.c, qty: +l.qty }));
   const basins = _smpBasins.filter(b => +b.qty > 0).map(b => ({ c: smpBasinCanon(b.c), qty: +b.qty }));
   const basinQty = basins.reduce((a, b) => a + b.qty, 0);
+  const tiles = _smpTiles.filter(t => String(t.c || '').trim() && +t.qty > 0).map(t => ({ c: smpTileCanon(t.c), qty: +t.qty }));
   const etc = _smpEtc.filter(x => String(x.name || '').trim() && +x.qty > 0).map(x => ({ name: String(x.name).trim(), qty: +x.qty, unit: String(x.unit || '').trim() }));
   const date = (el('smp-date') || {}).value || todayStr();
   if (!client && !etcM) { toast('받는 곳(거래처)을 넣어 주세요'); return; }
   if (etcM && !etc.length) { toast('보내는 물건 이름과 수량을 넣어 주세요'); return; }
-  if (!etcM && !lines.length && !basinQty && !etc.length) { toast('보낼 컬러와 장수를 넣어 주세요'); return; }
+  if (!etcM && !lines.length && !basinQty && !tiles.length && !etc.length) { toast('보낼 컬러와 장수를 넣어 주세요'); return; }
   if (basins.some(b => !b.c) && !confirm('세면대 샘플 종류가 빈 줄이 있습니다. 종류 없이 개수만 기록할까요?')) return;
   let parcel = null;
   if (_smpMethod === '택배' || _smpMethod === '퀵') { parcel = parcelCollect('smp-pc', false, _smpMethod === '택배'); if (!parcel) return; parcel.date = date; }
@@ -30216,7 +30249,7 @@ async function smpShipSave() {
   if (_busy) return; _busy = true;
   try {
     if (client) { try { await ensureClient(client); } catch (e) { } }
-    const doc = { key: 'smpShip', date, client, quoteId: qid, quoteNo: qt ? (qt.docNo || '') : '', method: _smpMethod, lines, basinQty, basins, etc, memo, parcel, by: (me && me.name) || '', createdAt: Date.now() };
+    const doc = { key: 'smpShip', date, client, quoteId: qid, quoteNo: qt ? (qt.docNo || '') : '', method: _smpMethod, lines, basinQty, basins, tiles, etc, memo, parcel, by: (me && me.name) || '', createdAt: Date.now() };
     if (etcM) doc.kind = 'etc';
     const newB = [...new Set(basins.map(b => b.c).filter(c => c && smpBasinKinds().indexOf(c) < 0 && !/종류별|1장씩|전\s*색상/.test(c)))];   // «종류별로 1장씩» 같은 글은 종류로 기억 안 함
     if (newB.length) { try { await smpCfgSave({ basinKinds: (smpCfg().basinKinds || []).concat(newB) }); } catch (e) { } }
@@ -30225,6 +30258,7 @@ async function smpShipSave() {
     if (parcel && _smpMethod === '퀵') {   // 창고에 «🛵 퀵 포장» 출고 지시로 바로 올림
       const items = lines.map(l => ({ name: l.c + ' 샘플', qty: l.qty, unit: '장', spec: '100×200' }))
         .concat(basins.map(b => ({ name: '세면대 샘플' + (b.c ? ' ' + b.c : ''), qty: b.qty, unit: '개', spec: '' })))
+        .concat(tiles.map(t => ({ name: '외벽타일 샘플 ' + t.c, qty: t.qty, unit: '장', spec: '' })))
         .concat(etc.map(x => ({ name: x.name, qty: x.qty, unit: x.unit || '개', spec: '' })));
       const note = smpWhNote(_smpMethod, parcel, memo);
       const now = Date.now();
