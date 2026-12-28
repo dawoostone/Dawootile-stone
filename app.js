@@ -24977,7 +24977,17 @@ async function submitShip() {
     if (_holdLeft > 0) setTimeout(() => toast('분할 출고 · 남은 ' + _holdLeft + '장은 그대로 홀딩되어 있습니다'), 900);
     for (const nm of zeroed) notifyStockOut(nm);   // 재고 소진 → 즉시 푸시
     // 출고 대기열(출고관리)에 등록 — 재고는 위에서 이미 차감됨(stockApplied). 소리 알림은 '출고 지시' 낼 때만.
-    if (_sendRows.length) try {   // ★ 12-23 보낼 줄이 있을 때만 출고 지시 (제자리 사용 줄은 창고 할 일 없음)
+    /* ★ 12-28 사용자: "견적서에서 출고등록 택배로 한 거 엑셀에는 올라가는데 카드로 안떠서 택배 포장 헷갈리니 카드로도 띄워줘야 함 · 택배는 출고지시로 내려가는 게 아니라 택배로 카드 등록"
+       → 출고지 «택배 발송»은 출고 지시(chulgoReqs)를 만들지 않고, 샘플·택배 화면 «포장» 카드(smpShip · kind:'ship')로 올린다.
+         카드·경동 엑셀·택배 접수 창·포장 완료 체크 모두 샘플 택배와 똑같이 처리됨 · 출고 기록(재고 차감)은 위에서 그대로 */
+    if (_parcel && _sendRows.length) {
+      try {
+        const etc = _sendRows.map(r => { const inv = invFind(r.name, true); return { name: r.name + (r.lot && r.lot.trim() ? ' (' + r.lot.trim() + ')' : ''), qty: r.qty, unit: inv ? itemUnit(itemCat(inv)) : '장' }; });
+        if (!_parcel.item) _parcel.item = (etc[0] && etc[0].name ? (etc.length > 1 ? etc[0].name + ' 외 ' + (etc.length - 1) : etc[0].name) : '자재');
+        await Store.add('appmeta', { key: 'smpShip', kind: 'ship', shipId, date, client: targetName, quoteId: _fromQuote || '', method: '택배', lines: [], basins: [], basinQty: 0, tiles: [], etc, memo: note || '', parcel: _parcel, by: (me && me.name) || '', createdAt: Date.now() });
+      } catch (e) { toast('택배 카드 등록 실패: ' + ((e && e.message) || e)); }
+    }
+    else if (_sendRows.length) try {   // ★ 12-23 보낼 줄이 있을 때만 출고 지시 (제자리 사용 줄은 창고 할 일 없음)
       /* ★ 2026-09-28 — 예전에는 규격 칸에 «롯트 / 패턴»을 넣어서 지시서 규격란에 «1», «2» 같은
          롯트 번호가 찍혔다. 이제 규격은 자재의 «진짜 규격», 롯트·패턴은 따로 싣는다. */
       const qItems = _sendRows.map(r => {
@@ -24990,7 +25000,7 @@ async function submitShip() {
     if (_shipFromQuote) { try { await Store.update('quotes', _shipFromQuote, { shipped: true, shippedAt: Date.now(), shipDate: date }); } catch (e) { } _shipFromQuote = ''; }
     _shipDateMap = null;   // 캐시 비우기 — 방금 출고분이 바로 보이게
     closeModal();
-    if (isParcelDest(dest)) { toast('출고 등록 · 대기열 등록 (택배 발송 — 출고증 없음)'); go('ship'); return; }   // ★ 택배는 출고증 안 뽑음
+    if (isParcelDest(dest)) { toast('출고 등록 · 샘플·택배 «포장» 카드로 올림 (택배 — 출고증·출고 지시 없음)'); go('ship'); return; }   // ★ 택배는 출고증 안 뽑음 · 12-28 출고 지시 대신 택배 카드
     if (_hereN && !_sendRows.length) { toast(`${depotLabel(_destDep)} 보관 재고에서 차감 · ${_hereN}품목 (출고증·출고 지시 없음)`); go('ship'); return; }   // ★ 12-23 전부 제자리 사용
     if (_hereN) toast(`${depotLabel(_destDep)} 보관 재고 ${_hereN}품목은 그 자리에서 차감 · 나머지만 출고증`);
     toast(`출고 등록 · 대기열 등록 · 출고증 인쇄`);
@@ -25010,6 +25020,7 @@ async function delShip(id) {
   if (!state.transactions.some(x => x.id !== id && x.type === 'out' && (x.shipId || x.id) === key)) {
     await revertHoldsForShip(key);
     for (const cr of (state.chulgoReqs || []).filter(r => r.sourceShipId === key)) { try { await Store.remove('chulgoReqs', cr.id); } catch (e) { } }
+    for (const sd of smpMeta('smpShip').filter(x => x.kind === 'ship' && x.shipId === key)) { try { await Store.remove('appmeta', sd.id); } catch (e) { } }   // ★ 12-28 택배 카드도 같이
   } else { try { await holdReturnQty(key, t.itemName, +t.jang || 0); } catch (e) { } }   // ★ 한 줄만 지움 → 그 수량만 홀딩으로
   const _un = await quoteUnshipIfNone([t.quoteId], [id]);          // ★ 견적서의 «출고 완료» 풀기
   toast('출고 삭제됨 (재고 복구)' + (_un.length ? ' · 견적 ' + _un.join(', ') + ' 출고 완료 취소' : ''));
@@ -25065,6 +25076,7 @@ async function delShipGroup(key) {
   }
   await revertHoldsForShip(key); // 출고완료됐던 홀딩 되돌리기
   for (const cr of (state.chulgoReqs || []).filter(r => r.sourceShipId === key)) { try { await Store.remove('chulgoReqs', cr.id); } catch (e) { } }   // 출고관리 대기열/지시도 함께 제거
+  for (const sd of smpMeta('smpShip').filter(x => x.kind === 'ship' && x.shipId === key)) { try { await Store.remove('appmeta', sd.id); } catch (e) { } }   // ★ 12-28 택배 카드도 같이
   const _un = await quoteUnshipIfNone(list.map(t => t.quoteId), list.map(t => t.id));   // ★ 견적서의 «출고 완료» 풀기
   toast(`출고 ${list.length}건 삭제됨 (재고 복구)` + (_un.length ? ' · 견적 ' + _un.join(', ') + ' 출고 완료 취소' : ''));
 }
@@ -29536,6 +29548,7 @@ function smpTags(s) {
   if (p.sender === '대리') t.push('<span class="smb" style="background:#f1e9fb;color:#6b3fa0">대리발송</span>');
   if (p.pay) t.push(`<span class="smb" style="background:${p.pay === '후불' || p.pay === '받는 쪽' ? '#fff1d6;color:#8a5a00' : '#e6efff;color:#1b4fb0'}">${esc(p.pay === '우리' ? '우리 결제' : p.pay)}</span>`);
   if (s.kind === 'etc') t.push('<span class="smb ok">기타 택배</span>');
+  if (s.kind === 'ship') t.push('<span class="smb" style="background:#e6f6f1;color:#0f766e">출고 택배</span>');
   return t.join(' ');
 }
 function smpTab(k) { filters.smpTab = k; filters.smpBulk = false; renderSmp(); }
@@ -29721,7 +29734,8 @@ function smpStatHtml() {
   const V = filters.smpSV || 'color', adm = isAdmin(), S = smpShipsIn();
   const seg = `<div class="smT-seg">${SMP_SV.filter(v => v[0] !== 'fee' || adm).map(([k, lb]) => `<button class="${V === k ? 'on' : ''}" onclick="filters.smpSV='${k}';filters.smpSel='';renderSmp()">${lb}${k === 'fee' ? ' <span style="font-size:11px;color:var(--t3)">🔒 관리자</span>' : ''}</button>`).join('')}</div>`;
   let body = '';
-  if (V === 'basin') body = smpStatBasin(S); else if (V === 'client') body = smpStatClient(S); else if (V === 'fee' && adm) body = smpStatFee(S); else body = smpStatColor(S);
+  const S2 = S.filter(s => s.kind !== 'ship');   // ★ 12-28 출고 택배(자재)는 샘플 통계에서 뺌 · 운임만 같이
+  if (V === 'basin') body = smpStatBasin(S2); else if (V === 'client') body = smpStatClient(S2); else if (V === 'fee' && adm) body = smpStatFee(S); else body = smpStatColor(S2);
   return smpPerHtml() + seg + body;
 }
 function smpStatColor(S) {
@@ -30414,7 +30428,7 @@ async function smpShipCancel(id) {
 function smpQuoteLog(q, A) {
   smpShips().filter(s => s.quoteId === q.id).forEach(s => {
     const items = smpShipItems(s).join(' · ');
-    A(s.createdAt || s.date, (s.kind === 'etc' ? '택배 발송 — ' : '샘플 발송 — ') + items + ' (' + (s.method || '') + ')', s.by);
+    A(s.createdAt || s.date, (s.kind === 'etc' || s.kind === 'ship' ? '택배 발송 — ' : '샘플 발송 — ') + items + ' (' + (s.method || '') + ')', s.by);
   });
 }
 
@@ -30580,7 +30594,7 @@ function parcelPrefill(px, client) {
 /* 모든 택배 건: 샘플 출고(택배) + 일반 출고(출고지 «택배 발송») */
 function parcelAll() {
   const out = [];
-  smpShips().forEach(s => { if (s.parcel && s.parcel.kind !== '퀵' && s.method === '택배') out.push({ src: 'smp', id: s.id, client: s.client, by: s.by, at: +s.createdAt || 0, p: s.parcel, pack: s.packAt ? { at: s.packAt, by: s.packBy || '' } : null, cr: smpChulgoOf(s.id), what: smpShipItems(s).join(' · '), tag: s.kind === 'etc' ? '기타' : '샘플' }); });
+  smpShips().forEach(s => { if (s.parcel && s.parcel.kind !== '퀵' && s.method === '택배') out.push({ src: 'smp', id: s.id, client: s.client, by: s.by, at: +s.createdAt || 0, p: s.parcel, pack: s.packAt ? { at: s.packAt, by: s.packBy || '' } : null, cr: smpChulgoOf(s.id), what: smpShipItems(s).join(' · '), tag: s.kind === 'etc' ? '기타' : (s.kind === 'ship' ? '출고' : '샘플') }); });
   (state.chulgoReqs || []).forEach(r => { if (r.parcel && !r.smpShipId) out.push({ src: 'cg', id: r.id, client: r.client, by: r.sender || '', at: +r.createdAt || 0, p: r.parcel, cr: r, what: (r.items || []).map(i => i.name + ' ' + (i.qty || '')).join(' · '), tag: '출고' }); });
   return out;
 }
