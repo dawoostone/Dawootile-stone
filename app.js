@@ -9380,10 +9380,27 @@ function quoteToShip(id) {
    유효기간이 지났는데 아직 확정이 안 난 견적을 **오늘 날짜·새 견적번호**로 넘긴다.
    ★ 원본을 따로 남기지 않는다 — 그 견적 «자체»의 날짜와 번호를 새로 찍는다.
      (몇 번 이월했고 원래 번호가 무엇이었는지는 견적 안에 적어 둔다) */
+/* ★★ 12-29 확정·완료 견적 이월 — 사용자: "확정 및 완료된 견적서도 이월가능하게"
+   (질문 답) 번호는 그대로 날짜만 · 매출은 옮긴 달로(확정일도 같이) · 계산서 발행한 건도 허용(경고만) · "원가 정산도 12월로 옮겨가야함"
+   · date = 오늘, orderedAt = 지금 → 정산 요약·원가·거래처 매출 순위 모두 이 달로
+   · rollOrigDate = 처음 날짜 (한 번만 적음) → 입금 맞추기(오래된 견적부터·날짜 규칙)와 출고 맞추기는 원래 날짜로 계속 계산 (이월해도 결제·출고 표시가 안 바뀜) */
+function quoteRolloverDone(q) {
+  const today = todayStr(), oldDate = qDate(q), no = String(q.docNo || '').trim();
+  if (oldDate === today) { toast('오늘 날짜 견적입니다 — 이월할 필요가 없습니다'); return; }
+  const tax = q.ntsConfirmNum || q.taxMgtKey || q.taxInvoice;
+  if (!confirm('확정된 견적을 오늘 날짜로 이월할까요?\n\n  ' + no + '  (' + oldDate + ' → ' + today + ')\n\n'
+    + '· 견적번호·내용·금액은 그대로입니다\n· 매출·원가 정산·거래처 매출 순위가 ' + (+today.slice(5, 7)) + '월로 옮겨집니다\n· 입금·출고 맞추기는 원래 날짜(' + (q.rollOrigDate || oldDate) + ') 기준 그대로입니다'
+    + (tax ? '\n\n⚠ 세금계산서가 이미 발행된 견적입니다 — 계산서 날짜는 바뀌지 않습니다 (계산서 조회로 확인)' : ''))) return;
+  const hist = (Array.isArray(q.rollFrom) ? q.rollFrom.slice() : []); hist.push(no + ' (' + oldDate + ')');
+  const patch = { date: today, orderedAt: Date.now(), rollFrom: hist, rollCount: hist.length, rollAt: Date.now(), rollBy: (me && me.name) || '', updatedAt: Date.now() };
+  if (!q.rollOrigDate) { patch.rollOrigDate = oldDate; if (+q.orderedAt) patch.rollOrigOrderedAt = +q.orderedAt; }
+  try { Store.update('quotes', q.id, patch); } catch (e) { toast('실패: ' + ((e && e.message) || e)); return; }
+  toast('이월됨 · ' + no + ' → ' + today + ' (번호 그대로)');
+  try { renderQuote(); } catch (e) { }
+}
 function quoteRollover(id) {
   const q = (state.quotes || []).find(x => x.id === id); if (!q) { toast('견적을 찾을 수 없습니다'); return; }
-  if (q.ordered) { toast('이미 확정된 주문입니다 — 미확정 견적만 이월됩니다'); return; }
-  if (q.shipped || q.siteDone || q.basinDone || q.manualDone) { toast('이미 진행된 건은 이월할 수 없습니다'); return; }
+  if (q.ordered || q.shipped || q.siteDone || q.basinDone || q.manualDone) { quoteRolloverDone(q); return; }   // ★ 12-29 확정·완료 견적도 이월 (번호 그대로)
   const oldNo = String(q.docNo || '').trim(), oldDate = qDate(q);
   const newNo = quoteNextDocNo(), today = todayStr();
   if (oldDate === today) { toast('오늘 날짜 견적입니다 — 이월할 필요가 없습니다'); return; }
@@ -12139,8 +12156,8 @@ function _moneyBuild() {
     let applied = 0;
     /* 채울 순서: ★ 이월 잔액이 제일 먼저, 그 다음 오래된 견적부터 */
     const line = (byC[c] || []).slice()
-      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.docNo || '').localeCompare(b.docNo || ''))
-      .map(q => ({ id: q.id, tot: quoteNetTotal(q), d: String(q.date || ''), pre: quotePrepaid(q) }));
+      .sort((a, b) => (a.rollOrigDate || a.date || '').localeCompare(b.rollOrigDate || b.date || '') || (a.docNo || '').localeCompare(b.docNo || ''))   // ★ 12-29 이월한 확정 견적은 «원래 날짜»로 입금을 맞춘다
+      .map(q => ({ id: q.id, tot: quoteNetTotal(q), d: String(q.rollOrigDate || q.date || ''), pre: quotePrepaid(q) }));
     if (OB[c]) line.unshift({ id: '', tot: OB[c].amt, d: OB[c].d });
     const _prepay = !!PP[c];                   // 선입금 인정 거래처는 날짜 규칙을 끈다
     line.forEach(x => {
@@ -15720,7 +15737,8 @@ function _qsBuild() {
   });
   const outs = (state.transactions || []).filter(t => t && t.type === 'out' && !t.damaged).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   outs.forEach(t => { const r = t.quoteId && all[t.quoteId]; if (!r) return; r.linked++; put(match(r.rows, t.itemName), +t.jang || 0, t.date, false); });
-  Object.keys(byClient).forEach(c => byClient[c].sort((a, b) => String(qDate(a.q) || '').localeCompare(String(qDate(b.q) || ''))));
+  const _qbd = q => String(q.rollOrigDate || qDate(q) || '');   // ★ 12-29 이월한 확정 견적은 원래 날짜로 출고를 맞춘다
+  Object.keys(byClient).forEach(c => byClient[c].sort((a, b) => _qbd(a.q).localeCompare(_qbd(b.q))));
   /* ★ 12-23 사용자: "현대엘앤씨 5장씩 45장 건 출고 먼저 잡고 견적서 작성했는데 일부 출고로 나오는 이유?"
      원인: 견적 없이 등록한 출고를 자재마다 «덜 나간 오래된 견적»부터 채워서, 9월·11월 견적에 남아 있던 실버 루트 4장·로마 팬텀 화이트 5장이 이번 출고를 먼저 가져갔다.
      → 한 번에 등록한 출고(같은 출고 묶음)를 통째로 보고, 그 묶음의 자재가 «전부» 들어 있는 견적이 있으면 그 견적에 통째로 넣는다
@@ -15732,14 +15750,14 @@ function _qsBuild() {
     const L = byClient[_normName(G[0].targetName)]; if (!L) return;
     const td = String(G[0].date || '');
     const fits = L.filter(rec => {
-      if (_moneyMinusDays(String(qDate(rec.q) || ''), 3) > td) return false;
+      if (_moneyMinusDays(_qbd(rec.q), 3) > td) return false;
       const room = {}; rec.rows.forEach((r, i) => { room[i] = r.need - r.out; });
       return G.every(t => { const c = match(rec.rows, t.itemName); let need = +t.jang || 0;
         c.forEach(r => { const i = rec.rows.indexOf(r); const u = Math.min(Math.max(0, room[i]), need); room[i] -= u; need -= u; }); return need <= 0.001; });
     });
     if (!fits.length) return;
-    const dd = rec => Math.abs(new Date(String(qDate(rec.q) || td) + 'T00:00:00') - new Date(td + 'T00:00:00'));
-    const best = fits.slice().sort((a, b) => dd(a) - dd(b) || String(qDate(b.q) || '').localeCompare(String(qDate(a.q) || '')))[0];
+    const dd = rec => Math.abs(new Date((_qbd(rec.q) || td) + 'T00:00:00') - new Date(td + 'T00:00:00'));
+    const best = fits.slice().sort((a, b) => dd(a) - dd(b) || _qbd(b.q).localeCompare(_qbd(a.q)))[0];
     G.forEach(t => { put(match(best.rows, t.itemName).filter(r => r.out < r.need - 0.001), +t.jang || 0, t.date, true); _grpDone.add(t); });
   });
   outs.forEach(t => {
@@ -15749,7 +15767,7 @@ function _qsBuild() {
     let left = +t.jang || 0; const td = String(t.date || '');
     for (const rec of L) {
       if (left <= 0) break;
-      if (_moneyMinusDays(String(qDate(rec.q) || ''), 3) > td) continue;          // 견적보다 먼저 나간 출고는 그 견적 것이 아니다
+      if (_moneyMinusDays(_qbd(rec.q), 3) > td) continue;          // 견적보다 먼저 나간 출고는 그 견적 것이 아니다
       const c = match(rec.rows, t.itemName).filter(r => r.out < r.need - 0.001); if (!c.length) continue;
       const room = c.reduce((a, r) => a + (r.need - r.out), 0), u = Math.min(room, left);
       put(c.slice().concat([]), u, t.date, true); left -= u;
@@ -15870,7 +15888,7 @@ function quoteCardHtml(q) {
       ${quoteLogLastHtml(q)}
       <div class="frm-foot" style="margin-top:9px;display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         ${q.siteDone && !isCustomerRole() ? `<button class="btn btn-sm" onclick="quoteLinkSite('${q.id}')" title="잘못 등록했으면 다른 현장으로 바꿉니다"><i class="ti ti-exchange"></i>현장 바꾸기</button><button class="btn btn-sm" style="color:var(--t3)" onclick="quoteUnlinkSite('${q.id}')" title="현장 연결만 풉니다 (현장은 안 지워집니다)"><i class="ti ti-unlink"></i>연결 해제</button>` : ''}
-        ${(q.shipped || q.siteDone || q.basinDone) ? '' : (q.manualDone ? (canQuoteDone() ? `<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteUnmarkDone('${q.id}')" title="완료 취소"><i class="ti ti-arrow-back-up"></i>완료 취소</button>` : '') : (q.ordered ? `<button class="btn btn-sm btn-pri" onclick="quoteRegister('${q.id}')"><i class="ti ${_regIcon}"></i>${_regLabel}</button><button class="btn btn-sm" onclick="quoteLinkSite('${q.id}')" title="이미 등록된 현장에 연결"><i class="ti ti-link"></i>현장 연결</button>${canQuoteDone() ? `<button class="btn btn-sm" style="color:#0f766e;border-color:#0f766e" onclick="quoteMarkDone('${q.id}')" title="출고·현장·발주 등록 없이 바로 완료로 표시합니다"><i class="ti ti-checks"></i>완료 처리</button>` : ''}<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteCancelOrder('${q.id}')" title="확정 주문 취소"><i class="ti ti-arrow-back-up"></i>확정취소</button>` : `<button class="btn btn-sm btn-pri" onclick="quoteConfirmOrder('${q.id}')"><i class="ti ti-clipboard-check"></i>확정주문</button><button class="btn btn-sm" style="${_old ? 'color:#b45309;border-color:#d9a441' : 'color:var(--t3)'}" onclick="quoteRollover('${q.id}')" title="오늘 날짜·새 견적번호로 넘깁니다 (내용은 그대로)"><i class="ti ti-calendar-plus"></i>이월</button>`))}
+        ${(q.shipped || q.siteDone || q.basinDone) ? '' : (q.manualDone ? (canQuoteDone() ? `<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteUnmarkDone('${q.id}')" title="완료 취소"><i class="ti ti-arrow-back-up"></i>완료 취소</button>` : '') : (q.ordered ? `<button class="btn btn-sm btn-pri" onclick="quoteRegister('${q.id}')"><i class="ti ${_regIcon}"></i>${_regLabel}</button><button class="btn btn-sm" onclick="quoteLinkSite('${q.id}')" title="이미 등록된 현장에 연결"><i class="ti ti-link"></i>현장 연결</button>${canQuoteDone() ? `<button class="btn btn-sm" style="color:#0f766e;border-color:#0f766e" onclick="quoteMarkDone('${q.id}')" title="출고·현장·발주 등록 없이 바로 완료로 표시합니다"><i class="ti ti-checks"></i>완료 처리</button>` : ''}<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteCancelOrder('${q.id}')" title="확정 주문 취소"><i class="ti ti-arrow-back-up"></i>확정취소</button>` : `<button class="btn btn-sm btn-pri" onclick="quoteConfirmOrder('${q.id}')"><i class="ti ti-clipboard-check"></i>확정주문</button><button class="btn btn-sm" style="${_old ? 'color:#b45309;border-color:#d9a441' : 'color:var(--t3)'}" onclick="quoteRollover('${q.id}')" title="오늘 날짜·새 견적번호로 넘깁니다 (내용은 그대로)"><i class="ti ti-calendar-plus"></i>이월</button>`))}${(q.ordered || q.shipped || q.siteDone || q.basinDone || q.manualDone) && qDate(q).slice(0, 7) !== todayStr().slice(0, 7) ? `<button class="btn btn-sm" style="color:var(--t3)" onclick="quoteRollover('${q.id}')" title="날짜만 오늘로 옮깁니다 (번호·내용 그대로 · 매출·원가가 이 달로)"><i class="ti ti-calendar-plus"></i>이월</button>` : ''}
         <button class="btn btn-sm" onclick="openQuoteInline('${q.id}')"><i class="ti ti-edit"></i>수정</button>
         <button class="btn btn-sm" onclick="printQuote('${q.id}')"><i class="ti ti-printer"></i>인쇄</button>
         <button class="btn btn-sm" onclick="quoteToHold('${q.id}')" title="이 견적 자재를 홀딩(예약)"><i class="ti ti-lock"></i>홀딩</button>
