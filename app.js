@@ -20,7 +20,11 @@ if (CLOUD) {
      받은 자료를 이 기기에 저장해 두고(오프라인 캐시), 다음부터는 저장본을 먼저 보여 준 뒤 바뀐 것만 받는다.
      로그아웃하면 이 기기 저장본을 지운다(logout). 저장본으로 자동 처리(홀딩 자동 해제 등)는 하지 않는다 — 서버 확인 뒤에만(_srvColls). */
   try { db.settings({ cacheSizeBytes: 200 * 1024 * 1024, merge: true }); } catch (e) { }
-  try { db.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('persistence', e && e.code)); } catch (e) { }
+  /* ★ 12-29 사용자: "최신자료 받는중 로딩이 계속 떠있음" — 창(탭)을 여러 개 열면 «탭끼리 저장본 공유(synchronizeTabs)» 모드에서
+     인터넷 연결은 맨 처음 연 탭 하나만 하고 나머지 탭은 그 탭을 통해서만 받는다. 그 탭이 뒤에 깔려 멈춰 있으면(브라우저가 잠재움)
+     새 탭은 서버 자료를 한 번도 못 받고 저장본만 보여 줬다 (실측: 55초 동안 서버 확인 0/26 · 서버 요청 0건).
+     → 저장본은 «처음 연 탭 하나»만 쓰고(공유 안 함), 두 번째 탭부터는 저장본 없이 직접 서버에서 받는다 (예전처럼). */
+  try { db.enablePersistence().catch(e => console.warn('persistence', e && e.code)); } catch (e) { }
   auth = firebase.auth();
   // 같은 기기에서 자동 로그인 유지(LOCAL): 로그아웃 전까지 세션 보관
   try { auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); } catch (e) { }
@@ -553,9 +557,12 @@ function livePillUpd() {
     let p = el('live-pill');
     const wait = me && !isRestrictedRole() && _subscribed;
     const done = COLLS.filter(c => _srvColls[c] || _errColls[c]).length;
-    if (!wait || done >= COLLS.length) { if (p) p.remove(); return; }
-    if (!p) { p = document.createElement('div'); p.id = 'live-pill'; p.className = 'live-pill'; document.body.appendChild(p); }
-    p.innerHTML = `<i></i>${esc(me.name || '')}님 · 최신 자료 받는 중 ${done}/${COLLS.length}`;
+    if (!wait || done >= COLLS.length) { if (p) p.remove(); clearInterval(window._livePillT); return; }
+    if (!p) { p = document.createElement('div'); p.id = 'live-pill'; p.className = 'live-pill'; document.body.appendChild(p); window._livePillAt = Date.now(); clearInterval(window._livePillT); window._livePillT = setInterval(livePillUpd, 5000); }
+    const slow = Date.now() - (window._livePillAt || Date.now()) > 45000;   // ★ 12-29 45초 넘게 못 받으면 새로고침 안내 (누르면 새로고침)
+    p.style.pointerEvents = slow ? 'auto' : 'none'; p.style.cursor = slow ? 'pointer' : '';
+    p.onclick = slow ? () => location.reload() : null;
+    p.innerHTML = slow ? `<i></i>서버 연결이 늦어요 · 눌러서 새로고침 (${done}/${COLLS.length})` : `<i></i>${esc(me.name || '')}님 · 최신 자료 받는 중 ${done}/${COLLS.length}`;
   } catch (e) { }
 }
 /* 엑셀 기능(0.9MB)은 앱이 열린 뒤에 뒤에서 받는다 — 예전엔 첫 화면을 막고 있었다 */
