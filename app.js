@@ -4404,6 +4404,9 @@ function txUnit(t) { return unitOfItem(t && t.itemId, t && t.itemName); }
 function reqItemUnit(it) {
   const u = String((it && it.unit) || '').trim();
   if (u && u !== '장' && u !== '개') return u;
+  /* ★ 12-29 사용자: "세면대 출고증에 왜 장으로 나오는지?" — 세면대 요청서 품목 이름이 석종 이름(«화이트 트라버티노»)이라
+     같은 이름의 세라믹 재고(15T 판재)에 걸려 '장'으로 바뀌었다. '개'로 저장된 건 일부러 정한 단위라 그대로 둔다 */
+  if (u === '개') return '개';
   const nm = String((it && it.name) || '').trim(); if (!nm) return u;
   const inv = (state.inventory || []).find(x => _normName(x.name) === _normName(nm));
   if (inv) return itemUnit(itemCat(inv));
@@ -21743,7 +21746,7 @@ function outTripHtml(t) {
   const trip = outTripInfo(t);
   const line = x => `${esc(x.itemName || '')} <b>${+x.jang || 0}${txUnit(x)}</b>${x.lot ? ' · 롯트 ' + esc(x.lot) : ''}${x.pattern ? ' · 패턴 ' + esc(x.pattern) : ''}`;
   const rq = r => {
-    const its = (r.items || []).map(i => esc(i.name || '') + ' ' + (+i.qty || 0) + '장').join(', ');
+    const its = (r.items || []).map(i => esc(i.name || '') + ' ' + (+i.qty || 0) + esc(reqItemUnit(i) || '장')).join(', ');
     const _wh = String(r.dispatchDest || r.destOrig || r.siteAddr || '').trim();
     return `<div style="padding:4px 0;border-top:1px dashed var(--bd)"><b>${esc(r.client || '-')}</b>${_wh ? ' <span style="color:var(--t3);font-weight:500">→ ' + esc(_wh) + '</span>' : ''}<div style="color:var(--t3);font-size:11.5px">${its || '품목 없음'}</div></div>`;
   };
