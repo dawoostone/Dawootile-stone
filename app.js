@@ -3875,6 +3875,8 @@ function sitesFilteredList(fOver) {
   else list = list.filter(s => s.stage !== '완료'); // 진행중(기본): 완료 현장 숨김
   // 시공일 임박순 정렬 (시공일 없는 건 맨 뒤). 이슈 보기는 그대로 임박순.
   list.sort((a, b) => (a.constructDate || '9999-99-99').localeCompare(b.constructDate || '9999-99-99'));
+  /* ★ 12-30 사용자: "시공 현장 전체로 나열했을 때 최신순으로 나열해줘" → 답: «시공일 최신순» (시공일 미정은 맨 위) */
+  if (f === 'every') list.sort((a, b) => (b.constructDate || '9999-99-99').localeCompare(a.constructDate || '9999-99-99'));
   const q = (filters.siteSearch || '').trim().toLowerCase();
   if (q) {
     const fld = filters.siteSearchField || 'all';
