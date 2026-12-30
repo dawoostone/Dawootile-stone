@@ -3078,10 +3078,12 @@ function mrowLotRefresh() {
        원인: 창고가 둘 이상인 자재는 줄마다 창고 칸이 «본사»로 먼저 잡혀, 위 «출고 창고»를 바꿔도 줄 값(본사)이 이겨 상차지가 그대로였다.
        → 줄 창고는 손으로 고른 경우(touched)만 따로 쓰고, 아니면 위 «출고 창고»를 따라간다. */
     const _dd = depSel ? shipDestDepot(shipDestValue()) : '';
-    if (depSel && _dd) {   // ★ 12-30 받는 공장이 보관 창고(거봉 등) → 자재마다 출고 창고를 «직접» 고른다 (기본값 없음)
-      const it0 = invFind(mat);
-      if (!it0) { depSel.innerHTML = ''; depSel.style.display = 'none'; }
-      else {
+    /* ★ 12-30 받는 공장이 보관 창고(거봉 등)이고 «그 창고에 이 자재가 있을 때만» 자재마다 출고 창고를 직접 고른다 (기본값 없음)
+       사용자: "거봉에 자재가 없는 품목은 아예 선택할 이유가 없잖아" → 없는 자재는 예전처럼 위 «출고 창고»(본사)에서 */
+    const _must = !!(depSel && _dd && invFind(mat) && depotRemain(mat, _dd) > 0);
+    if (depSel) depSel.dataset.must = _must ? '1' : '';
+    if (_must) {
+      {
         const cur = depSel.dataset.touched === '1' ? normDepot(depSel.value || '') : '';
         const pick = depSel.dataset.touched === '1' && (depSel.value || '').trim();
         const ds = depotStock(mat).filter(d => d.remain > 0 && d.depot !== HOME_DEPOT && d.depot !== _dd);
@@ -3094,7 +3096,8 @@ function mrowLotRefresh() {
         depSel.style.borderColor = pick ? '' : '#d97706'; depSel.style.background = pick ? '' : '#fff8eb';
       }
     }
-    else if (depSel) { const cur = depSel.dataset.touched === '1' ? depSel.value : shipTopDepot(); const h = depotSelectHtml(mat, cur); depSel.innerHTML = h; depSel.style.display = h ? '' : 'none'; depSel.style.borderColor = ''; depSel.style.background = ''; }
+    else if (depSel) { if (_dd && depSel.value === _dd) depSel.dataset.touched = '';   // 거봉에 없는 자재로 바뀌면 거봉 선택은 풀기
+      const cur = depSel.dataset.touched === '1' && (depSel.value || '').trim() ? depSel.value : shipTopDepot(); const h = depotSelectHtml(mat, cur); depSel.innerHTML = h; depSel.style.display = h ? '' : 'none'; depSel.style.borderColor = ''; depSel.style.background = ''; }
     const info = row.querySelector('.m-info');
     if (info) {
       const it = invFind(mat); const q = parseFloat(row.querySelector('.m-qty').value) || 0;
@@ -3164,14 +3167,15 @@ function shipInPlaceHint() {
   rows.forEach(r0 => shipRowSplit(r0, destDep, top).forEach(r => (r._here ? here : send).push({ r, d: r._dep })));
   const li = a => a.map(x => `${esc(x.r.name)} <b>${x.r.qty}</b>${x.d !== destDep ? ` <span style="color:var(--t3)">(${esc(depotLabel(x.d))})</span>` : ''}`).join(' · ');
   /* ★ 12-30 보내는 줄 중 받는 공장에도 보관 재고가 있는 자재 — 안내만 (알아서 바꾸지 않음) */
-  const miss = rows.filter(r => !r.depot && invFind(r.name)).map(r => `${esc(r.name)} <b>${r.qty}</b>`);
-  const send2 = send.filter(x => x.r.depot || !invFind(x.r.name));
+  const _mustR = r => !r.depot && invFind(r.name) && depotRemain(r.name, destDep) > 0;   // 거봉에 있는데 아직 안 고른 줄
+  const miss = rows.filter(_mustR).map(r => `${esc(r.name)} <b>${r.qty}</b>`);
+  const send2 = send.filter(x => !_mustR(x.r));
   box.style.display = '';
   box.innerHTML = `<div style="font-weight:700;color:#0F6E56"><i class="ti ti-building-factory-2"></i> ${esc(depotLabel(destDep))} 보관 재고</div>`
     + (here.length ? `<div style="margin-top:3px">✔ <b>${esc(depotLabel(destDep))} 재고에서 차감</b> — 출고증·출고 지시 없음: ${li(here)}</div>` : '')
-    + (send2.length ? `<div style="margin-top:3px;color:#8a5a00">🚚 <b>보냄</b> (고른 창고에서 차감 → 출고증 인쇄): ${li(send2)}</div>` : '')
+    + (send2.length ? `<div style="margin-top:3px;color:#8a5a00">🚚 <b>보냄</b> (출고 창고에서 차감 → 출고증 인쇄): ${li(send2)}</div>` : '')
     + (miss.length ? `<div style="margin-top:3px;color:#b45309;font-weight:700">⚠ 출고 창고를 골라 주세요: ${miss.join(' · ')}</div>` : '')
-    + `<div style="margin-top:3px;color:var(--t3)">자재마다 <b>${esc(depotLabel(destDep))} 보관 재고에서 차감</b>(출고증 없음)인지 <b>${HOME_DEPOT_LABEL}에서 보냄</b>(출고증)인지 직접 고릅니다.</div>`;
+    + `<div style="margin-top:3px;color:var(--t3)">${esc(depotLabel(destDep))}에 보관 중인 자재만 <b>보관 재고에서 차감</b>(출고증 없음)인지 <b>${HOME_DEPOT_LABEL}에서 보냄</b>(출고증)인지 고릅니다. 없는 자재는 위 출고 창고에서 나갑니다.</div>`;
 }
 function shipTopDepot() { const sel = el('o-depot'); return normDepot(sel && sel.value && sel.value !== '__add' ? sel.value : HOME_DEPOT); }
 function shipDepotHint() {
@@ -3180,7 +3184,7 @@ function shipDepotHint() {
   /* 위 «출고 창고»를 바꾸면, 손대지 않은 줄 창고 칸도 같이 바꾼다 */
   const _ddM = shipDestDepot(shipDestValue());   // ★ 12-30 보관 창고 출고지면 줄 창고는 손으로만
   document.querySelectorAll('#mat-rows select.m-depot').forEach(ds => {
-    if (_ddM || ds.dataset.touched === '1' || ds.style.display === 'none') return;
+    if (ds.dataset.must === '1' || ds.dataset.touched === '1' || ds.style.display === 'none') return;
     if (![...ds.options].some(o => o.value === dep)) ds.insertAdjacentHTML('beforeend', `<option value="${esc(dep)}">${esc(depotLabel(dep))} · 잔여 0장</option>`);
     ds.value = dep;
   });
@@ -3191,7 +3195,7 @@ function shipDepotHint() {
     if (!mat || q <= 0) return;
     const rowDep = row.querySelector('select.m-depot');
     const _rowPick = rowDep && rowDep.style.display !== 'none' && rowDep.dataset.touched === '1' && (rowDep.value || '').trim() ? normDepot(rowDep.value) : '';
-    if (!_rowPick && rowDep && rowDep.style.display !== 'none' && _ddM) return;   // ★ 12-30 아직 창고를 안 고른 줄 — 위 칸에서 고르라고 안내
+    if (!_rowPick && rowDep && rowDep.dataset.must === '1') return;   // ★ 12-30 아직 창고를 안 고른 줄 — 위 칸에서 고르라고 안내
     if (_rowPick && !_ddM) return;   // 행에서 따로 골랐으면 통과 (예전 그대로)
     if (!state.inventory.some(x => _normName(x.name) === _normName(mat))) return;
     const dep = _rowPick || dep0;   // ★ 12-30 고른 창고 기준으로 모자라면 경고   // was ★ 12-23 받는 공장 보관 재고를 쓰는 줄은 위 초록 칸에서 안내   // ★ 12-23 받는 공장 보관 재고로 쓰는 줄은 경고 안 함
@@ -3203,7 +3207,7 @@ function shipDepotHint() {
   });
   box.innerHTML = bad.length
     ? `<span style="color:var(--red-t)"><i class="ti ti-alert-triangle"></i> ${bad.join('<br>')}</span>`
-    : (_ddM ? `<span style="color:var(--t3)">${esc(depotLabel(_ddM))} 출고 — 재고 자재는 줄마다 출고 창고를 고르세요. (재고에 없는 자재만 이 창고 기준)</span>`
+    : (_ddM ? `<span style="color:var(--t3)">${esc(depotLabel(_ddM))}에 보관 중인 자재는 줄마다 출고 창고를 고르세요. 나머지는 이 창고에서 나갑니다.</span>`
       : `<span style="color:var(--t3)">이 창고에서 나갑니다. 다른 창고 물건이면 위에서 바꾸세요.</span>`);
   try { shipInPlaceHint(); } catch (e) { }
 }
@@ -24977,7 +24981,7 @@ async function submitShip() {
   if (!date) { toast('출고일을 선택하세요'); return; }
   const dest = shipDestValue();
   if (!dest) { toast('출고지(공장/현장)를 입력하세요'); return; }
-  { const _dd0 = shipDestDepot(dest); const _miss = _dd0 ? rows.filter(r => !r.depot && invFind(r.name)) : [];   // ★ 12-30 자재별 출고 창고 확인
+  { const _dd0 = shipDestDepot(dest); const _miss = _dd0 ? rows.filter(r => !r.depot && invFind(r.name) && depotRemain(r.name, _dd0) > 0) : [];   // ★ 12-30 자재별 출고 창고 확인
     if (_miss.length) { try { mrowLotRefresh(); } catch (e) { } toast(`${depotLabel(_dd0)} 출고 — 자재마다 출고 창고를 골라 주세요 (${_miss.map(r => r.name).join(', ')})`); return; } }
   let _parcel = null;   // ★ 12-14 택배 발송 → 경동 택배 정보
   if (isParcelDest(dest)) { _parcel = parcelCollect('o-pc', false, true); if (!_parcel) return; _parcel.date = date; }
