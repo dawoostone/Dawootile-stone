@@ -1166,7 +1166,7 @@ function go(t) {
   /* ★ 2026-11-27 사용자: "묶음 청구 할 때 다른 페이지 들어갔다가 나오면 알아서 풀리게" */
   if (t !== 'quote' && filters.quoteBundle) { filters.quoteBundle = false; try { _qSel.clear(); } catch (e) { } _qSelClient = ''; }
   if (t !== 'quote') { filters.quoteEdit = ''; filters.quoteSettings = false; filters.taxEdit = ''; filters.cutSim = false; filters.bankList = false; filters.billEdit = false; _billEdit = null; }   // 견적 화면 상태 초기화
-  if (t !== 'clients') { filters.clientRank = false; filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; }   // 거래처 원장은 거래처 탭 것
+  if (t !== 'clients') { filters.clientRank = false; filters.clientDetail = ''; filters.ledger = false; filters.ledgerClient = ''; filters.ledgerFix = false; if (!(_billEdit && _billEdit.fromLedger) && t !== 'quote') { filters.ledgerBill = false; } }   // 거래처 원장은 거래처 탭 것
   if (t !== 'settle') { filters.purSearch = ''; filters.purAll = false; }
   if (t !== 'imp') { filters.impOpen = ''; filters.impMk = ''; filters.impCont = ''; filters.impPalSt = ''; }
   if (t !== 'stock') filters.ordPlan = false;
@@ -12291,7 +12291,7 @@ function ledgerSetCat(v) { filters.ledgerCat = v; renderLedger(); }
 function ledgerSetOnly(v) { filters.ledgerOnly = (filters.ledgerOnly === v) ? '' : v; renderLedger(); }
 function ledgerToggleSkip() { filters.ledgerShowSkip = !filters.ledgerShowSkip; renderLedger(); }
 function ledgerOpen(c) { filters.ledgerClient = c; filters.ledgerCat = 'all'; filters.ledgerOnly = ''; filters.ledgerShowSkip = false; filters.bankList = false; renderLedger(); }
-function ledgerBack() { filters.ledgerClient = ''; filters.ledgerFix = false; filters.ledgerCat = 'all'; renderLedger(); }
+function ledgerBack() { filters.ledgerBill = false; _ldgSel.clear(); filters.ledgerClient = ''; filters.ledgerFix = false; filters.ledgerCat = 'all'; renderLedger(); }
 function ledgerFix() { filters.ledgerFix = true; filters.ledgerClient = ''; renderLedger(); }
 function renderLedger() {
   const root = el('pg-clients'); if (!root) return;      // ★ 거래처 탭으로 옮김 (2026-09-07)
@@ -12534,6 +12534,52 @@ async function autoMatchApply() {
   toast(n + '쌍을 짝지었습니다');
   setTimeout(renderLedger, 400);
 }
+/* ══ ★ 12-30 거래처 원장에서 묶음 청구
+   사용자: "거래처 원장 페이지에서 견적서 누르면 볼 수 있는데 여기서 묶음 청구 할 수 있게 가능?" → 제안 → «적용»
+   · [묶음 청구]를 켜면 매출(견적) 줄 앞에 체크칸 · 위에 «청구 묶음 N건 · 합계» 바
+   · [보이는 견적 전체 선택] = 지금 걸러 보이는 매출 줄(기간 · 미수만 · 계산서 미발행만)만
+   · [합산 청구서 출력] = 견적서 화면과 같은 «청구 항목 편집»(openBillEdit) → 닫으면 이 원장으로 돌아온다 ══ */
+let _ldgSel = new Set(), _ldgSelClient = '', _ldgShownIds = [];
+function ldgBillToggle() { filters.ledgerBill = !filters.ledgerBill; _ldgSel.clear(); _ldgSelClient = filters.ledgerBill ? (filters.ledgerClient || '') : ''; renderLedger(); }
+function ldgBillPick(id, on) {
+  if (_ldgSelClient !== (filters.ledgerClient || '')) { _ldgSel.clear(); _ldgSelClient = filters.ledgerClient || ''; }
+  if (on) _ldgSel.add(id); else _ldgSel.delete(id);
+  ldgBillBarRefresh();
+}
+function ldgBillAll() { (_ldgShownIds || []).forEach(id => _ldgSel.add(id)); renderLedger(); }
+function ldgBillClear() { _ldgSel.clear(); renderLedger(); }
+function _ldgSelQs() { return [..._ldgSel].map(id => (state.quotes || []).find(q => q.id === id)).filter(Boolean); }
+function ldgBillBarHtml() {
+  if (!filters.ledgerBill) return '';
+  const qs = _ldgSelQs(), tot = qs.reduce((a, q) => a + (+q.total || 0), 0);
+  const left = (_ldgShownIds || []).filter(id => !_ldgSel.has(id)).length;
+  return `<div id="ldg-billbar" class="card" style="margin-bottom:10px;padding:11px 13px;border:1.5px solid var(--gd);background:#f2fbf6;position:sticky;top:6px;z-index:5">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div style="font-size:12.5px"><b style="color:var(--gd)"><i class="ti ti-stack-2"></i> 청구 묶음</b> · ${qs.length ? `<b>${qs.length}건</b> · 합계 <b style="color:var(--gd)">${fmtWon(tot)}원</b>` : '<span style="color:var(--t3)">아래 매출 줄 앞 칸을 체크하세요 (2건 이상)</span>'}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${left ? `<button class="btn btn-sm" onclick="ldgBillAll()"><i class="ti ti-checks"></i> 보이는 견적 전체 선택 ${left}건</button>` : ''}
+        ${qs.length ? `<button class="btn btn-sm" onclick="ldgBillClear()">선택 해제</button>` : ''}
+        <button class="btn btn-sm btn-pri" ${qs.length >= 2 ? '' : 'disabled style="opacity:.5"'} onclick="ldgBillPrint()"><i class="ti ti-printer"></i> 합산 청구서 출력</button>
+        <button class="btn btn-sm btn-ghost" onclick="ldgBillToggle()">닫기</button>
+      </div></div></div>`;
+}
+function ldgBillBarRefresh() { const b = el('ldg-billbar'); if (b) b.outerHTML = ldgBillBarHtml(); }
+function ldgBillPrint() {
+  const qs = _ldgSelQs();
+  if (qs.length < 2) { toast('2건 이상 선택하세요'); return; }
+  const back = { client: filters.ledgerClient || '', range: filters.ledgerRange || 'all', only: filters.ledgerOnly || '', cat: filters.ledgerCat || 'all', skip: !!filters.ledgerShowSkip, y: window.scrollY || 0 };
+  openBillEdit(qs);
+  if (_billEdit) _billEdit.fromLedger = back;
+  try { renderQuote(); } catch (e) { }   // 버튼 이름(«거래처 원장»)을 바로 반영
+}
+function ldgBillBack(L) {
+  go('clients');
+  filters.ledger = true; filters.ledgerClient = L.client; filters.ledgerFix = false; filters.bankList = false;
+  filters.ledgerRange = L.range; filters.ledgerOnly = L.only; filters.ledgerCat = L.cat; filters.ledgerShowSkip = L.skip;
+  filters.ledgerBill = true; _ldgSelClient = L.client;   // 고른 것은 남겨 둔다 (다시 출력하기 쉽게)
+  renderLedger();
+  setTimeout(() => { try { window.scrollTo(0, L.y || 0); } catch (e) { } }, 30);
+}
 function ledgerDetailHtml(client) {
   const R = ledgerRange();
   const CAT = filters.ledgerCat || 'all';
@@ -12564,6 +12610,9 @@ function ledgerDetailHtml(client) {
     return true;
   });
   const before = all.filter(r => !inR(r.d) && (r.d || '') < R.sd);
+  const _bill = !!filters.ledgerBill && !catOn;   // ★ 12-30 묶음 청구 체크칸
+  if (_ldgSelClient !== client) { _ldgSel.clear(); _ldgSelClient = client; }
+  _ldgShownIds = _bill ? shown.filter(r => r.k === 'sale' && !r.old && _qOf(r.id) && !quoteVoided(_qOf(r.id))).map(r => r.id) : [];
   /* ★ 정산 완료 줄은 잔액이 비어 있으므로(null) 건너뛰고 «마지막으로 값이 있는 줄»을 쓴다 */
   const _lastOf = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].bal != null) return arr[i].bal; return 0; };
   const openBal = (!catOn && before.length) ? _lastOf(before) : 0;
@@ -12618,8 +12667,8 @@ function ledgerDetailHtml(client) {
       <td><b>앱 이전 잔액</b>${r.memo ? ` <span style="color:var(--t3)">· ${esc(r.memo)}</span>` : ''}</td>
       ${money(r.amt)}${money(0)}
       <td style="text-align:right;white-space:nowrap;font-weight:700">${fmtWon(r.bal)}</td>${E2}</tr>`;
-    if (r.k === 'sale') return `<tr>
-      <td style="white-space:nowrap;color:var(--t3)">${esc((r.d || '').slice(2))}</td>
+    if (r.k === 'sale') return `<tr${_bill && _ldgSel.has(r.id) ? ' style="background:#eef8f2"' : ''}>
+      <td style="white-space:nowrap;color:var(--t3)">${_bill ? `<input type="checkbox" style="width:17px;height:17px;vertical-align:middle;margin:0 5px 0 0;accent-color:#0F6E56" ${_ldgSel.has(r.id) ? 'checked' : ''} onclick="event.stopPropagation()" onchange="ldgBillPick('${r.id}',this.checked);this.closest('tr').style.background=this.checked?'#eef8f2':''">` : ''}${esc((r.d || '').slice(2))}</td>
       <td><span class="pill p-gray">매출</span></td>
       <td><span style="cursor:pointer" onclick="openQuoteView('${r.id}')"><b>${esc(r.docNo)}</b>${r.site ? ` <span style="color:var(--t3)">· ${esc(r.site)}</span>` : ''}</span>
         ${r.rfA > 0 ? ` <span class="pill" style="background:#fdecea;color:#c0341d;border:1px solid #f3c6c0;font-size:10px" title="원래 ${fmtWon(r.full)}원에서 환불 ${fmtWon(r.rfA)}원을 뺀 금액입니다">${r.rfV ? '취소' : '환불 -' + fmtWon(r.rfA)} · 원래 ${fmtWon(r.full)}</span>` : ''}
@@ -12689,6 +12738,7 @@ function ledgerDetailHtml(client) {
     <div class="ph"><div><h2><i class="ti ti-book"></i>${esc(client)}</h2><p>${esc(R.label)} · 매출 ${full.filter(r => r.k === 'sale').length}건 · 입금 ${full.filter(r => r.k === 'pay').length}건${full.some(r => r.k === 'refund') ? ` · <b style="color:#c0341d">환불 ${full.filter(r => r.k === 'refund').length}건</b>` : ''}${catOn ? ` · <b style="color:${QCAT_COL[CAT]}">${esc(CAT)}만 보는 중</b>` : ''}</p></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn btn-sm" onclick="openAutoMatch(${JSON.stringify(client).replace(/"/g, '&quot;')})" title="금액이 1원 오차 없이 같은 입금과 견적을 한 번에 짝지어 줍니다"><i class="ti ti-arrows-join-2"></i>금액 맞춰 자동 지정</button>
+        <button class="btn btn-sm ${filters.ledgerBill && !catOn ? 'btn-pri' : ''}" onclick="ldgBillToggle()" title="이 거래처 견적 여러 건을 골라 합산 청구서로"><i class="ti ti-stack-2"></i>묶음 청구</button>
         <button class="btn btn-sm" onclick="ledgerXlsx()"><i class="ti ti-file-spreadsheet"></i>엑셀</button>
         <button class="btn btn-sm" onclick="openManualPay(${JSON.stringify(client).replace(/"/g, '&quot;')})"><i class="ti ti-cash"></i>입금 직접 넣기</button>
         <button class="btn btn-sm" onclick="ledgerBack()"><i class="ti ti-arrow-left"></i>거래처 목록</button></div></div>
@@ -12710,6 +12760,7 @@ function ledgerDetailHtml(client) {
       <button class="chip ${_only === 'notax' ? 'active' : ''}" onclick="ledgerSetOnly('notax')"><i class="ti ti-file-alert"></i> 계산서 미발행만 <b>${_noTaxL.length}</b></button>
       ${_skipN ? `<button class="chip ${filters.ledgerShowSkip ? 'active' : ''}" onclick="ledgerToggleSkip()"><i class="ti ti-eye${filters.ledgerShowSkip ? '' : '-off'}"></i> 무시한 입금 ${filters.ledgerShowSkip ? '숨기기' : '보기'} <b>${_skipN}</b></button>` : ''}`}</div>
     ${rsNote}${obNote}${catNote}
+    ${filters.ledgerBill && catOn ? '<div class="banner info" style="margin-bottom:10px;font-size:12px"><i class="ti ti-info-circle"></i> 묶음 청구는 분류 «전체»에서 고를 수 있습니다.</div>' : ''}${_bill ? ldgBillBarHtml() : ''}
     ${catOn ? catTable : `<div class="tbl-wrap"><table class="tbl">
       <thead><tr><th style="width:58px">날짜</th><th style="width:56px">구분</th><th>견적번호 · 입금자 · 내용</th>
         <th style="text-align:right;width:92px">매출</th><th style="text-align:right;width:92px">입금</th><th style="text-align:right;width:98px">잔액</th>
@@ -20702,7 +20753,12 @@ function openBillEdit(qs) {
   _billEdit = { qids: qs.map(q => q.id), items: items, dc: 0 };   // dc = 총액에서 한 번에 빼는 할인
   qListSave(); qScreenClear(); filters.billEdit = true; go('quote');
 }
-function billEditClose() { filters.billEdit = false; _billEdit = null; renderQuote(); qListRestore(); }
+function billEditClose() {
+  const L = _billEdit && _billEdit.fromLedger;
+  filters.billEdit = false; _billEdit = null;
+  if (L) { ldgBillBack(L); return; }   // ★ 12-30 원장에서 연 묶음 청구 → 그 거래처 원장으로
+  renderQuote(); qListRestore();
+}
 function _billQs() { return (_billEdit ? _billEdit.qids : []).map(id => (state.quotes || []).find(q => q.id === id)).filter(Boolean); }
 /* 선택된 줄만 모아 금액 계산 — 할인은 그 견적에서 넣은 비율만큼만 적용 */
 function billEditTotals() {
@@ -20818,7 +20874,7 @@ function renderBillEdit() {
   }).join('');
   root.innerHTML = `
     <div class="ph"><div><h2><i class="ti ti-list-check"></i>청구 항목 편집</h2><p>${esc(client)} · 견적 ${qs.length}건 — 넣을 품목만 고르고 출력하세요</p></div>
-      <button class="btn btn-sm" onclick="billEditClose()"><i class="ti ti-arrow-left"></i>견적 목록</button></div>
+      <button class="btn btn-sm" onclick="billEditClose()"><i class="ti ti-arrow-left"></i>${_billEdit && _billEdit.fromLedger ? '거래처 원장' : '견적 목록'}</button></div>
     <div class="banner info" style="margin-bottom:11px;font-size:12px"><i class="ti ti-info-circle"></i><span style="flex:1;min-width:0">
       체크를 풀면 그 품목은 청구서에 안 나옵니다. 수량·단가도 여기서 고칠 수 있고 <b>견적서 원본은 바뀌지 않습니다.</b>
       할인이 있는 견적은 <b>넣은 금액 비율만큼만</b> 할인이 적용됩니다.</span></div>
