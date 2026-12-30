@@ -27978,7 +27978,34 @@ function renderImp() {
   const all = impList(), f = filters.impAll ? 'all' : 'open';
   const q = String(filters.impQ || '').trim().toLowerCase();
   let list = all.filter(d => f === 'all' || impStage(d).k !== '완료');
-  if (q) list = list.filter(d => [d.no, d.blNo, d.invNo, d.vessel].concat((d.containers || []).map(c => c.no)).concat(impRows(d).map(r => r.mk + ' ' + r.client + ' ' + r.label)).join(' ').toLowerCase().indexOf(q) >= 0);
+  /* ★ 12-30 사용자: "컨테이너 검색하는거 자재 검색도 할 수 있게 해줘 어떤 컨 몇번 파렛트에 해당 자재가 있는지 알 수 있게"
+     → 자재 이름(인보이스 이름 · 마감 · 이어진 재고 품목 이름)도 찾고, 맞는 줄을 «컨테이너 · 파렛트» 표로 따로 보여 준다 */
+  const _qn = q.replace(/\s+/g, '');
+  const matHits = [];
+  if (_qn) list.forEach(d => {
+    const ps = impLinePalSt(d);
+    (d.lines || []).forEach(x => {
+      const it = impInvMatch(x, d);
+      const hay = [x.name, x.fin, x.name + (x.fin || ''), it ? it.name : ''].join('|').replace(/\s+/g, '').toLowerCase();
+      if (hay.indexOf(_qn) >= 0) matHits.push({ d, x, it, st: ps.get(x) || 'wait' });
+    });
+  });
+  if (q) list = list.filter(d => matHits.some(h => h.d === d) || [d.no, d.blNo, d.invNo, d.vessel].concat((d.containers || []).map(c => c.no)).concat(impRows(d).map(r => r.mk + ' ' + r.client + ' ' + r.label)).join(' ').toLowerCase().indexOf(q) >= 0);
+  const matHtml = matHits.length ? (() => {
+    const tq = matHits.reduce((a, h) => a + (+h.x.qty || 0), 0);
+    const trs = matHits.map(h => { const x = h.x, s = IMP_PST[h.st] || IMP_PST.wait;
+      return `<tr style="cursor:pointer" title="이 선적 건의 파렛트 표로 가기" onclick="filters.impOpen='${h.d.id}';filters.impCont='${esc(x.cont || '')}';filters.impMk='${esc(x.mark || '')}';filters.impPalSt='';impScrollPal()">
+        <td class="c" style="font-weight:800;color:#1b4fb0">${esc(h.d.no || '-')}</td><td class="c">${esc((h.d.arrDate || '').slice(5)) || '-'}</td>
+        <td class="nw" style="font-weight:700">${esc(x.cont || '-')}</td><td class="c nw" style="font-weight:800">${esc(x.pallet || '번호 없음')}</td>
+        <td class="nw" style="font-weight:700;color:${impStockMark(x.mark) ? '#0F6E56' : '#1b4fb0'}">${esc(x.mark || '')}</td>
+        <td class="nw"><b>${esc(x.name || '')}</b>${x.fin ? ` <span style="color:var(--t3)">${esc(x.fin)}</span>` : ''}${h.it && h.it.name.replace(/\s+/g, '') !== String(x.name || '').replace(/\s+/g, '') ? `<div style="font-size:11px;color:var(--t3)">재고: ${esc(h.it.name)}</div>` : ''}</td>
+        <td class="c nw">${esc(x.w && x.l ? `${Math.max(x.w, x.l)}*${Math.min(x.w, x.l)}*${x.t || ''}` : '')}</td>
+        <td class="c">${esc(x.lot || '')}</td><td class="r" style="font-weight:800">${fmtQty(+x.qty || 0)}</td>
+        <td style="font-size:11.5px;max-width:200px">${esc(x.site && x.site !== '***' ? x.site : '')}</td>
+        <td class="c nw"><span style="font-size:11.5px;font-weight:700;color:${s[1]};background:${s[2]};border-radius:6px;padding:2px 7px">${s[0]}</span></td></tr>`; }).join('');
+    return `<div class="ih" style="margin-top:4px"><i class="ti ti-search"></i>자재 «${esc(filters.impQ)}» — ${matHits.length}줄 · ${fmtQty(tq)}장 <span style="font-weight:500;font-size:12px;color:var(--t3)">줄을 누르면 그 선적 건의 파렛트 표로 갑니다${f === 'open' ? ' · 끝난 선적 건까지 보려면 «전체»' : ''}</span></div>
+      <div class="iw" style="margin-bottom:12px"><table class="it"><thead><tr><th>번호</th><th>입항</th><th>컨테이너</th><th>파렛트</th><th>업체</th><th>자재</th><th>규격</th><th>롯트</th><th>장수</th><th>현장</th><th>파렛트 상태</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+  })() : '';
   const rowsHtml = list.map(d => {
     const st = impStage(d), R = impRows(d), O = R.filter(r => !r.self), cs = d.containers || [];
     const n = k => O.filter(k).length;
@@ -27999,9 +28026,9 @@ function renderImp() {
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
       <button class="chip ${f === 'open' ? 'active' : ''}" onclick="filters.impAll=false;renderImp()">진행중 <b style="opacity:.7">${all.filter(d => impStage(d).k !== '완료').length}</b></button>
       <button class="chip ${f === 'all' ? 'active' : ''}" onclick="filters.impAll=true;renderImp()">전체 <b style="opacity:.7">${all.length}</b></button>
-      <input placeholder="번호·B/L·컨테이너·업체 검색" value="${esc(filters.impQ || '')}" onchange="filters.impQ=this.value;renderImp()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:220px">
+      <input placeholder="번호·B/L·컨테이너·업체·자재 검색" value="${esc(filters.impQ || '')}" onchange="filters.impQ=this.value;renderImp()" style="margin-left:auto;font-size:13px;padding:6px 9px;border:1.5px solid var(--bd2);border-radius:8px;min-width:220px">
     </div>
-    ${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>파렛트 (대기·입고·출고)</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+    ${matHtml}${list.length ? `<div class="iw"><table class="it"><thead><tr><th>번호</th><th>상태</th><th>B/L · 선명</th><th>출항</th><th>입항</th><th>컨테이너</th><th>창고 이동</th><th>업체</th><th>청구</th><th>입금</th><th>출고 허가</th><th>운송 완료</th><th>파렛트 (대기·입고·출고)</th><th>통관 자금 (요청)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
       : `<div class="empty"><i class="ti ti-ship"></i>${all.length ? '조건에 맞는 선적 건이 없습니다' : '아직 올린 파일이 없습니다 — «파일 올리기»로 인보이스 엑셀을 올려 주세요'}</div>`}
     <div style="font-size:11.5px;color:var(--t3)">청구·입금·출고 허가·운송 완료 = 포워딩사가 따로 나눠 준 업체 수 기준 (다우 몫 제외)</div>`;
 }
@@ -28354,9 +28381,11 @@ function impDwStockLines(d) {
   return (d.lines || []).filter(x => (impStockMark(x.mark) || ps.get(x) === 'in') && x.qty > 0 && x.t > 0 && x.t <= 30 && x.w >= 500 && x.l >= 500 && !/샘플|SAMPLE/i.test(x.name) && !/^P-\d/.test(x.part || ''));
 }
 function impLineKey(x) { return String(x.name || '').replace(/\s+/g, '') + '|' + (x.t || ''); }
+/* ★ 12-30 사용자: "타지마할 g는 수입 품목에 대치하지 마" — 타지마할 (G)(거봉 물건)는 인보이스 줄과 절대 잇지 않는다 (자동·손으로 고르기 모두) */
+function impNoMatchItem(i) { return !!i && /^\s*타지마할\s*\(\s*G\s*\)/i.test(String(i.name || '')); }
 function impInvMatch(x, d) {
   const mp = d && d.invMap && d.invMap[impLineKey(x)];
-  if (mp) { const it = (state.inventory || []).find(i => i.id === mp); if (it) return it; }
+  if (mp) { const it = (state.inventory || []).find(i => i.id === mp); if (it && !impNoMatchItem(it)) return it; }
   /* 이름 앞부분이 같은 재고 품목 중에서: 두께가 다르면 빼고 · 마감(레더·몰드매트…)이 이름에 있으면 우선 · 이름이 딱 같으면 그다음 */
   const norm = s => String(s || '').replace(/\s+/g, '').replace(/깔라까타/g, '칼라카타').toLowerCase();
   const base = s => norm(String(s || '').replace(/\([^)]*\)/g, '').replace(/\d+(\.\d+)?\s*T\b/ig, ''));
@@ -28365,6 +28394,7 @@ function impInvMatch(x, d) {
   const thick = i => { const m = String(i.name || '').match(/(\d+(?:\.\d+)?)\s*T\b/i); if (m) return +m[1]; const n = String(i.spec || '').match(/\d+(?:\.\d+)?/g); return n && n.length >= 3 ? +n[n.length - 1] : 0; };
   let best = null, bs = -1;
   (state.inventory || []).forEach(i => {
+    if (impNoMatchItem(i)) return;   // ★ 12-30 타지마할 (G) 제외
     if (norm(i.name).indexOf(nk) !== 0) return;
     const th = thick(i); if (T && th && th !== T) return;
     const n = (String(i.spec || '').match(/\d+/g) || []).map(Number).filter(v => v >= 500).sort((a, b) => a - b).join('x');
@@ -28524,6 +28554,7 @@ async function impMapInv(id, key, val) {
   const d = impDoc(id); if (!d) return;
   const it = (state.inventory || []).find(i => invLabel(i) === val || i.name === val);
   if (val && !it) { toast('재고에 없는 품목입니다 — 목록에서 고르세요'); return; }
+  if (impNoMatchItem(it)) { toast('타지마할 (G)는 수입 품목과 잇지 않습니다 — 다른 품목을 고르세요'); renderImp(); return; }
   const mp = Object.assign({}, d.invMap || {}); if (it) mp[key] = it.id; else delete mp[key];
   await Store.update('appmeta', id, { invMap: mp }); d.invMap = mp;
   try { await impRestockSync(d); } catch (e) { }
@@ -28532,7 +28563,7 @@ async function impMapInv(id, key, val) {
 function impRestockHtml(d) {
   const plan = impRestockPlan(d); if (!plan.length) return '';
   const rs = (state.restocks || []).filter(r => r.impId === d.id);
-  const opts = (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i))).map(i => `<option value="${esc(invLabel(i))}">`).join('');
+  const opts = (state.inventory || []).filter(i => catIsCeramicLike(itemCat(i)) && !impNoMatchItem(i)).map(i => `<option value="${esc(invLabel(i))}">`).join('');
   return `<div class="ih"><i class="ti ti-truck-delivery"></i>우리 창고 입고 물건 → 예정 입고 <span style="font-weight:500;font-size:12px;color:var(--t3)">재고 화면에 «입고 예정 n장 (날짜)»로 보입니다 · 예정일 ${esc(impEta(d) || '-')}${d.arrDate ? '' : ' (입항 예상)'}</span>
     ${d.dwIn ? `<span class="ok" style="font-size:12px">입고 처리됨 ${esc(String(d.dwIn.at || '').slice(5))}</span>` : `<button class="sb" style="margin-left:auto" onclick="impDwDone('${d.id}')">이미 입고함 (예정 입고 지우기)</button>`}</div>
     <datalist id="imp-inv">${opts}</datalist>
