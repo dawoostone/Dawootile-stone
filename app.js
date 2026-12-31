@@ -6852,11 +6852,29 @@ function qRowHebePerJang(row) {
   if (!(h > 0)) { try { h = parseSpec(((row.querySelector('.q-spec') || {}).value || '')).hebePerJang || 0; } catch (e) { h = 0; } }
   return h > 0 ? h : 0;
 }
+/* ★ 12-31 사용자: "폽업 왜 규격이 없어서 단가계산 못한다고 하지? 폽업이나 트랩같은 건 수량당이고 규격 칸 나올 이유없음"
+   → 개수로 파는 부속(재고 종류가 «기타형»이거나 이름이 폽업·트랩·수전·브라켓 등)은 규격 칸 · ㎡당 단가 줄을 숨긴다 */
+const Q_UNIT_ITEM_RE = /폽업|팝업|트랩|gabo|수전|브라켓|부속|배수구|사이펀|실리콘|본드|코킹/i;
+function qIsUnitItem(name) {
+  const nm = String(name || '').trim(); if (!nm) return false;
+  if (Q_UNIT_ITEM_RE.test(nm)) return true;
+  const it = (state.inventory || []).find(x => _normName(x.name) === _normName(nm));
+  return !!(it && it.cat && catType(it.cat) === '기타');
+}
+function qUnitRowMode(row) {
+  if (!row) return false;
+  const name = ((row.querySelector('.q-mat') || {}).value || '').trim();
+  const on = qIsUnitItem(name);
+  const sp = row.querySelector('.q-spec'); if (sp) sp.style.display = on ? 'none' : '';
+  const hb = row.querySelector('.q-hebe'); if (hb && on) hb.style.display = 'none';
+  return on;
+}
 /* 장당 단가 아래에 ㎡당 단가를 같이 보여준다.
    장 단위로만 보면 단가가 맞는지 바로 안 보여서, 늘 쓰는 ㎡ 기준으로 한 줄 더 띄운다. */
 function qPerHebeRefresh(row) {
   const box = row && row.querySelector('.q-perhebe'); if (!box) return;
   const name = ((row.querySelector('.q-mat') || {}).value || '').trim();
+  if (qUnitRowMode(row)) { box.innerHTML = ''; return; }   // ★ 12-31 폽업·트랩 등 개수 단위 부속
   if (name.includes('세면대') || isHalfMat(name)) { box.innerHTML = ''; return; }   // 세면대·반제품은 장 단위 고정단가라 ㎡ 환산이 오해를 부른다
   const h = qRowHebePerJang(row);
   const price = _numv((row.querySelector('.q-price') || {}).value);
@@ -7454,6 +7472,7 @@ function hbCalc(node, picked) {
 function qRowHtml(d) {
   d = d || {}; const i = _qN++; const inp = 'font-size:14px;padding:8px;border:1.5px solid var(--bd2);border-radius:8px'; const _isBasin = (d.name || '').includes('세면대');
   const _isHalf = isHalfMat(d.name);
+  const _isUnit = qIsUnitItem(d.name);   // ★ 12-31 폽업·트랩 등 — 규격 칸 · ㎡당 단가 숨김
   const _lockMat = qIsRegisteredMat(d.name);
   return `<div class="q-row" style="border:1px solid var(--bd2);border-radius:10px;padding:8px 9px;margin-bottom:8px">
     <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
@@ -7465,7 +7484,7 @@ function qRowHtml(d) {
     ${basinCalcHtml(_isBasin, d)}
     ${halfMakeHtml(_isHalf, d)}
     <div style="display:flex;gap:6px;align-items:center">
-      <input class="q-spec" lang="en" placeholder="규격" value="${esc(d.spec || '')}" oninput="quoteRecalc();bcSpecInput(this)" style="flex:1.7;min-width:0;${inp}">
+      <input class="q-spec" lang="en" placeholder="규격" value="${esc(d.spec || '')}" oninput="quoteRecalc();bcSpecInput(this)" style="flex:1.7;min-width:0;${inp}${_isUnit ? ';display:none' : ''}">
       <input class="q-qty" inputmode="text" placeholder="수량" value="${esc(d.qty || '')}" oninput="quoteRecalc()" style="flex:1;min-width:44px;${inp};text-align:right">
       <button type="button" class="btn btn-sm" title="환불(마이너스) 전환" onclick="qFlipQty(this)" style="flex:none;padding:8px 7px;font-weight:800">±</button>
       <input class="q-price" inputmode="numeric" placeholder="단가" value="${esc(d.price || '')}" oninput="quoteRecalc()" style="flex:1.3;min-width:56px;${inp};text-align:right">
@@ -7473,7 +7492,7 @@ function qRowHtml(d) {
     </div>
     <div class="q-perhebe" style="font-size:11.5px;text-align:right;margin:4px 2px 0;min-height:15px"></div>
     <div class="q-prev" style="font-size:11.5px;text-align:right;margin:2px 2px 0"></div>
-    <div class="q-hebe" style="display:${(_isBasin || _isHalf) ? 'none' : 'flex'};gap:6px;align-items:center;margin-top:6px">
+    <div class="q-hebe" style="display:${(_isBasin || _isHalf || _isUnit) ? 'none' : 'flex'};gap:6px;align-items:center;margin-top:6px">
       <span style="white-space:nowrap;font-size:12px;color:var(--t3)"><i class="ti ti-ruler-2" style="font-size:12px;vertical-align:-1px"></i> ㎡당 단가</span>
       <input class="q-hebeprice" inputmode="numeric" placeholder="헤베당 단가 입력 → 장당 자동" oninput="quoteHebeToPrice(this)" style="flex:1;min-width:0;font-size:13px;padding:6px 8px;border:1.5px solid var(--bd2);border-radius:8px;text-align:right">
       <span class="q-hebe-hint" style="white-space:nowrap;font-size:11px;color:var(--t3)"></span>
@@ -7514,7 +7533,7 @@ function quoteMatPick(inp) {
     if (!_numv(priceEl.value)) basinCalcRow(row, true);     // 단가표·거래처 단가가 이미 들어갔으면 그대로 둔다
   } }
   const hf = row.querySelector('.q-half'); if (hf) { hf.style.display = _half ? 'block' : 'none'; if (_half) { try { hbCalc(row); } catch (e) { } } }
-  const hb = row.querySelector('.q-hebe'); if (hb) hb.style.display = (name.includes('세면대') || _half) ? 'none' : 'flex';
+  const hb = row.querySelector('.q-hebe'); if (hb) hb.style.display = (name.includes('세면대') || _half || qIsUnitItem(name)) ? 'none' : 'flex';
   const hh = row.querySelector('.q-hebe-hint'); if (hh) { const hpj = it ? (+it.hebePerJang || 0) : 0; hh.textContent = hpj > 0 ? ('1장 ' + hpj + '㎡') : ''; }
   quoteRecalc();
 }
